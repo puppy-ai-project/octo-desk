@@ -1,0 +1,1924 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="light dark" />
+  <script>
+    try {
+      const saved = localStorage.getItem("color-scheme");
+      if (saved === "light" || saved === "dark") {
+        document.querySelector('meta[name="color-scheme"]').content = saved;
+      }
+    } catch {}
+  </script>
+  <title>OctoDesk · SSH Desktop (macOS 风格主页初稿)</title>
+  <link rel="stylesheet" href="./tokens.css" />
+  <style>
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      font-family: var(--font-sans);
+      font-size: var(--text-sm);
+      line-height: 1.45;
+      color: var(--color-text);
+      background: var(--color-desktop);
+      -webkit-font-smoothing: antialiased;
+      user-select: none;
+    }
+
+    button, input {
+      font: inherit;
+      color: inherit;
+    }
+
+    button {
+      cursor: pointer;
+      border: none;
+      background: transparent;
+      padding: 0;
+    }
+
+    button:focus-visible,
+    input:focus-visible,
+    [tabindex]:focus-visible {
+      outline: 2px solid var(--color-accent);
+      outline-offset: 1px;
+    }
+
+    /* ================= 外层应用壳 ================= */
+    .app-shell {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      width: 100vw;
+      height: 100vh;
+      min-width: 900px;
+      min-height: 600px;
+      /* macOS Sequoia/Sonoma 风格丝绸光影壁纸（纯 CSS，无需网络图） */
+      background:
+        radial-gradient(ellipse 80% 65% at 14% 18%, light-dark(rgba(125, 185, 255, 0.58), rgba(37, 99, 235, 0.34)) 0%, transparent 62%),
+        radial-gradient(ellipse 70% 60% at 86% 22%, light-dark(rgba(182, 165, 255, 0.45), rgba(109, 40, 217, 0.28)) 0%, transparent 58%),
+        radial-gradient(ellipse 65% 55% at 74% 85%, light-dark(rgba(255, 200, 175, 0.42), rgba(14, 116, 144, 0.30)) 0%, transparent 60%),
+        radial-gradient(ellipse 60% 50% at 22% 84%, light-dark(rgba(147, 215, 235, 0.45), rgba(30, 58, 138, 0.36)) 0%, transparent 62%),
+        linear-gradient(145deg, light-dark(#DDE9F8, #0D1526) 0%, light-dark(#E7E4F6, #131C31) 52%, light-dark(#D9E7F2, #0B1320) 100%);
+    }
+
+    /* ================= 1. Safari 风格多服务器 Tab 栏（38px） ================= */
+    .tabbar {
+      height: var(--height-tabbar);
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 0 12px;
+      background: var(--color-tabbar-bg);
+      backdrop-filter: blur(26px) saturate(180%);
+      -webkit-backdrop-filter: blur(26px) saturate(180%);
+      border-bottom: 1px solid var(--color-border-subtle);
+      flex-shrink: 0;
+      z-index: 50;
+    }
+
+    /* macOS 原生外层窗口交通灯 */
+    .native-traffic-lights {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 0 4px 0 2px;
+      flex-shrink: 0;
+    }
+
+    .traffic-dot {
+      width: 12px;
+      height: 12px;
+      border-radius: 50%;
+      box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.16);
+    }
+    .traffic-dot.close { background: #FF5F57; }
+    .traffic-dot.min { background: #FEBC2E; }
+    .traffic-dot.max { background: #28C840; }
+
+    .tabs-strip {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      flex: 1;
+      min-width: 0;
+      overflow-x: auto;
+    }
+
+    /* macOS Safari 紧凑胶囊标签 */
+    .server-tab {
+      position: relative;
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      height: 28px;
+      min-width: 158px;
+      max-width: 224px;
+      padding: 0 8px 0 10px;
+      border-radius: 7px;
+      font-size: var(--text-xs);
+      color: var(--color-muted);
+      background: transparent;
+      border: 1px solid transparent;
+      transition: background var(--duration-fast) var(--ease-standard), color var(--duration-fast), box-shadow var(--duration-fast);
+      flex-shrink: 0;
+    }
+
+    .server-tab:hover {
+      background: var(--color-surface-hover);
+      color: var(--color-text);
+    }
+
+    .server-tab.active {
+      background: var(--color-surface-solid);
+      color: var(--color-text);
+      font-weight: 600;
+      border-color: var(--color-border);
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+    }
+
+    .status-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+    .status-dot.connected { background: var(--color-success); }
+    .status-dot.disconnected {
+      background: transparent;
+      border: 1.5px solid var(--color-muted);
+    }
+
+    .tab-name {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      flex: 1;
+      text-align: left;
+    }
+
+    .env-badge {
+      font-size: 10px;
+      font-weight: 600;
+      padding: 1px 6px;
+      border-radius: 999px;
+      line-height: 1.45;
+      flex-shrink: 0;
+    }
+    .env-badge.prod {
+      background: var(--color-danger-soft);
+      color: var(--color-danger);
+    }
+    .env-badge.staging {
+      background: var(--color-warning-soft);
+      color: var(--color-warning);
+    }
+
+    .tab-close {
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--color-muted);
+      opacity: 0.6;
+      flex-shrink: 0;
+    }
+    .tab-close:hover {
+      background: var(--color-surface-active);
+      color: var(--color-text);
+      opacity: 1;
+    }
+
+    .tabbar-actions {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      flex-shrink: 0;
+    }
+
+    .icon-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      height: 26px;
+      min-width: 26px;
+      padding: 0 7px;
+      border-radius: var(--radius-control);
+      color: var(--color-muted);
+      font-size: var(--text-xs);
+      transition: background var(--duration-fast) var(--ease-standard), color var(--duration-fast);
+    }
+    .icon-btn:hover {
+      background: var(--color-surface-hover);
+      color: var(--color-text);
+    }
+
+    /* ================= 2. macOS 风格顶部菜单/状态栏（32px） ================= */
+    .menubar {
+      height: var(--height-menubar);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--space-4);
+      padding: 0 14px;
+      background: var(--color-menubar-bg);
+      backdrop-filter: blur(28px) saturate(190%);
+      -webkit-backdrop-filter: blur(28px) saturate(190%);
+      border-bottom: 1px solid var(--color-border-subtle);
+      flex-shrink: 0;
+      z-index: 45;
+      font-size: var(--text-xs);
+    }
+
+    .menubar-left,
+    .menubar-right {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+
+    .menubar-brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-weight: 700;
+      font-size: 13px;
+      letter-spacing: -0.01em;
+    }
+
+    .menubar-sep {
+      width: 1px;
+      height: 12px;
+      background: var(--color-border);
+    }
+
+    .host-address {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      color: var(--color-muted);
+    }
+
+    .conn-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      height: 20px;
+      padding: 0 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      background: var(--color-success-soft);
+      color: var(--color-success);
+    }
+    .conn-pill.offline {
+      background: var(--color-surface-hover);
+      color: var(--color-muted);
+    }
+
+    .menubar-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      height: 22px;
+      padding: 0 7px;
+      border-radius: 5px;
+      color: var(--color-muted);
+      transition: background var(--duration-fast), color var(--duration-fast);
+    }
+    .menubar-chip:hover {
+      background: var(--color-surface-hover);
+      color: var(--color-text);
+    }
+    .menubar-chip strong {
+      font-family: var(--font-mono);
+      font-weight: 600;
+      color: var(--color-text);
+    }
+
+    .task-center-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      height: 22px;
+      padding: 0 8px;
+      border-radius: 5px;
+      background: var(--color-accent-soft);
+      color: var(--color-accent);
+      font-weight: 600;
+    }
+    .task-center-btn:hover {
+      filter: brightness(0.95);
+    }
+
+    .menubar-clock {
+      font-variant-numeric: tabular-nums;
+      font-weight: 500;
+      color: var(--color-text);
+      padding-left: 2px;
+    }
+
+    /* ================= 3. 主虚拟桌面工作区 ================= */
+    .workspace-stage {
+      position: relative;
+      flex: 1;
+      overflow: hidden;
+    }
+
+    /* macOS 风格桌面图标（右侧整齐排布，带 Squircle 立体图标） */
+    .desktop-icons {
+      position: absolute;
+      top: var(--desktop-padding);
+      right: var(--desktop-padding);
+      bottom: calc(var(--height-dock) + 28px);
+      display: flex;
+      flex-direction: column;
+      flex-wrap: wrap-reverse;
+      align-content: flex-start;
+      gap: 12px;
+      z-index: 5;
+    }
+
+    .desktop-icon {
+      width: 80px;
+      padding: 7px 4px;
+      border-radius: 10px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 5px;
+      transition: background var(--duration-fast) var(--ease-standard);
+    }
+    .desktop-icon:hover {
+      background: light-dark(rgba(255, 255, 255, 0.34), rgba(255, 255, 255, 0.10));
+    }
+
+    .desktop-icon-label {
+      font-size: 11.5px;
+      font-weight: 500;
+      text-align: center;
+      line-height: 1.25;
+      color: var(--color-text);
+      text-shadow: light-dark(0 1px 3px rgba(255, 255, 255, 0.65), 0 1px 4px rgba(0, 0, 0, 0.72));
+    }
+
+    /* 统一 macOS Squircle 应用图标 */
+    .squircle-icon {
+      width: 46px;
+      height: 46px;
+      border-radius: var(--radius-squircle);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      color: #FFFFFF;
+      box-shadow:
+        0 4px 12px rgba(0, 0, 0, 0.16),
+        inset 0 1px 0 rgba(255, 255, 255, 0.38);
+      flex-shrink: 0;
+    }
+    .squircle-icon.sm {
+      width: 44px;
+      height: 44px;
+      border-radius: 11px;
+    }
+    .sq-finder { background: linear-gradient(180deg, #4BA3FF 0%, #007AFF 100%); }
+    .sq-terminal { background: linear-gradient(180deg, #3A3F4B 0%, #181B22 100%); }
+    .sq-services { background: linear-gradient(180deg, #8E7BFF 0%, #5856D6 100%); }
+    .sq-monitor { background: linear-gradient(180deg, #34D399 0%, #16A34A 100%); }
+    .sq-logs { background: linear-gradient(180deg, #FBBF24 0%, #EA580C 100%); }
+    .sq-servers { background: linear-gradient(180deg, #64748B 0%, #334155 100%); }
+    .sq-tasks { background: linear-gradient(180deg, #38BDF8 0%, #0284C7 100%); }
+
+    /* ================= 4. macOS 风格虚拟窗口层 ================= */
+    .window-layer {
+      position: absolute;
+      inset: 0;
+      bottom: calc(var(--height-dock) + 18px);
+      pointer-events: none;
+      z-index: 10;
+    }
+
+    .v-window {
+      position: absolute;
+      display: flex;
+      flex-direction: column;
+      background: var(--color-surface);
+      backdrop-filter: blur(28px) saturate(180%);
+      -webkit-backdrop-filter: blur(28px) saturate(180%);
+      border: 1px solid var(--color-border);
+      border-radius: var(--radius-window);
+      box-shadow: var(--shadow-window), inset 0 1px 0 var(--color-highlight-top);
+      overflow: hidden;
+      pointer-events: auto;
+      min-width: 420px;
+      min-height: 300px;
+      transition: box-shadow var(--duration-normal) var(--ease-standard);
+    }
+
+    .v-window.focused {
+      box-shadow: var(--shadow-window-active), inset 0 1px 0 var(--color-highlight-top);
+    }
+
+    .v-window.maximized {
+      top: 10px !important;
+      left: 12px !important;
+      width: calc(100% - 24px) !important;
+      height: calc(100% - 14px) !important;
+    }
+
+    .v-window.hidden {
+      display: none;
+    }
+
+    /* 内部虚拟窗口控制钮：macOS 风格微缩圆点（默认低饱和度，悬停显色，与外层原生交通灯清晰区隔） */
+    .v-win-dots {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      flex-shrink: 0;
+    }
+
+    .v-dot {
+      width: 11px;
+      height: 11px;
+      border-radius: 50%;
+      background: light-dark(rgba(0, 0, 0, 0.14), rgba(255, 255, 255, 0.18));
+      border: 0.5px solid light-dark(rgba(0, 0, 0, 0.10), rgba(255, 255, 255, 0.12));
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 8px;
+      line-height: 1;
+      color: transparent;
+      transition: background var(--duration-fast), color var(--duration-fast);
+    }
+
+    .v-window.focused .v-dot.close { background: #FF5F57; border-color: rgba(0,0,0,0.14); }
+    .v-window.focused .v-dot.min { background: #FEBC2E; border-color: rgba(0,0,0,0.14); }
+    .v-window.focused .v-dot.max { background: #28C840; border-color: rgba(0,0,0,0.14); }
+
+    .v-win-dots:hover .v-dot { color: rgba(0, 0, 0, 0.62); }
+    .v-win-dots:hover .v-dot.close { background: #FF5F57; }
+    .v-win-dots:hover .v-dot.min { background: #FEBC2E; }
+    .v-win-dots:hover .v-dot.max { background: #28C840; }
+
+    /* 标准窗口标题栏 */
+    .v-window-header {
+      height: 40px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 0 14px;
+      background: light-dark(rgba(246, 247, 250, 0.78), rgba(38, 42, 52, 0.80));
+      border-bottom: 1px solid var(--color-border-subtle);
+      cursor: grab;
+      flex-shrink: 0;
+    }
+    .v-window-header:active { cursor: grabbing; }
+
+    .v-window-title-center {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      min-width: 0;
+      font-size: 13px;
+      font-weight: 600;
+    }
+    .v-window-subtitle {
+      font-size: 11.5px;
+      font-weight: 400;
+      color: var(--color-muted);
+      font-family: var(--font-mono);
+    }
+
+    .v-window-body {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      overflow: hidden;
+    }
+
+    /* ================= 应用 1：macOS Finder 风格文件管理器 ================= */
+    .finder-shell {
+      flex: 1;
+      display: grid;
+      grid-template-columns: 186px 1fr;
+      min-height: 0;
+      height: 100%;
+    }
+
+    /* Full-height 半透明毛玻璃侧边栏 */
+    .finder-sidebar {
+      display: flex;
+      flex-direction: column;
+      background: var(--color-surface-sidebar);
+      border-right: 1px solid var(--color-border);
+      min-height: 0;
+    }
+
+    .finder-sidebar-top {
+      height: 44px;
+      display: flex;
+      align-items: center;
+      padding: 0 14px;
+      cursor: grab;
+      flex-shrink: 0;
+    }
+    .finder-sidebar-top:active { cursor: grabbing; }
+
+    .finder-nav-scroll {
+      flex: 1;
+      padding: 4px 10px 12px;
+      overflow-y: auto;
+    }
+
+    .fm-nav-group-title {
+      padding: 10px 8px 4px;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--color-muted);
+    }
+
+    .fm-nav-item {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 5px 8px;
+      border-radius: 6px;
+      font-size: 12.5px;
+      color: var(--color-text);
+      text-align: left;
+    }
+    .fm-nav-item:hover { background: var(--color-surface-hover); }
+    .fm-nav-item.active {
+      background: var(--color-surface-active);
+      font-weight: 600;
+    }
+
+    .finder-content {
+      display: flex;
+      flex-direction: column;
+      background: var(--color-surface-solid);
+      min-height: 0;
+      min-width: 0;
+    }
+
+    /* Finder 统一工具栏 */
+    .finder-toolbar {
+      height: 44px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 0 14px;
+      border-bottom: 1px solid var(--color-border-subtle);
+      cursor: grab;
+      flex-shrink: 0;
+    }
+    .finder-toolbar:active { cursor: grabbing; }
+
+    .segmented-nav {
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+    }
+
+    .path-bar {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      gap: 3px;
+      height: 27px;
+      padding: 0 9px;
+      border-radius: 7px;
+      background: var(--color-surface-secondary);
+      border: 1px solid var(--color-border-subtle);
+      font-family: var(--font-mono);
+      font-size: 12px;
+      overflow: hidden;
+    }
+    .path-seg {
+      padding: 1px 4px;
+      border-radius: 4px;
+      color: var(--color-muted);
+    }
+    .path-seg:hover { background: var(--color-surface-hover); color: var(--color-text); }
+    .path-seg.current { color: var(--color-text); font-weight: 600; }
+    .path-sep { color: var(--color-muted); opacity: 0.5; }
+
+    .search-input {
+      width: 156px;
+      height: 27px;
+      padding: 0 10px;
+      border-radius: 7px;
+      border: 1px solid var(--color-border);
+      background: var(--color-surface-secondary);
+      font-size: 12px;
+      color: var(--color-text);
+    }
+    .search-input::placeholder { color: var(--color-muted); }
+
+    .btn-primary {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      height: 27px;
+      padding: 0 11px;
+      border-radius: 7px;
+      background: var(--color-accent);
+      color: var(--color-accent-contrast);
+      font-size: 12px;
+      font-weight: 600;
+      box-shadow: 0 1px 2px rgba(0, 122, 255, 0.25);
+    }
+    .btn-primary:hover { filter: brightness(0.95); }
+
+    .btn-secondary {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      height: 27px;
+      padding: 0 10px;
+      border-radius: 7px;
+      background: var(--color-surface-secondary);
+      border: 1px solid var(--color-border);
+      color: var(--color-text);
+      font-size: 12px;
+      font-weight: 500;
+    }
+    .btn-secondary:hover { background: var(--color-surface-hover); }
+
+    .fm-table-wrap {
+      flex: 1;
+      overflow: auto;
+    }
+
+    /* macOS Finder 表格（隔行微弱斑马纹 + 蓝色选中行） */
+    .data-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12.5px;
+    }
+    .data-table th {
+      position: sticky;
+      top: 0;
+      text-align: left;
+      padding: 7px 12px;
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--color-muted);
+      background: var(--color-surface-solid);
+      border-bottom: 1px solid var(--color-border-subtle);
+      white-space: nowrap;
+    }
+    .data-table td {
+      padding: 6.5px 12px;
+      white-space: nowrap;
+    }
+    .data-table tbody tr:nth-child(even) {
+      background: light-dark(rgba(0, 0, 0, 0.022), rgba(255, 255, 255, 0.024));
+    }
+    .data-table tbody tr {
+      cursor: pointer;
+    }
+    .data-table tbody tr:hover {
+      background: var(--color-surface-hover);
+    }
+    .data-table tbody tr.selected {
+      background: var(--color-accent);
+      color: #FFFFFF;
+    }
+    .data-table tbody tr.selected .mono-cell {
+      color: rgba(255, 255, 255, 0.86);
+    }
+
+    .file-cell {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-weight: 500;
+    }
+    .mono-cell {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--color-muted);
+    }
+
+    .fm-footer {
+      height: 26px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 12px;
+      border-top: 1px solid var(--color-border-subtle);
+      background: var(--color-surface-secondary);
+      font-size: 11px;
+      color: var(--color-muted);
+      flex-shrink: 0;
+    }
+
+    /* ================= 应用 2：macOS Terminal 风格 ================= */
+    .v-window.terminal-win {
+      background: rgba(20, 23, 31, 0.92);
+      border-color: rgba(255, 255, 255, 0.14);
+      color: #EAECEF;
+    }
+    .v-window.terminal-win .v-window-header {
+      background: rgba(30, 34, 44, 0.90);
+      border-bottom-color: rgba(255, 255, 255, 0.08);
+      color: #EAECEF;
+    }
+    .term-tabs {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      padding: 5px 10px;
+      background: #1A1E28;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+      font-size: 11.5px;
+      flex-shrink: 0;
+    }
+    .term-tab {
+      padding: 3px 10px;
+      border-radius: 6px;
+      color: #8E95A5;
+    }
+    .term-tab.active {
+      background: rgba(255, 255, 255, 0.10);
+      color: #F5F5F7;
+      font-weight: 500;
+    }
+    .term-viewport {
+      flex: 1;
+      padding: 12px 14px;
+      background: transparent;
+      color: var(--color-terminal-text);
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      line-height: 1.55;
+      overflow-y: auto;
+      user-select: text;
+    }
+    .term-prompt { color: #30D158; }
+    .term-path { color: #64D2FF; }
+    .term-ok { color: #30D158; }
+    .term-muted { color: #8E95A5; }
+    .term-cursor {
+      display: inline-block;
+      width: 7px;
+      height: 14px;
+      background: #F5F5F7;
+      vertical-align: text-bottom;
+      animation: blink 1.1s steps(1) infinite;
+    }
+    @keyframes blink { 50% { opacity: 0; } }
+
+    /* ================= 应用 3：系统监控 & 应用 4：服务管理器 ================= */
+    .monitor-body {
+      padding: 16px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      background: var(--color-surface-solid);
+    }
+    .host-summary-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 16px;
+      padding: 10px 14px;
+      border-radius: 9px;
+      background: var(--color-surface-secondary);
+      border: 1px solid var(--color-border-subtle);
+      font-size: 12px;
+    }
+    .host-summary-item span { color: var(--color-muted); margin-right: 5px; }
+
+    .metric-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 10px;
+    }
+    .metric-card {
+      padding: 12px;
+      border-radius: 10px;
+      background: var(--color-surface-secondary);
+      border: 1px solid var(--color-border-subtle);
+    }
+    .metric-card-label { font-size: 11.5px; color: var(--color-muted); margin-bottom: 4px; }
+    .metric-card-value { font-size: 19px; font-weight: 600; font-family: var(--font-mono); margin-bottom: 8px; }
+
+    .progress-track {
+      height: 5px;
+      border-radius: 999px;
+      background: var(--color-border);
+      overflow: hidden;
+    }
+    .progress-fill { height: 100%; border-radius: 999px; background: var(--color-accent); }
+    .progress-fill.success { background: var(--color-success); }
+    .progress-fill.warning { background: var(--color-warning); }
+
+    .chart-box {
+      padding: 12px 14px;
+      border-radius: 10px;
+      border: 1px solid var(--color-border-subtle);
+      background: var(--color-surface-secondary);
+    }
+    .chart-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 8px;
+      font-size: 12px;
+    }
+
+    .svc-layout {
+      flex: 1;
+      display: grid;
+      grid-template-columns: 1fr 236px;
+      min-height: 0;
+      background: var(--color-surface-solid);
+    }
+    .svc-detail {
+      padding: 14px;
+      border-left: 1px solid var(--color-border-subtle);
+      background: var(--color-surface-secondary);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      font-size: 12px;
+    }
+    .state-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+    }
+    .state-badge.running { background: var(--color-success-soft); color: var(--color-success); }
+    .state-badge.stopped { background: var(--color-surface-hover); color: var(--color-muted); }
+
+    /* ================= 5. macOS 标志性玻璃悬浮 Dock ================= */
+    .dock-wrap {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 10px;
+      display: flex;
+      justify-content: center;
+      pointer-events: none;
+      z-index: 45;
+    }
+
+    .dock {
+      height: var(--height-dock);
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      padding: 0 12px;
+      border-radius: var(--radius-dock);
+      background: var(--color-dock-bg);
+      backdrop-filter: blur(30px) saturate(200%);
+      -webkit-backdrop-filter: blur(30px) saturate(200%);
+      border: 1px solid light-dark(rgba(255, 255, 255, 0.55), rgba(255, 255, 255, 0.16));
+      box-shadow: var(--shadow-dock), inset 0 1px 0 var(--color-highlight-top);
+      pointer-events: auto;
+    }
+
+    .dock-item {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      transition: transform var(--duration-normal) var(--ease-spring);
+    }
+    .dock-item:hover {
+      transform: translateY(-7px) scale(1.16);
+    }
+
+    /* macOS Dock 悬停气泡提示 */
+    .dock-item::before {
+      content: attr(data-label);
+      position: absolute;
+      bottom: calc(100% + 12px);
+      left: 50%;
+      transform: translateX(-50%) scale(0.92);
+      padding: 4px 10px;
+      border-radius: 6px;
+      background: var(--color-popover-bg);
+      border: 1px solid var(--color-border);
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.14);
+      color: var(--color-text);
+      font-size: 11.5px;
+      font-weight: 500;
+      white-space: nowrap;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity var(--duration-fast), transform var(--duration-fast);
+    }
+    .dock-item:hover::before {
+      opacity: 1;
+      transform: translateX(-50%) scale(1);
+    }
+
+    /* 运行中指示点（在图标正下方） */
+    .dock-item.running::after {
+      content: "";
+      position: absolute;
+      bottom: -6px;
+      width: 4px;
+      height: 4px;
+      border-radius: 50%;
+      background: light-dark(rgba(0, 0, 0, 0.65), rgba(255, 255, 255, 0.85));
+    }
+
+    .dock-item-badge {
+      position: absolute;
+      top: -3px;
+      right: -3px;
+      min-width: 17px;
+      height: 17px;
+      padding: 0 4px;
+      border-radius: 999px;
+      background: #FF3B30;
+      color: #FFFFFF;
+      font-size: 10.5px;
+      font-weight: 700;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 2px 5px rgba(255, 59, 48, 0.45);
+    }
+
+    .dock-divider {
+      width: 1px;
+      height: 36px;
+      background: light-dark(rgba(0, 0, 0, 0.16), rgba(255, 255, 255, 0.18));
+      margin: 0 2px;
+    }
+
+    /* ================= 6. 断线遮罩 / 任务中心 / 服务器管理 ================= */
+    .offline-banner {
+      position: absolute;
+      inset: 0;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      z-index: 38;
+      background: light-dark(rgba(220, 232, 248, 0.55), rgba(12, 18, 30, 0.65));
+      backdrop-filter: blur(12px);
+    }
+    .offline-banner.visible { display: flex; }
+
+    .offline-card {
+      width: 420px;
+      padding: 24px;
+      border-radius: 14px;
+      background: var(--color-popover-bg);
+      backdrop-filter: blur(28px);
+      border: 1px solid var(--color-border);
+      box-shadow: var(--shadow-popover);
+    }
+    .offline-card h3 { margin: 0 0 8px; font-size: 16px; font-weight: 600; }
+    .offline-card p { margin: 0 0 18px; color: var(--color-muted); font-size: 13px; }
+
+    .task-popover {
+      position: absolute;
+      top: 10px;
+      right: 14px;
+      width: 392px;
+      border-radius: 14px;
+      background: var(--color-popover-bg);
+      backdrop-filter: blur(30px) saturate(190%);
+      -webkit-backdrop-filter: blur(30px) saturate(190%);
+      border: 1px solid var(--color-border);
+      box-shadow: var(--shadow-popover);
+      z-index: 60;
+      display: none;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    .task-popover.open { display: flex; }
+    .task-popover-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 12px 14px;
+      border-bottom: 1px solid var(--color-border-subtle);
+      font-weight: 600;
+    }
+    .task-list {
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      max-height: 360px;
+      overflow-y: auto;
+    }
+    .task-card {
+      padding: 11px 12px;
+      border-radius: 10px;
+      background: var(--color-surface-secondary);
+      border: 1px solid var(--color-border-subtle);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .task-route {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11.5px;
+      color: var(--color-muted);
+    }
+    .task-name { font-size: 12px; font-weight: 600; font-family: var(--font-mono); }
+    .task-meta {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11px;
+      color: var(--color-muted);
+    }
+
+    .server-manager-overlay {
+      position: absolute;
+      inset: 16px 24px 86px;
+      border-radius: 14px;
+      background: var(--color-popover-bg);
+      backdrop-filter: blur(32px) saturate(190%);
+      -webkit-backdrop-filter: blur(32px) saturate(190%);
+      border: 1px solid var(--color-border);
+      box-shadow: var(--shadow-window-active);
+      z-index: 55;
+      display: none;
+      grid-template-columns: 220px 1fr;
+      overflow: hidden;
+    }
+    .server-manager-overlay.open { display: grid; }
+
+    .sm-sidebar {
+      padding: 14px 10px;
+      background: var(--color-surface-sidebar);
+      border-right: 1px solid var(--color-border);
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .sm-main {
+      padding: 20px 24px;
+      background: var(--color-surface-solid);
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    .sm-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+    .sm-header h2 { margin: 0; font-size: var(--text-title); font-weight: 700; letter-spacing: -0.02em; }
+
+    .host-cards {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+      gap: 12px;
+    }
+    .host-card {
+      padding: 14px;
+      border-radius: 10px;
+      border: 1px solid var(--color-border);
+      background: var(--color-surface-secondary);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      text-align: left;
+      transition: border-color var(--duration-fast), transform var(--duration-fast);
+    }
+    .host-card:hover {
+      border-color: var(--color-accent);
+      transform: translateY(-1px);
+    }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- ==================== 1. Safari 风格多服务器 Tab 栏 ==================== -->
+    <header class="tabbar" aria-label="服务器标签栏">
+      <div class="native-traffic-lights" aria-hidden="true" title="外层原生 macOS 窗口控制">
+        <span class="traffic-dot close"></span>
+        <span class="traffic-dot min"></span>
+        <span class="traffic-dot max"></span>
+      </div>
+
+      <div class="tabs-strip" role="tablist" aria-label="已打开的服务器工作区">
+        <button class="server-tab active" role="tab" aria-selected="true" data-tab="prod-a" title="生产 A · ubuntu@10.24.0.18:22 · 已连接">
+          <span class="status-dot connected" aria-hidden="true"></span>
+          <span class="tab-name">生产 A · Web</span>
+          <span class="env-badge prod">生产</span>
+          <span class="tab-close" aria-hidden="true">×</span>
+        </button>
+
+        <button class="server-tab" role="tab" aria-selected="false" data-tab="staging-b" title="测试 B · deploy@10.24.1.42:22 · 已连接">
+          <span class="status-dot connected" aria-hidden="true"></span>
+          <span class="tab-name">测试 B · 预发</span>
+          <span class="env-badge staging">测试</span>
+          <span class="tab-close" aria-hidden="true">×</span>
+        </button>
+
+        <button class="server-tab" role="tab" aria-selected="false" data-tab="db-c" title="数据库 C · postgres@10.24.2.9:22 · 未连接">
+          <span class="status-dot disconnected" aria-hidden="true"></span>
+          <span class="tab-name">数据库 C · 从库</span>
+          <span class="tab-close" aria-hidden="true">×</span>
+        </button>
+      </div>
+
+      <div class="tabbar-actions">
+        <button class="icon-btn" id="openServerManagerBtn" title="新建服务器标签页 (⌘T)" aria-label="打开服务器管理">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>
+        </button>
+        <button class="icon-btn" title="全部标签页" aria-label="全部标签页">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- ==================== 2. macOS 风格顶部菜单/状态栏 ==================== -->
+    <div class="menubar" aria-label="当前工作区菜单与状态栏">
+      <div class="menubar-left">
+        <span class="menubar-brand">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--color-accent)" stroke-width="2.2" aria-hidden="true">
+            <rect x="2" y="3" width="20" height="14" rx="3"/>
+            <path d="M8 21h8M12 17v4"/>
+          </svg>
+          <span id="statusHostName">生产 A</span>
+        </span>
+        <span id="statusEnvBadge" class="env-badge prod">生产环境</span>
+        <span class="menubar-sep" aria-hidden="true"></span>
+        <span id="statusHostAddr" class="host-address">ubuntu@10.24.0.18:22</span>
+        <span id="statusConnPill" class="conn-pill">
+          <span class="status-dot connected" aria-hidden="true"></span>
+          <span>已连接 · 14ms</span>
+        </span>
+      </div>
+
+      <div class="menubar-right">
+        <button class="menubar-chip" data-open-win="win-monitor" title="打开系统监控">
+          <span>CPU</span><strong id="chipCpu">18%</strong>
+        </button>
+        <button class="menubar-chip" data-open-win="win-monitor" title="打开系统监控">
+          <span>RAM</span><strong id="chipRam">42%</strong>
+        </button>
+        <button class="menubar-chip" data-open-win="win-monitor" title="打开系统监控">
+          <span>磁盘</span><strong id="chipDisk">61%</strong>
+        </button>
+
+        <button class="task-center-btn" id="taskCenterBtn" aria-expanded="false" aria-controls="taskPopover">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+          <span>传输 2</span>
+        </button>
+
+        <button class="menubar-chip" id="themeToggleBtn" title="切换浅色 / 深色外观" aria-label="切换浅色或深色外观">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+        </button>
+
+        <button class="menubar-chip" title="Spotlight 启动器 (⌘K)" aria-label="搜索与启动器">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+        </button>
+
+        <span class="menubar-clock">周四 19:59</span>
+      </div>
+    </div>
+
+    <!-- ==================== 3. 主虚拟桌面工作区 ==================== -->
+    <main class="workspace-stage" id="workspaceStage">
+      <!-- 右侧 macOS 风格桌面图标 -->
+      <nav class="desktop-icons" aria-label="桌面快捷图标">
+        <button class="desktop-icon" data-open-win="win-files">
+          <span class="squircle-icon sq-finder">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>
+          </span>
+          <span class="desktop-icon-label">文件管理器</span>
+        </button>
+
+        <button class="desktop-icon" data-open-win="win-terminal">
+          <span class="squircle-icon sq-terminal">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+          </span>
+          <span class="desktop-icon-label">终端</span>
+        </button>
+
+        <button class="desktop-icon" data-open-win="win-services">
+          <span class="squircle-icon sq-services">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/><circle cx="7.5" cy="7" r="1" fill="currentColor"/><circle cx="7.5" cy="17" r="1" fill="currentColor"/></svg>
+          </span>
+          <span class="desktop-icon-label">服务管理</span>
+        </button>
+
+        <button class="desktop-icon" data-open-win="win-monitor">
+          <span class="squircle-icon sq-monitor">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+          </span>
+          <span class="desktop-icon-label">活动监视器</span>
+        </button>
+
+        <button class="desktop-icon" data-open-win="win-terminal">
+          <span class="squircle-icon sq-logs">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M6 3.5h8.5L19 8v12.5a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1v-16a1 1 0 0 1 1-1Z"/><path d="M8.5 12h7M8.5 16h5"/></svg>
+          </span>
+          <span class="desktop-icon-label">日志查看器</span>
+        </button>
+      </nav>
+
+      <!-- ==================== 4. macOS 风格虚拟窗口层 ==================== -->
+      <div class="window-layer" id="windowLayer">
+        <!-- 窗口 A：Finder 风格文件管理器 -->
+        <section class="v-window focused" id="win-files" style="top: 22px; left: 32px; width: 820px; height: 486px; z-index: 22;" aria-label="文件管理器">
+          <div class="finder-shell">
+            <!-- 左侧通顶半透明毛玻璃侧边栏 -->
+            <aside class="finder-sidebar">
+              <div class="finder-sidebar-top" data-drag-handle="win-files">
+                <div class="v-win-dots">
+                  <button class="v-dot close" data-win-action="close" data-target="win-files" title="关闭" aria-label="关闭">×</button>
+                  <button class="v-dot min" data-win-action="min" data-target="win-files" title="最小化" aria-label="最小化">−</button>
+                  <button class="v-dot max" data-win-action="max" data-target="win-files" title="全屏/还原" aria-label="最大化">+</button>
+                </div>
+              </div>
+              <div class="finder-nav-scroll scroller">
+                <div class="fm-nav-group-title">个人收藏</div>
+                <button class="fm-nav-item active">📁 octodesk</button>
+                <button class="fm-nav-item">🏠 /home/ubuntu</button>
+                <button class="fm-nav-item">⚙️ /etc/nginx</button>
+                <button class="fm-nav-item">📄 /var/log/nginx</button>
+
+                <div class="fm-nav-group-title">位置与挂载</div>
+                <button class="fm-nav-item">💾 根目录 / (61%)</button>
+                <button class="fm-nav-item">💾 /data (34%)</button>
+
+                <div class="fm-nav-group-title">已连接主机</div>
+                <button class="fm-nav-item" data-jump-tab="staging-b">🖥️ 测试 B · 预发</button>
+              </div>
+            </aside>
+
+            <!-- 右侧统一工具栏 + 文件列表 -->
+            <div class="finder-content">
+              <div class="finder-toolbar" data-drag-handle="win-files">
+                <div class="segmented-nav">
+                  <button class="icon-btn" title="后退" aria-label="后退">‹</button>
+                  <button class="icon-btn" title="前进" aria-label="前进">›</button>
+                  <button class="icon-btn" title="刷新" aria-label="刷新">↻</button>
+                </div>
+
+                <div class="path-bar" aria-label="当前路径">
+                  <span class="path-seg">/</span>
+                  <span class="path-seg">var</span>
+                  <span class="path-sep">/</span>
+                  <span class="path-seg">www</span>
+                  <span class="path-sep">/</span>
+                  <span class="path-seg current">octodesk</span>
+                </div>
+
+                <input class="search-input" type="search" placeholder="搜索当前目录" aria-label="搜索当前目录" />
+                <button class="btn-secondary" title="跨服务器发送到其他主机">发送到…</button>
+                <button class="btn-primary">上传</button>
+              </div>
+
+              <div class="fm-table-wrap scroller">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>名称</th>
+                      <th>大小</th>
+                      <th>修改时间</th>
+                      <th>权限</th>
+                      <th>所有者</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr class="selected">
+                      <td><span class="file-cell">📁 releases</span></td>
+                      <td class="mono-cell">—</td>
+                      <td class="mono-cell">今天 18:40</td>
+                      <td class="mono-cell">drwxr-xr-x</td>
+                      <td class="mono-cell">www-data</td>
+                    </tr>
+                    <tr>
+                      <td><span class="file-cell">📁 config</span></td>
+                      <td class="mono-cell">—</td>
+                      <td class="mono-cell">昨天 14:12</td>
+                      <td class="mono-cell">drwxr-x---</td>
+                      <td class="mono-cell">ubuntu</td>
+                    </tr>
+                    <tr>
+                      <td><span class="file-cell">📁 logs</span></td>
+                      <td class="mono-cell">—</td>
+                      <td class="mono-cell">今天 19:45</td>
+                      <td class="mono-cell">drwxr-xr-x</td>
+                      <td class="mono-cell">www-data</td>
+                    </tr>
+                    <tr>
+                      <td><span class="file-cell">📄 nginx.conf</span></td>
+                      <td class="mono-cell">4.2 KB</td>
+                      <td class="mono-cell">今天 16:08</td>
+                      <td class="mono-cell">-rw-r--r--</td>
+                      <td class="mono-cell">root</td>
+                    </tr>
+                    <tr>
+                      <td><span class="file-cell">📄 docker-compose.yml</span></td>
+                      <td class="mono-cell">2.8 KB</td>
+                      <td class="mono-cell">11月24日 11:20</td>
+                      <td class="mono-cell">-rw-r--r--</td>
+                      <td class="mono-cell">ubuntu</td>
+                    </tr>
+                    <tr>
+                      <td><span class="file-cell">📦 backup-2026-11.tar.gz</span></td>
+                      <td class="mono-cell">384.6 MB</td>
+                      <td class="mono-cell">今天 03:00</td>
+                      <td class="mono-cell">-rw-------</td>
+                      <td class="mono-cell">ubuntu</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+
+              <div class="fm-footer">
+                <span>6 个项目，已选择 1 项 · 48.2 GB 可用</span>
+                <span>SFTP 已就绪 · 支持跨服务器复制粘贴</span>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 窗口 B：macOS Terminal 风格终端 -->
+        <section class="v-window terminal-win" id="win-terminal" style="top: 236px; left: 530px; width: 640px; height: 336px; z-index: 20;" aria-label="终端">
+          <div class="v-window-header" data-drag-handle="win-terminal">
+            <div class="v-win-dots">
+              <button class="v-dot close" data-win-action="close" data-target="win-terminal" title="关闭" aria-label="关闭">×</button>
+              <button class="v-dot min" data-win-action="min" data-target="win-terminal" title="最小化" aria-label="最小化">−</button>
+              <button class="v-dot max" data-win-action="max" data-target="win-terminal" title="最大化" aria-label="最大化">+</button>
+            </div>
+            <div class="v-window-title-center">
+              <span>终端</span>
+              <span class="v-window-subtitle">ubuntu@prod-web-01 — zsh (PTY)</span>
+            </div>
+            <span style="width: 48px;"></span>
+          </div>
+
+          <div class="v-window-body">
+            <div class="term-tabs">
+              <span class="term-tab active">1 · /var/www/octodesk</span>
+              <span class="term-tab">2 · journalctl -f nginx</span>
+              <span style="margin-left:auto; font-size:11px; color:#30D158;">● PTY 已连接</span>
+            </div>
+            <div class="term-viewport scroller">
+              <div><span class="term-prompt">ubuntu@prod-web-01</span>:<span class="term-path">/var/www/octodesk</span>$ systemctl status nginx --no-pager</div>
+              <div><span class="term-ok">●</span> nginx.service - A high performance web server and a reverse proxy server</div>
+              <div class="term-muted">     Loaded: loaded (/usr/lib/systemd/system/nginx.service; enabled)</div>
+              <div>     Active: <span class="term-ok">active (running)</span> since Tue 2026-10-15 09:14:22 CST; 1 month 11 days ago</div>
+              <div class="term-muted">   Main PID: 1184 (nginx) · Tasks: 5 (limit: 9416) · Memory: 28.4M</div>
+              <br />
+              <div><span class="term-prompt">ubuntu@prod-web-01</span>:<span class="term-path">/var/www/octodesk</span>$ <span class="term-cursor"></span></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 窗口 C：活动监视器（系统监控） -->
+        <section class="v-window hidden" id="win-monitor" style="top: 56px; left: 210px; width: 760px; height: 468px; z-index: 25;" aria-label="系统监控">
+          <div class="v-window-header" data-drag-handle="win-monitor">
+            <div class="v-win-dots">
+              <button class="v-dot close" data-win-action="close" data-target="win-monitor" title="关闭" aria-label="关闭">×</button>
+              <button class="v-dot min" data-win-action="min" data-target="win-monitor" title="最小化" aria-label="最小化">−</button>
+              <button class="v-dot max" data-win-action="max" data-target="win-monitor" title="最大化" aria-label="最大化">+</button>
+            </div>
+            <div class="v-window-title-center">
+              <span>活动监视器</span>
+              <span class="v-window-subtitle">每 3 秒采样 · 最后更新 19:59:12</span>
+            </div>
+            <span style="width: 48px;"></span>
+          </div>
+          <div class="v-window-body monitor-body scroller">
+            <div class="host-summary-bar">
+              <div class="host-summary-item"><span>发行版</span><strong>Ubuntu 24.04.1 LTS</strong></div>
+              <div class="host-summary-item"><span>内核</span><strong>6.8.0-49-generic</strong></div>
+              <div class="host-summary-item"><span>运行时间</span><strong>42 天 10 小时</strong></div>
+              <div class="host-summary-item"><span>CPU</span><strong>4 vCPU (x86_64)</strong></div>
+            </div>
+
+            <div class="metric-grid">
+              <div class="metric-card">
+                <div class="metric-card-label">CPU 使用率</div>
+                <div class="metric-card-value">18.4%</div>
+                <div class="progress-track"><div class="progress-fill" style="width: 18.4%"></div></div>
+              </div>
+              <div class="metric-card">
+                <div class="metric-card-label">内存使用</div>
+                <div class="metric-card-value">3.36 / 8 GB</div>
+                <div class="progress-track"><div class="progress-fill success" style="width: 42%"></div></div>
+              </div>
+              <div class="metric-card">
+                <div class="metric-card-label">根分区磁盘</div>
+                <div class="metric-card-value">61.0%</div>
+                <div class="progress-track"><div class="progress-fill warning" style="width: 61%"></div></div>
+              </div>
+              <div class="metric-card">
+                <div class="metric-card-label">网络吞吐</div>
+                <div class="metric-card-value">12.4 MB/s</div>
+                <div style="font-size:11px; color:var(--color-muted);">↓ 4.1 MB/s · ↑ 8.3 MB/s</div>
+              </div>
+            </div>
+
+            <div class="chart-box">
+              <div class="chart-header">
+                <strong>CPU 与内存历史趋势（会话内最近 15 分钟）</strong>
+                <span style="color:var(--color-muted);">蓝：CPU · 绿：内存</span>
+              </div>
+              <svg viewBox="0 0 680 140" width="100%" height="140" role="img" aria-label="CPU 与内存 15 分钟历史曲线示意">
+                <line x1="0" y1="35" x2="680" y2="35" stroke="var(--color-border-subtle)" stroke-dasharray="4 4"/>
+                <line x1="0" y1="70" x2="680" y2="70" stroke="var(--color-border-subtle)" stroke-dasharray="4 4"/>
+                <line x1="0" y1="105" x2="680" y2="105" stroke="var(--color-border-subtle)" stroke-dasharray="4 4"/>
+                <polyline fill="none" stroke="var(--color-success)" stroke-width="2" points="0,84 68,82 136,80 204,81 272,79 340,78 408,79 476,77 544,76 612,78 680,77"/>
+                <polyline fill="none" stroke="var(--color-accent)" stroke-width="2.2" points="0,115 68,110 136,118 204,96 272,102 340,108 408,92 476,105 544,112 612,108 680,111"/>
+              </svg>
+            </div>
+          </div>
+        </section>
+
+        <!-- 窗口 D：服务管理器 -->
+        <section class="v-window hidden" id="win-services" style="top: 76px; left: 170px; width: 780px; height: 450px; z-index: 26;" aria-label="服务管理器">
+          <div class="v-window-header" data-drag-handle="win-services">
+            <div class="v-win-dots">
+              <button class="v-dot close" data-win-action="close" data-target="win-services" title="关闭" aria-label="关闭">×</button>
+              <button class="v-dot min" data-win-action="min" data-target="win-services" title="最小化" aria-label="最小化">−</button>
+              <button class="v-dot max" data-win-action="max" data-target="win-services" title="最大化" aria-label="最大化">+</button>
+            </div>
+            <div class="v-window-title-center">
+              <span>服务管理</span>
+              <span class="v-window-subtitle">systemd · 生产 A</span>
+            </div>
+            <span style="width: 48px;"></span>
+          </div>
+          <div class="v-window-body">
+            <div class="finder-toolbar" style="height:40px; cursor:default; background:var(--color-surface-solid);">
+              <input class="search-input" style="flex:1" type="search" placeholder="筛选 systemd 服务名称或描述…" />
+              <button class="btn-secondary">状态：全部</button>
+              <button class="btn-secondary">刷新</button>
+            </div>
+            <div class="svc-layout">
+              <div class="fm-table-wrap scroller">
+                <table class="data-table">
+                  <thead>
+                    <tr><th>服务名</th><th>运行状态</th><th>自启动</th><th>描述</th></tr>
+                  </thead>
+                  <tbody>
+                    <tr class="selected">
+                      <td class="mono-cell" style="font-weight:600;">nginx.service</td>
+                      <td><span class="state-badge running" style="background:rgba(255,255,255,0.22); color:#fff;">● 运行中</span></td>
+                      <td>已启用</td>
+                      <td>High performance web server</td>
+                    </tr>
+                    <tr>
+                      <td class="mono-cell" style="color:var(--color-text); font-weight:600;">postgresql.service</td>
+                      <td><span class="state-badge running">● 运行中</span></td>
+                      <td>已启用</td>
+                      <td style="color:var(--color-muted);">PostgreSQL RDBMS</td>
+                    </tr>
+                    <tr>
+                      <td class="mono-cell" style="color:var(--color-text); font-weight:600;">redis-server.service</td>
+                      <td><span class="state-badge running">● 运行中</span></td>
+                      <td>已启用</td>
+                      <td style="color:var(--color-muted);">Advanced key-value store</td>
+                    </tr>
+                    <tr>
+                      <td class="mono-cell" style="color:var(--color-text); font-weight:600;">certbot.timer</td>
+                      <td><span class="state-badge stopped">○ 等待中</span></td>
+                      <td>已启用</td>
+                      <td style="color:var(--color-muted);">Run certbot twice daily</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+              <aside class="svc-detail">
+                <strong style="font-size:14px;">nginx.service</strong>
+                <div style="color:var(--color-muted);">ActiveState: active (running)<br/>Main PID: 1184 · 内存 28.4 MB</div>
+                <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:4px;">
+                  <button class="btn-primary">重启</button>
+                  <button class="btn-secondary">停止</button>
+                  <button class="btn-secondary">查看日志</button>
+                </div>
+                <div style="margin-top:8px; padding-top:8px; border-top:1px solid var(--color-border-subtle); color:var(--color-muted);">
+                  危险操作将弹出确认框，展示主机名、服务名与实际执行命令。
+                </div>
+              </aside>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <!-- 断线/未连接状态遮罩 -->
+      <div class="offline-banner" id="offlineBanner" role="status">
+        <div class="offline-card">
+          <h3>数据库 C 当前未连接</h3>
+          <p>工作区窗口布局已保留，写操作已禁用。重新连接后可继续浏览目录、查看服务与资源监控（终端会话不会假装恢复原 shell）。</p>
+          <div style="display:flex; gap:8px;">
+            <button class="btn-primary" id="reconnectBtn">重新连接 (postgres@10.24.2.9)</button>
+            <button class="btn-secondary" id="backToServersBtn">服务器管理</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- ==================== 5. 全局任务中心浮层 ==================== -->
+      <aside class="task-popover" id="taskPopover" aria-label="全局传输与任务中心">
+        <div class="task-popover-header">
+          <span>全局任务中心（跨窗口同步）</span>
+          <button class="icon-btn" id="closeTaskPopover" aria-label="关闭任务中心">×</button>
+        </div>
+        <div class="task-list scroller">
+          <div class="task-card">
+            <div class="task-route">
+              <strong>生产 A → 测试 B</strong>
+              <span style="color:var(--color-accent); font-weight:600;">传输中 · 68%</span>
+            </div>
+            <div class="task-name">backup-2026-11.tar.gz</div>
+            <div class="progress-track"><div class="progress-fill" style="width: 68%"></div></div>
+            <div class="task-meta">
+              <span>261.5 / 384.6 MB · 48.2 MB/s · 约 3s</span>
+              <span style="display:flex; gap:6px;">
+                <button class="btn-secondary" style="height:22px; padding:0 7px;">暂停</button>
+                <button class="btn-secondary" style="height:22px; padding:0 7px; color:var(--color-danger);">取消</button>
+              </span>
+            </div>
+          </div>
+
+          <div class="task-card">
+            <div class="task-route">
+              <strong>生产 A → 测试 B</strong>
+              <span style="color:var(--color-success); font-weight:600;">已完成（SHA-256 已校验）</span>
+            </div>
+            <div class="task-name">nginx.conf → /etc/nginx/sites-available/</div>
+            <div class="task-meta">
+              <span>4.2 KB · 耗时 180ms</span>
+              <button class="btn-secondary" style="height:22px; padding:0 8px;">打开目标目录</button>
+            </div>
+          </div>
+        </div>
+      </aside>
+
+      <!-- ==================== 6. 服务器管理浮窗 ==================== -->
+      <section class="server-manager-overlay" id="serverManagerOverlay" aria-label="服务器管理">
+        <aside class="sm-sidebar">
+          <div class="fm-nav-group-title">服务器分组</div>
+          <button class="fm-nav-item active">全部服务器 (4)</button>
+          <button class="fm-nav-item">★ 收藏主机 (2)</button>
+          <button class="fm-nav-item">最近连接 (3)</button>
+          <div class="fm-nav-group-title">自定义分组</div>
+          <button class="fm-nav-item">生产集群 (2)</button>
+          <button class="fm-nav-item">测试与预发 (1)</button>
+          <button class="fm-nav-item">数据库节点 (1)</button>
+        </aside>
+        <div class="sm-main scroller">
+          <div class="sm-header">
+            <div>
+              <h2>服务器管理</h2>
+              <div style="color:var(--color-muted); font-size:12px;">选择主机以打开或切换独立虚拟桌面工作区</div>
+            </div>
+            <div style="display:flex; gap:8px; align-items:center;">
+              <input class="search-input" style="width:210px" type="search" placeholder="搜索主机名称、IP 或用户名…" />
+              <button class="btn-primary">+ 新建连接</button>
+              <button class="btn-secondary" id="closeServerManagerBtn">返回桌面</button>
+            </div>
+          </div>
+
+          <div class="host-cards">
+            <button class="host-card" data-jump-tab="prod-a">
+              <div style="display:flex; justify-content:space-between; align-items:center;">
+                <strong>生产 A · Web 主节点</strong>
+                <span class="env-badge prod">生产</span>
+              </div>
+              <div class="host-address">ubuntu@10.24.0.18:22</div>
+              <div style="font-size:12px; color:var(--color-success);">● 已连接 · Ubuntu 24.04 · systemd</div>
+            </button>
+
+            <button class="host-card" data-jump-tab="staging-b">
+              <div style="display:flex; justify-content:space-between; align-items:center;">
+                <strong>测试 B · 预发环境</strong>
+                <span class="env-badge staging">测试</span>
+              </div>
+              <div class="host-address">deploy@10.24.1.42:22</div>
+              <div style="font-size:12px; color:var(--color-success);">● 已连接 · Debian 12 · systemd</div>
+            </button>
+
+            <button class="host-card" data-jump-tab="db-c">
+              <div style="display:flex; justify-content:space-between; align-items:center;">
+                <strong>数据库 C · 从库节点</strong>
+                <span class="env-badge" style="background:var(--color-surface-hover); color:var(--color-muted);">待连接</span>
+              </div>
+              <div class="host-address">postgres@10.24.2.9:22</div>
+              <div style="font-size:12px; color:var(--color-muted);">○ 最近连接：2 小时前</div>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== 7. macOS 玻璃悬浮 Dock ==================== -->
+      <div class="dock-wrap">
+        <nav class="dock" aria-label="应用 Dock">
+          <button class="dock-item" id="dockServersBtn" data-label="服务器管理" aria-label="服务器管理">
+            <span class="squircle-icon sm sq-servers">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+            </span>
+          </button>
+
+          <span class="dock-divider" aria-hidden="true"></span>
+
+          <button class="dock-item running" data-open-win="win-files" data-label="文件管理器" aria-label="文件管理器">
+            <span class="squircle-icon sm sq-finder">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>
+            </span>
+          </button>
+
+          <button class="dock-item running" data-open-win="win-terminal" data-label="终端" aria-label="终端">
+            <span class="squircle-icon sm sq-terminal">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+            </span>
+          </button>
+
+          <button class="dock-item" data-open-win="win-services" data-label="服务管理" aria-label="服务管理">
+            <span class="squircle-icon sm sq-services">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/><circle cx="7.5" cy="7" r="1" fill="currentColor"/><circle cx="7.5" cy="17" r="1" fill="currentColor"/></svg>
+            </span>
+          </button>
+
+          <button class="dock-item running" data-open-win="win-monitor" data-label="活动监视器" aria-label="活动监视器">
+            <span class="squircle-icon sm sq-monitor">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+            </span>
+          </button>
+
+          <button class="dock-item" data-open-win="win-terminal" data-label="日志查看器" aria-label="日志查看器">
+            <span class="squircle-icon sm sq-logs">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M6 3.5h8.5L19 8v12.5a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1v-16a1 1 0 0 1 1-1Z"/><path d="M8.5 12h7M8.5 16h5"/></svg>
+            </span>
+          </button>
+
+          <span class="dock-divider" aria-hidden="true"></span>
+
+          <button class="dock-item" id="dockTaskBtn" data-label="传输任务中心" aria-label="传输任务中心">
+            <span class="squircle-icon sm sq-tasks">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+            </span>
+            <span class="dock-item-badge">2</span>
+          </button>
+        </nav>
+      </div>
+    </main>
+  </div>
+
+  <script>
+    // ========= 1. 浅色/深色主题切换 =========
+    const colorSchemeMeta = document.querySelector('meta[name="color-scheme"]');
+    const themeToggleBtn = document.getElementById("themeToggleBtn");
+
+    function getEffectiveScheme() {
+      const content = colorSchemeMeta.content;
+      if (content === "light" || content === "dark") return content;
+      return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+    }
+
+    themeToggleBtn.addEventListener("click", () => {
+      const current = getEffectiveScheme();
+      const target = current === "dark" ? "light" : "dark";
+      const systemPref = window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+
+      try {
+        if (target === systemPref) {
+          localStorage.removeItem("color-scheme");
+          colorSchemeMeta.content = "light dark";
+        } else {
+          localStorage.setItem("color-scheme", target);
+          colorSchemeMeta.content = target;
+        }
+      } catch {
+        colorSchemeMeta.content = target;
+      }
+    });
+
+    // ========= 2. 虚拟窗口聚焦、打开、最小化、最大化、关闭、拖动 =========
+    let topZ = 30;
+    const windows = Array.from(document.querySelectorAll(".v-window"));
+
+    function focusWindow(winEl) {
+      windows.forEach((w) => w.classList.remove("focused"));
+      winEl.classList.remove("hidden");
+      winEl.classList.add("focused");
+      winEl.style.zIndex = ++topZ;
+      const dockBtn = document.querySelector(`.dock-item[data-open-win="${winEl.id}"]`);
+      if (dockBtn) dockBtn.classList.add("running");
+    }
+
+    windows.forEach((winEl) => {
+      winEl.addEventListener("mousedown", () => focusWindow(winEl));
+    });
+
+    document.querySelectorAll("[data-open-win]").forEach((trigger) => {
+      trigger.addEventListener("click", () => {
+        const target = document.getElementById(trigger.dataset.openWin);
+        if (target) focusWindow(target);
+      });
+    });
+
+    document.querySelectorAll("[data-win-action]").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const winEl = document.getElementById(btn.dataset.target);
+        if (!winEl) return;
+        const action = btn.dataset.winAction;
+        if (action === "min") {
+          winEl.classList.add("hidden");
+          winEl.classList.remove("focused");
+        } else if (action === "max") {
+          winEl.classList.toggle("maximized");
+          focusWindow(winEl);
+        } else if (action === "close") {
+          winEl.classList.add("hidden");
+          winEl.classList.remove("focused", "maximized");
+          const dockBtn = document.querySelector(`.dock-item[data-open-win="${winEl.id}"]`);
+          if (dockBtn) dockBtn.classList.remove("running");
+        }
+      });
+    });
+
+    document.querySelectorAll("[data-drag-handle]").forEach((header) => {
+      const winEl = document.getElementById(header.dataset.dragHandle);
+      header.addEventListener("dblclick", (e) => {
+        if (e.target.closest("button, input")) return;
+        winEl.classList.toggle("maximized");
+        focusWindow(winEl);
+      });
+
+      header.addEventListener("mousedown", (e) => {
+        if (e.target.closest("button, input") || winEl.classList.contains("maximized")) return;
+        focusWindow(winEl);
+        const startX = e.clientX;
+        const startY = e.clientY;
+        const startLeft = winEl.offsetLeft;
+        const startTop = winEl.offsetTop;
+        const layer = document.getElementById("windowLayer");
+
+        function onMove(ev) {
+          const nextLeft = Math.max(0, Math.min(layer.clientWidth - 120, startLeft + ev.clientX - startX));
+          const nextTop = Math.max(0, Math.min(layer.clientHeight - 48, startTop + ev.clientY - startY));
+          winEl.style.left = nextLeft + "px";
+          winEl.style.top = nextTop + "px";
+        }
+        function onUp() {
+          window.removeEventListener("mousemove", onMove);
+          window.removeEventListener("mouseup", onUp);
+        }
+        window.addEventListener("mousemove", onMove);
+        window.addEventListener("mouseup", onUp);
+      });
+    });
+
+    // ========= 3. 服务器 Tab 切换 =========
+    const hostProfiles = {
+      "prod-a": {
+        name: "生产 A",
+        badge: "生产环境",
+        badgeClass: "prod",
+        addr: "ubuntu@10.24.0.18:22",
+        connected: true,
+        latency: "14ms",
+        cpu: "18%",
+        ram: "42%",
+        disk: "61%"
+      },
+      "staging-b": {
+        name: "测试 B",
+        badge: "测试环境",
+        badgeClass: "staging",
+        addr: "deploy@10.24.1.42:22",
+        connected: true,
+        latency: "9ms",
+        cpu: "7%",
+        ram: "29%",
+        disk: "38%"
+      },
+      "db-c": {
+        name: "数据库 C",
+        badge: "未连接",
+        badgeClass: "",
+        addr: "postgres@10.24.2.9:22",
+        connected: false,
+        latency: "—",
+        cpu: "未知",
+        ram: "未知",
+        disk: "未知"
+      }
+    };
+
+    const offlineBanner = document.getElementById("offlineBanner");
+
+    function switchServerTab(tabId) {
+      const profile = hostProfiles[tabId];
+      if (!profile) return;
+
+      document.querySelectorAll(".server-tab").forEach((t) => {
+        const active = t.dataset.tab === tabId;
+        t.classList.toggle("active", active);
+        t.setAttribute("aria-selected", String(active));
+      });
+
+      document.getElementById("statusHostName").textContent = profile.name;
+      const badgeEl = document.getElementById("statusEnvBadge");
+      badgeEl.textContent = profile.badge;
+      badgeEl.className = "env-badge " + profile.badgeClass;
+      document.getElementById("statusHostAddr").textContent = profile.addr;
+
+      const pill = document.getElementById("statusConnPill");
+      if (profile.connected) {
+        pill.className = "conn-pill";
+        pill.innerHTML = `<span class="status-dot connected" aria-hidden="true"></span><span>已连接 · ${profile.latency}</span>`;
+        offlineBanner.classList.remove("visible");
+      } else {
+        pill.className = "conn-pill offline";
+        pill.innerHTML = `<span class="status-dot disconnected" aria-hidden="true"></span><span>未连接（数据已过期）</span>`;
+        offlineBanner.classList.add("visible");
+      }
+
+      document.getElementById("chipCpu").textContent = profile.cpu;
+      document.getElementById("chipRam").textContent = profile.ram;
+      document.getElementById("chipDisk").textContent = profile.disk;
+    }
+
+    document.querySelectorAll(".server-tab").forEach((tab) => {
+      tab.addEventListener("click", () => switchServerTab(tab.dataset.tab));
+    });
+
+    // ========= 4. 任务中心 & 服务器管理 =========
+    const taskPopover = document.getElementById("taskPopover");
+    const taskCenterBtn = document.getElementById("taskCenterBtn");
+    const dockTaskBtn = document.getElementById("dockTaskBtn");
+
+    function toggleTasks() {
+      const open = taskPopover.classList.toggle("open");
+      taskCenterBtn.setAttribute("aria-expanded", String(open));
+    }
+    taskCenterBtn.addEventListener("click", toggleTasks);
+    dockTaskBtn.addEventListener("click", toggleTasks);
+    document.getElementById("closeTaskPopover").addEventListener("click", () => {
+      taskPopover.classList.remove("open");
+      taskCenterBtn.setAttribute("aria-expanded", "false");
+    });
+
+    const serverManagerOverlay = document.getElementById("serverManagerOverlay");
+    function toggleServerManager(show) {
+      serverManagerOverlay.classList.toggle("open", show);
+    }
+    document.getElementById("openServerManagerBtn").addEventListener("click", () => toggleServerManager(true));
+    document.getElementById("dockServersBtn").addEventListener("click", () => toggleServerManager(true));
+    document.getElementById("backToServersBtn").addEventListener("click", () => toggleServerManager(true));
+    document.getElementById("closeServerManagerBtn").addEventListener("click", () => toggleServerManager(false));
+
+    document.querySelectorAll("[data-jump-tab]").forEach((card) => {
+      card.addEventListener("click", () => {
+        switchServerTab(card.dataset.jumpTab);
+        toggleServerManager(false);
+      });
+    });
+
+    document.getElementById("reconnectBtn").addEventListener("click", () => {
+      hostProfiles["db-c"].connected = true;
+      hostProfiles["db-c"].badge = "已恢复";
+      hostProfiles["db-c"].latency = "11ms";
+      hostProfiles["db-c"].cpu = "12%";
+      hostProfiles["db-c"].ram = "54%";
+      hostProfiles["db-c"].disk = "47%";
+      switchServerTab("db-c");
+    });
+
+    document.querySelectorAll(".data-table tbody tr").forEach((row) => {
+      row.addEventListener("click", () => {
+        row.parentElement.querySelectorAll("tr").forEach((r) => r.classList.remove("selected"));
+        row.classList.add("selected");
+      });
+    });
+  </script>
+</body>
+</html>
