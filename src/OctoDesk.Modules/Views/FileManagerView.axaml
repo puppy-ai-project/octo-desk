@@ -197,21 +197,81 @@
             x:Name="DropTargetGrid"
             DragDrop.AllowDrop="True"
             Background="Transparent">
-        <!-- 1. 列表视图 -->
+        <!-- 1. 列表视图（支持表头列宽拖拽调整 + 长文件名自动省略不重叠） -->
         <Grid RowDefinitions="30,*"
               IsVisible="{Binding IsListView, RelativeSource={RelativeSource AncestorType=views:FileManagerView}}">
           <Border Grid.Row="0"
                   Background="{DynamicResource SurfaceSecondaryBrush}"
                   BorderBrush="{DynamicResource BorderBrushToken}"
                   BorderThickness="0,0,0,1"
-                  Padding="14,0">
-            <Grid ColumnDefinitions="*,78,136,96,56">
-              <TextBlock Grid.Column="0" Text="名称" VerticalAlignment="Center" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource MutedBrush}" Margin="0,0,12,0" />
-              <TextBlock Grid.Column="1" Text="大小" VerticalAlignment="Center" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource MutedBrush}" Margin="0,0,12,0" />
-              <TextBlock Grid.Column="2" Text="修改时间" VerticalAlignment="Center" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource MutedBrush}" Margin="0,0,12,0" />
-              <TextBlock Grid.Column="3" Text="权限" VerticalAlignment="Center" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource MutedBrush}" Margin="0,0,12,0" />
-              <TextBlock Grid.Column="4" Text="UID" VerticalAlignment="Center" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource MutedBrush}" />
-            </Grid>
+                  Padding="14,0"
+                  ClipToBounds="True">
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Stretch">
+              <!-- 名称列头 -->
+              <Grid Width="{Binding NameColumnWidth, RelativeSource={RelativeSource AncestorType=views:FileManagerView}}">
+                <TextBlock Text="名称" VerticalAlignment="Center" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource MutedBrush}" Margin="0,0,10,0" TextTrimming="CharacterEllipsis" />
+                <Border Tag="name" Width="8" HorizontalAlignment="Right" Background="Transparent" Cursor="SizeWestEast"
+                        ToolTip.Tip="拖动调整列宽（双击重置）"
+                        PointerPressed="OnColumnSplitterPointerPressed"
+                        PointerMoved="OnColumnSplitterPointerMoved"
+                        PointerReleased="OnColumnSplitterPointerReleased"
+                        DoubleTapped="OnColumnSplitterDoubleTapped">
+                  <Border Width="1" Height="14" HorizontalAlignment="Center" VerticalAlignment="Center" Background="{DynamicResource BorderBrushToken}" />
+                </Border>
+              </Grid>
+
+              <!-- 大小列头 -->
+              <Grid Width="{Binding SizeColumnWidth, RelativeSource={RelativeSource AncestorType=views:FileManagerView}}">
+                <TextBlock Text="大小" VerticalAlignment="Center" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource MutedBrush}" Margin="6,0,10,0" TextTrimming="CharacterEllipsis" />
+                <Border Tag="size" Width="8" HorizontalAlignment="Right" Background="Transparent" Cursor="SizeWestEast"
+                        ToolTip.Tip="拖动调整列宽（双击重置）"
+                        PointerPressed="OnColumnSplitterPointerPressed"
+                        PointerMoved="OnColumnSplitterPointerMoved"
+                        PointerReleased="OnColumnSplitterPointerReleased"
+                        DoubleTapped="OnColumnSplitterDoubleTapped">
+                  <Border Width="1" Height="14" HorizontalAlignment="Center" VerticalAlignment="Center" Background="{DynamicResource BorderBrushToken}" />
+                </Border>
+              </Grid>
+
+              <!-- 修改时间列头 -->
+              <Grid Width="{Binding ModifiedColumnWidth, RelativeSource={RelativeSource AncestorType=views:FileManagerView}}">
+                <TextBlock Text="修改时间" VerticalAlignment="Center" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource MutedBrush}" Margin="6,0,10,0" TextTrimming="CharacterEllipsis" />
+                <Border Tag="modified" Width="8" HorizontalAlignment="Right" Background="Transparent" Cursor="SizeWestEast"
+                        ToolTip.Tip="拖动调整列宽（双击重置）"
+                        PointerPressed="OnColumnSplitterPointerPressed"
+                        PointerMoved="OnColumnSplitterPointerMoved"
+                        PointerReleased="OnColumnSplitterPointerReleased"
+                        DoubleTapped="OnColumnSplitterDoubleTapped">
+                  <Border Width="1" Height="14" HorizontalAlignment="Center" VerticalAlignment="Center" Background="{DynamicResource BorderBrushToken}" />
+                </Border>
+              </Grid>
+
+              <!-- 权限列头 -->
+              <Grid Width="{Binding PermissionsColumnWidth, RelativeSource={RelativeSource AncestorType=views:FileManagerView}}">
+                <TextBlock Text="权限" VerticalAlignment="Center" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource MutedBrush}" Margin="6,0,10,0" TextTrimming="CharacterEllipsis" />
+                <Border Tag="permissions" Width="8" HorizontalAlignment="Right" Background="Transparent" Cursor="SizeWestEast"
+                        ToolTip.Tip="拖动调整列宽（双击重置）"
+                        PointerPressed="OnColumnSplitterPointerPressed"
+                        PointerMoved="OnColumnSplitterPointerMoved"
+                        PointerReleased="OnColumnSplitterPointerReleased"
+                        DoubleTapped="OnColumnSplitterDoubleTapped">
+                  <Border Width="1" Height="14" HorizontalAlignment="Center" VerticalAlignment="Center" Background="{DynamicResource BorderBrushToken}" />
+                </Border>
+              </Grid>
+
+              <!-- UID 列头 -->
+              <Grid Width="{Binding UidColumnWidth, RelativeSource={RelativeSource AncestorType=views:FileManagerView}}">
+                <TextBlock Text="UID" VerticalAlignment="Center" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource MutedBrush}" Margin="6,0,10,0" TextTrimming="CharacterEllipsis" />
+                <Border Tag="uid" Width="8" HorizontalAlignment="Right" Background="Transparent" Cursor="SizeWestEast"
+                        ToolTip.Tip="拖动调整列宽（双击重置）"
+                        PointerPressed="OnColumnSplitterPointerPressed"
+                        PointerMoved="OnColumnSplitterPointerMoved"
+                        PointerReleased="OnColumnSplitterPointerReleased"
+                        DoubleTapped="OnColumnSplitterDoubleTapped">
+                  <Border Width="1" Height="14" HorizontalAlignment="Center" VerticalAlignment="Center" Background="{DynamicResource BorderBrushToken}" />
+                </Border>
+              </Grid>
+            </StackPanel>
           </Border>
 
           <ListBox Grid.Row="1"
@@ -227,56 +287,101 @@
             </ListBox.ContextMenu>
             <ListBox.ItemTemplate>
               <DataTemplate x:DataType="models:RemoteFileEntry">
-                <Grid ColumnDefinitions="*,78,136,96,56" Opacity="{Binding ItemOpacity}">
-                  <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="9" VerticalAlignment="Center" Margin="0,0,12,0">
-                    <Viewbox Width="17" Height="17" IsVisible="{Binding IsDirectory}" VerticalAlignment="Center">
-                      <Path Data="{DynamicResource IconFolderFill}" Fill="{DynamicResource FolderBlueBrush}" />
-                    </Viewbox>
-                    <Viewbox Width="16" Height="16" IsVisible="{Binding IsImage}" VerticalAlignment="Center">
-                      <Path Data="{DynamicResource IconFileImage}" Stroke="{DynamicResource ImageIconBrush}" StrokeThickness="1.8" StrokeLineCap="Round" StrokeJoin="Round" />
-                    </Viewbox>
-                    <Viewbox Width="16" Height="16" IsVisible="{Binding IsCode}" VerticalAlignment="Center">
-                      <Path Data="{DynamicResource IconFileCode}" Stroke="{DynamicResource CodeIconBrush}" StrokeThickness="1.8" StrokeLineCap="Round" StrokeJoin="Round" />
-                    </Viewbox>
-                    <Viewbox Width="16" Height="16" IsVisible="{Binding IsConfig}" VerticalAlignment="Center">
-                      <Path Data="{DynamicResource IconFileConfig}" Stroke="{DynamicResource ConfigIconBrush}" StrokeThickness="1.8" StrokeLineCap="Round" StrokeJoin="Round" />
-                    </Viewbox>
-                    <Viewbox Width="16" Height="16" IsVisible="{Binding IsArchive}" VerticalAlignment="Center">
-                      <Path Data="{DynamicResource IconFileArchive}" Stroke="{DynamicResource ArchiveIconBrush}" StrokeThickness="1.9" StrokeLineCap="Round" StrokeJoin="Round" />
-                    </Viewbox>
-                    <Viewbox Width="16" Height="16" IsVisible="{Binding IsPdf}" VerticalAlignment="Center">
-                      <Path Data="{DynamicResource IconFilePdf}" Stroke="{DynamicResource PdfIconBrush}" StrokeThickness="1.8" StrokeLineCap="Round" StrokeJoin="Round" />
-                    </Viewbox>
-                    <Viewbox Width="16" Height="16" IsVisible="{Binding IsVideo}" VerticalAlignment="Center">
-                      <Path Data="{DynamicResource IconFileVideo}" Stroke="{DynamicResource VideoIconBrush}" StrokeThickness="1.8" StrokeLineCap="Round" StrokeJoin="Round" />
-                    </Viewbox>
-                    <Viewbox Width="16" Height="16" IsVisible="{Binding IsAudio}" VerticalAlignment="Center">
-                      <Path Data="{DynamicResource IconFileAudio}" Stroke="{DynamicResource AudioIconBrush}" StrokeThickness="1.8" StrokeLineCap="Round" StrokeJoin="Round" />
-                    </Viewbox>
-                    <Viewbox Width="16" Height="16" IsVisible="{Binding IsDatabase}" VerticalAlignment="Center">
-                      <Path Data="{DynamicResource IconFileDatabase}" Stroke="{DynamicResource DatabaseIconBrush}" StrokeThickness="1.8" StrokeLineCap="Round" StrokeJoin="Round" />
-                    </Viewbox>
-                    <Viewbox Width="16" Height="16" IsVisible="{Binding IsText}" VerticalAlignment="Center">
-                      <Path Data="{DynamicResource IconFileText}" Stroke="{DynamicResource TextIconBrush}" StrokeThickness="1.8" StrokeLineCap="Round" StrokeJoin="Round" />
-                    </Viewbox>
-                    <Viewbox Width="16" Height="16" IsVisible="{Binding IsDocument}" VerticalAlignment="Center">
-                      <Path Data="{DynamicResource IconFileDoc}" Stroke="{DynamicResource DocIconBrush}" StrokeThickness="1.8" StrokeLineCap="Round" StrokeJoin="Round" />
-                    </Viewbox>
-                    <TextBlock Text="{Binding Name}" FontWeight="Medium" FontSize="12.5" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                    <Border IsVisible="{Binding IsHidden}"
+                <StackPanel Orientation="Horizontal" Opacity="{Binding ItemOpacity}">
+                  <!-- 名称列：使用 Grid ColumnDefinitions="Auto,*,Auto" 确保长文件名严格按列宽省略为 …，绝不与右侧列重叠 -->
+                  <Grid Width="{Binding NameColumnWidth, RelativeSource={RelativeSource AncestorType=views:FileManagerView}}"
+                        ColumnDefinitions="Auto,*,Auto"
+                        ClipToBounds="True"
+                        VerticalAlignment="Center">
+                    <Grid Grid.Column="0" Width="17" Height="17" Margin="0,0,9,0" VerticalAlignment="Center">
+                      <Viewbox Width="17" Height="17" IsVisible="{Binding IsDirectory}" VerticalAlignment="Center">
+                        <Path Data="{DynamicResource IconFolderFill}" Fill="{DynamicResource FolderBlueBrush}" />
+                      </Viewbox>
+                      <Viewbox Width="16" Height="16" IsVisible="{Binding IsImage}" VerticalAlignment="Center">
+                        <Path Data="{DynamicResource IconFileImage}" Stroke="{DynamicResource ImageIconBrush}" StrokeThickness="1.8" StrokeLineCap="Round" StrokeJoin="Round" />
+                      </Viewbox>
+                      <Viewbox Width="16" Height="16" IsVisible="{Binding IsCode}" VerticalAlignment="Center">
+                        <Path Data="{DynamicResource IconFileCode}" Stroke="{DynamicResource CodeIconBrush}" StrokeThickness="1.8" StrokeLineCap="Round" StrokeJoin="Round" />
+                      </Viewbox>
+                      <Viewbox Width="16" Height="16" IsVisible="{Binding IsConfig}" VerticalAlignment="Center">
+                        <Path Data="{DynamicResource IconFileConfig}" Stroke="{DynamicResource ConfigIconBrush}" StrokeThickness="1.8" StrokeLineCap="Round" StrokeJoin="Round" />
+                      </Viewbox>
+                      <Viewbox Width="16" Height="16" IsVisible="{Binding IsArchive}" VerticalAlignment="Center">
+                        <Path Data="{DynamicResource IconFileArchive}" Stroke="{DynamicResource ArchiveIconBrush}" StrokeThickness="1.9" StrokeLineCap="Round" StrokeJoin="Round" />
+                      </Viewbox>
+                      <Viewbox Width="16" Height="16" IsVisible="{Binding IsPdf}" VerticalAlignment="Center">
+                        <Path Data="{DynamicResource IconFilePdf}" Stroke="{DynamicResource PdfIconBrush}" StrokeThickness="1.8" StrokeLineCap="Round" StrokeJoin="Round" />
+                      </Viewbox>
+                      <Viewbox Width="16" Height="16" IsVisible="{Binding IsVideo}" VerticalAlignment="Center">
+                        <Path Data="{DynamicResource IconFileVideo}" Stroke="{DynamicResource VideoIconBrush}" StrokeThickness="1.8" StrokeLineCap="Round" StrokeJoin="Round" />
+                      </Viewbox>
+                      <Viewbox Width="16" Height="16" IsVisible="{Binding IsAudio}" VerticalAlignment="Center">
+                        <Path Data="{DynamicResource IconFileAudio}" Stroke="{DynamicResource AudioIconBrush}" StrokeThickness="1.8" StrokeLineCap="Round" StrokeJoin="Round" />
+                      </Viewbox>
+                      <Viewbox Width="16" Height="16" IsVisible="{Binding IsDatabase}" VerticalAlignment="Center">
+                        <Path Data="{DynamicResource IconFileDatabase}" Stroke="{DynamicResource DatabaseIconBrush}" StrokeThickness="1.8" StrokeLineCap="Round" StrokeJoin="Round" />
+                      </Viewbox>
+                      <Viewbox Width="16" Height="16" IsVisible="{Binding IsText}" VerticalAlignment="Center">
+                        <Path Data="{DynamicResource IconFileText}" Stroke="{DynamicResource TextIconBrush}" StrokeThickness="1.8" StrokeLineCap="Round" StrokeJoin="Round" />
+                      </Viewbox>
+                      <Viewbox Width="16" Height="16" IsVisible="{Binding IsDocument}" VerticalAlignment="Center">
+                        <Path Data="{DynamicResource IconFileDoc}" Stroke="{DynamicResource DocIconBrush}" StrokeThickness="1.8" StrokeLineCap="Round" StrokeJoin="Round" />
+                      </Viewbox>
+                    </Grid>
+
+                    <TextBlock Grid.Column="1"
+                               Text="{Binding Name}"
+                               ToolTip.Tip="{Binding Name}"
+                               FontWeight="Medium"
+                               FontSize="12.5"
+                               VerticalAlignment="Center"
+                               Margin="0,0,8,0"
+                               TextTrimming="CharacterEllipsis" />
+
+                    <Border Grid.Column="2"
+                            IsVisible="{Binding IsHidden}"
                             Background="{DynamicResource HoverBrush}"
                             CornerRadius="4"
                             Padding="5,1"
+                            Margin="0,0,10,0"
                             VerticalAlignment="Center">
                       <TextBlock Text="隐藏" FontSize="10" Foreground="{DynamicResource MutedBrush}" />
                     </Border>
-                  </StackPanel>
+                  </Grid>
 
-                  <TextBlock Grid.Column="1" Text="{Binding SizeDisplay}" FontFamily="SF Mono, Menlo, Consolas, monospace" FontSize="11.5" Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center" Margin="0,0,12,0" TextTrimming="CharacterEllipsis" />
-                  <TextBlock Grid.Column="2" Text="{Binding ModifiedDisplay}" FontFamily="SF Mono, Menlo, Consolas, monospace" FontSize="11.5" Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center" Margin="0,0,12,0" TextTrimming="CharacterEllipsis" />
-                  <TextBlock Grid.Column="3" Text="{Binding Permissions}" FontFamily="SF Mono, Menlo, Consolas, monospace" FontSize="11.5" Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center" Margin="0,0,12,0" TextTrimming="CharacterEllipsis" />
-                  <TextBlock Grid.Column="4" Text="{Binding Owner}" FontFamily="SF Mono, Menlo, Consolas, monospace" FontSize="11.5" Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                </Grid>
+                  <TextBlock Width="{Binding SizeColumnWidth, RelativeSource={RelativeSource AncestorType=views:FileManagerView}}"
+                             Padding="6,0,10,0"
+                             Text="{Binding SizeDisplay}"
+                             FontFamily="SF Mono, Menlo, Consolas, monospace"
+                             FontSize="11.5"
+                             Foreground="{DynamicResource MutedBrush}"
+                             VerticalAlignment="Center"
+                             TextTrimming="CharacterEllipsis" />
+                  <TextBlock Width="{Binding ModifiedColumnWidth, RelativeSource={RelativeSource AncestorType=views:FileManagerView}}"
+                             Padding="6,0,10,0"
+                             Text="{Binding ModifiedDisplay}"
+                             FontFamily="SF Mono, Menlo, Consolas, monospace"
+                             FontSize="11.5"
+                             Foreground="{DynamicResource MutedBrush}"
+                             VerticalAlignment="Center"
+                             TextTrimming="CharacterEllipsis" />
+                  <TextBlock Width="{Binding PermissionsColumnWidth, RelativeSource={RelativeSource AncestorType=views:FileManagerView}}"
+                             Padding="6,0,10,0"
+                             Text="{Binding Permissions}"
+                             FontFamily="SF Mono, Menlo, Consolas, monospace"
+                             FontSize="11.5"
+                             Foreground="{DynamicResource MutedBrush}"
+                             VerticalAlignment="Center"
+                             TextTrimming="CharacterEllipsis" />
+                  <TextBlock Width="{Binding UidColumnWidth, RelativeSource={RelativeSource AncestorType=views:FileManagerView}}"
+                             Padding="6,0,6,0"
+                             Text="{Binding Owner}"
+                             FontFamily="SF Mono, Menlo, Consolas, monospace"
+                             FontSize="11.5"
+                             Foreground="{DynamicResource MutedBrush}"
+                             VerticalAlignment="Center"
+                             TextTrimming="CharacterEllipsis" />
+                </StackPanel>
               </DataTemplate>
             </ListBox.ItemTemplate>
           </ListBox>

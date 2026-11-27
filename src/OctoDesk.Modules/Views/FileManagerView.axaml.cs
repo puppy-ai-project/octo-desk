@@ -77,6 +77,21 @@ public partial class FileManagerView : UserControl
     public static readonly StyledProperty<bool> IsRemoteDragActiveProperty =
         AvaloniaProperty.Register<FileManagerView, bool>(nameof(IsRemoteDragActive), false);
 
+    public static readonly StyledProperty<double> NameColumnWidthProperty =
+        AvaloniaProperty.Register<FileManagerView, double>(nameof(NameColumnWidth), 240);
+
+    public static readonly StyledProperty<double> SizeColumnWidthProperty =
+        AvaloniaProperty.Register<FileManagerView, double>(nameof(SizeColumnWidth), 86);
+
+    public static readonly StyledProperty<double> ModifiedColumnWidthProperty =
+        AvaloniaProperty.Register<FileManagerView, double>(nameof(ModifiedColumnWidth), 146);
+
+    public static readonly StyledProperty<double> PermissionsColumnWidthProperty =
+        AvaloniaProperty.Register<FileManagerView, double>(nameof(PermissionsColumnWidth), 104);
+
+    public static readonly StyledProperty<double> UidColumnWidthProperty =
+        AvaloniaProperty.Register<FileManagerView, double>(nameof(UidColumnWidth), 60);
+
     public static readonly DirectProperty<FileManagerView, IReadOnlyList<RemoteFileEntry>> DisplayFilesProperty =
         AvaloniaProperty.RegisterDirect<FileManagerView, IReadOnlyList<RemoteFileEntry>>(
             nameof(DisplayFiles),
@@ -86,6 +101,11 @@ public partial class FileManagerView : UserControl
     private RemoteFileEntry? _dragCandidateEntry;
     private Point _dragStartPoint;
     private bool _isDraggingRemoteEntry;
+
+    private string? _resizingColumnKey;
+    private double _columnResizeStartX;
+    private double _columnResizeStartWidth;
+    private bool _hasManualNameColumnWidth;
 
     public FileManagerView()
     {
@@ -99,6 +119,7 @@ public partial class FileManagerView : UserControl
         DropTargetGrid.AddHandler(PointerMovedEvent, OnFileAreaPointerMoved, RoutingStrategies.Tunnel);
         DropTargetGrid.AddHandler(PointerReleasedEvent, OnFileAreaPointerReleased, RoutingStrategies.Tunnel);
         DropTargetGrid.AddHandler(PointerCaptureLostEvent, OnFileAreaPointerCaptureLost, RoutingStrategies.Tunnel);
+        DropTargetGrid.SizeChanged += OnDropTargetGridSizeChanged;
     }
 
     public IReadOnlyList<RemoteFileEntry> DisplayFiles
@@ -125,6 +146,11 @@ public partial class FileManagerView : UserControl
     public ICommand? DownloadRemoteEntryCommand { get => GetValue(DownloadRemoteEntryCommandProperty); set => SetValue(DownloadRemoteEntryCommandProperty, value); }
     public Func<RemoteFileEntry, string, string?, Task<bool>>? DownloadToDestinationHandler { get => GetValue(DownloadToDestinationHandlerProperty); set => SetValue(DownloadToDestinationHandlerProperty, value); }
     public bool IsRemoteDragActive { get => GetValue(IsRemoteDragActiveProperty); set => SetValue(IsRemoteDragActiveProperty, value); }
+    public double NameColumnWidth { get => GetValue(NameColumnWidthProperty); set => SetValue(NameColumnWidthProperty, value); }
+    public double SizeColumnWidth { get => GetValue(SizeColumnWidthProperty); set => SetValue(SizeColumnWidthProperty, value); }
+    public double ModifiedColumnWidth { get => GetValue(ModifiedColumnWidthProperty); set => SetValue(ModifiedColumnWidthProperty, value); }
+    public double PermissionsColumnWidth { get => GetValue(PermissionsColumnWidthProperty); set => SetValue(PermissionsColumnWidthProperty, value); }
+    public double UidColumnWidth { get => GetValue(UidColumnWidthProperty); set => SetValue(UidColumnWidthProperty, value); }
 
     public bool ShowHiddenFiles
     {
@@ -242,6 +268,120 @@ public partial class FileManagerView : UserControl
         if (SelectedFile is not null && DownloadRemoteEntryCommand?.CanExecute(SelectedFile) == true)
         {
             DownloadRemoteEntryCommand.Execute(SelectedFile);
+        }
+    }
+
+    private void OnDropTargetGridSizeChanged(object? sender, SizeChangedEventArgs e)
+    {
+        if (_hasManualNameColumnWidth || e.NewSize.Width <= 0) return;
+
+        var remaining = e.NewSize.Width - SizeColumnWidth - ModifiedColumnWidth - PermissionsColumnWidth - UidColumnWidth - 36;
+        NameColumnWidth = Math.Max(140, remaining);
+    }
+
+    private void OnColumnSplitterPointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (sender is not Control { Tag: string columnKey } splitter) return;
+        if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
+
+        _resizingColumnKey = columnKey;
+        _columnResizeStartX = e.GetPosition(this).X;
+        _columnResizeStartWidth = GetColumnWidth(columnKey);
+        e.Pointer.Capture(splitter);
+        e.Handled = true;
+    }
+
+    private void OnColumnSplitterPointerMoved(object? sender, PointerEventArgs e)
+    {
+        if (_resizingColumnKey is null) return;
+
+        var delta = e.GetPosition(this).X - _columnResizeStartX;
+        var minWidth = _resizingColumnKey switch
+        {
+            "name" => 110.0,
+            "size" => 60.0,
+            "modified" => 104.0,
+            "permissions" => 76.0,
+            "uid" => 44.0,
+            _ => 60.0
+        };
+
+        var nextWidth = Math.Clamp(_columnResizeStartWidth + delta, minWidth, 800.0);
+        SetColumnWidth(_resizingColumnKey, nextWidth);
+        if (_resizingColumnKey == "name")
+        {
+            _hasManualNameColumnWidth = true;
+        }
+
+        e.Handled = true;
+    }
+
+    private void OnColumnSplitterPointerReleased(object? sender, PointerReleasedEventArgs e)
+    {
+        if (_resizingColumnKey is null) return;
+
+        _resizingColumnKey = null;
+        e.Pointer.Capture(null);
+        e.Handled = true;
+    }
+
+    private void OnColumnSplitterDoubleTapped(object? sender, TappedEventArgs e)
+    {
+        if (sender is not Control { Tag: string columnKey }) return;
+
+        switch (columnKey)
+        {
+            case "name":
+                _hasManualNameColumnWidth = false;
+                var remaining = DropTargetGrid.Bounds.Width - SizeColumnWidth - ModifiedColumnWidth - PermissionsColumnWidth - UidColumnWidth - 36;
+                NameColumnWidth = Math.Max(140, remaining);
+                break;
+            case "size":
+                SizeColumnWidth = 86;
+                break;
+            case "modified":
+                ModifiedColumnWidth = 146;
+                break;
+            case "permissions":
+                PermissionsColumnWidth = 104;
+                break;
+            case "uid":
+                UidColumnWidth = 60;
+                break;
+        }
+
+        e.Handled = true;
+    }
+
+    private double GetColumnWidth(string key) => key switch
+    {
+        "name" => NameColumnWidth,
+        "size" => SizeColumnWidth,
+        "modified" => ModifiedColumnWidth,
+        "permissions" => PermissionsColumnWidth,
+        "uid" => UidColumnWidth,
+        _ => 100
+    };
+
+    private void SetColumnWidth(string key, double width)
+    {
+        switch (key)
+        {
+            case "name":
+                NameColumnWidth = width;
+                break;
+            case "size":
+                SizeColumnWidth = width;
+                break;
+            case "modified":
+                ModifiedColumnWidth = width;
+                break;
+            case "permissions":
+                PermissionsColumnWidth = width;
+                break;
+            case "uid":
+                UidColumnWidth = width;
+                break;
         }
     }
 
