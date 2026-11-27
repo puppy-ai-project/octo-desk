@@ -173,13 +173,16 @@ public sealed class DesktopShellTests
     }
 
     [Fact]
-    public void ClampPosition_ShouldPreventDraggingOutsideRecoverableViewport()
+    public void ClampPosition_ShouldAllowDraggingOutLeftAndRightWhileKeepingRecoverableHandle()
     {
-        var (left, top) = VirtualWindowCoordinator.ClampPosition(-120, -40, 1280, 720);
-        Assert.Equal(0, left);
+        var (left, top) = VirtualWindowCoordinator.ClampPosition(-120, -40, 1280, 720, windowWidth: 720);
+        Assert.Equal(-120, left);
         Assert.Equal(0, top);
 
-        var (rightClamped, bottomClamped) = VirtualWindowCoordinator.ClampPosition(2000, 1500, 1280, 720);
+        var (farLeft, _) = VirtualWindowCoordinator.ClampPosition(-900, 10, 1280, 720, windowWidth: 720);
+        Assert.Equal(-(720 - VirtualWindowCoordinator.VisibleHandleMargin), farLeft);
+
+        var (rightClamped, bottomClamped) = VirtualWindowCoordinator.ClampPosition(2000, 1500, 1280, 720, windowWidth: 720);
         Assert.Equal(1280 - VirtualWindowCoordinator.VisibleHandleMargin, rightClamped);
         Assert.Equal(720 - 48, bottomClamped);
     }

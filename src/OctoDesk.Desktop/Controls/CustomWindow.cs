@@ -13,6 +13,7 @@ namespace OctoDesk.Desktop.Controls;
 public class CustomWindow : Window
 {
     private const double ResizeGripSize = 8;
+    private const double CornerResizeGripSize = 16;
 
     private WindowEdge? _activeMacResizeEdge;
     private PixelPoint _resizeStartScreenPos;
@@ -187,15 +188,21 @@ public class CustomWindow : Window
 
     private WindowEdge? HitTestResizeEdge(Point point)
     {
+        var cornerLeft = point.X <= CornerResizeGripSize;
+        var cornerRight = point.X >= Bounds.Width - CornerResizeGripSize;
+        var cornerTop = point.Y <= CornerResizeGripSize;
+        var cornerBottom = point.Y >= Bounds.Height - CornerResizeGripSize;
+
+        if (cornerTop && cornerLeft) return WindowEdge.NorthWest;
+        if (cornerTop && cornerRight) return WindowEdge.NorthEast;
+        if (cornerBottom && cornerLeft) return WindowEdge.SouthWest;
+        if (cornerBottom && cornerRight) return WindowEdge.SouthEast;
+
         var left = point.X <= ResizeGripSize;
         var right = point.X >= Bounds.Width - ResizeGripSize;
         var top = point.Y <= ResizeGripSize;
         var bottom = point.Y >= Bounds.Height - ResizeGripSize;
 
-        if (top && left) return WindowEdge.NorthWest;
-        if (top && right) return WindowEdge.NorthEast;
-        if (bottom && left) return WindowEdge.SouthWest;
-        if (bottom && right) return WindowEdge.SouthEast;
         if (top) return WindowEdge.North;
         if (bottom) return WindowEdge.South;
         if (left) return WindowEdge.West;

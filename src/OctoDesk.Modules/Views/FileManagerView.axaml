@@ -5,8 +5,9 @@
              x:Class="OctoDesk.Modules.Views.FileManagerView"
              x:DataType="views:FileManagerView">
   <Grid ColumnDefinitions="184,*">
-    <!-- Finder 风格左侧边栏（全部使用统一矢量图标并绑定真实导航命令） -->
+    <!-- Finder 风格左侧边栏（全部使用统一矢量图标并绑定真实导航命令；空白处支持拖动窗口） -->
     <Border Grid.Column="0"
+            Tag="WindowDragArea"
             Background="{DynamicResource SurfaceSidebarBrush}"
             BorderBrush="{DynamicResource BorderBrushToken}"
             BorderThickness="0,0,1,0"
@@ -84,8 +85,10 @@
 
     <!-- 右侧内容区：极简 Finder 工具栏 + 列表/网格双视图（支持拖拽） + 真实底部路径栏 -->
     <Grid Grid.Column="1" RowDefinitions="40,*,28" Background="{DynamicResource SurfaceBrush}">
-      <!-- 顶部工具栏 -->
+      <!-- 顶部工具栏（空白处支持拖动窗口） -->
       <Border Grid.Row="0"
+              Tag="WindowDragArea"
+              Background="Transparent"
               BorderBrush="{DynamicResource BorderBrushToken}"
               BorderThickness="0,0,0,1"
               Padding="10,0">
@@ -335,8 +338,9 @@
         </Border>
       </Grid>
 
-      <!-- 真实底部 Finder 路径栏（动态绑定真实目录层级，支持点击跳转） -->
+      <!-- 真实底部 Finder 路径栏（动态绑定真实目录层级，支持点击跳转；空白处支持拖动窗口） -->
       <Border Grid.Row="2"
+              Tag="WindowDragArea"
               Background="{DynamicResource SurfaceSecondaryBrush}"
               BorderBrush="{DynamicResource BorderBrushToken}"
               BorderThickness="0,1,0,0"

@@ -1111,7 +1111,8 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
             desiredLeft,
             desiredTop,
             viewportWidth,
-            viewportHeight);
+            viewportHeight,
+            window.Width);
         window.Left = clampedLeft;
         window.Top = clampedTop;
     }
@@ -1131,7 +1132,8 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
             desiredLeft,
             desiredTop,
             viewportWidth,
-            viewportHeight);
+            viewportHeight,
+            width);
 
         window.Left = clampedLeft;
         window.Top = clampedTop;

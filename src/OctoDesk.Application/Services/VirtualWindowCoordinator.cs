@@ -12,17 +12,22 @@ public sealed class VirtualWindowCoordinator
     public const double VisibleHandleMargin = 96;
 
     /// <summary>
-    /// 约束虚拟窗口位置，防止被拖出不可恢复区域（对齐 UI 方案第 6 节）。
+    /// 约束虚拟窗口位置，允许窗口左右自由拖出桌面边缘（双侧均至少保留 VisibleHandleMargin 可拖回把手），
+    /// 同时防止标题栏超出顶部或底部不可恢复区域。
     /// </summary>
     public static (double Left, double Top) ClampPosition(
         double desiredLeft,
         double desiredTop,
         double viewportWidth,
-        double viewportHeight)
+        double viewportHeight,
+        double windowWidth = 0)
     {
+        var minLeft = windowWidth > VisibleHandleMargin
+            ? -(windowWidth - VisibleHandleMargin)
+            : 0;
         var maxLeft = Math.Max(0, viewportWidth - VisibleHandleMargin);
         var maxTop = Math.Max(0, viewportHeight - 48);
-        var clampedLeft = Math.Clamp(desiredLeft, 0, maxLeft);
+        var clampedLeft = Math.Clamp(desiredLeft, minLeft, maxLeft);
         var clampedTop = Math.Clamp(desiredTop, 0, maxTop);
         return (clampedLeft, clampedTop);
     }
