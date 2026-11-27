@@ -29,20 +29,26 @@ internal static class DragPreviewRenderer
         var logicalWidth = Math.Clamp(64 + (displayName.Length * 7.8), 118, 280);
         const double logicalHeight = 36.0;
 
-        var iconResourceKey = entry.IsDirectory ? "IconFolderFill" : "IconFileDoc";
         Geometry? iconGeometry = null;
-        if (Avalonia.Application.Current is { } app &&
-            app.TryFindResource(iconResourceKey, app.ActualThemeVariant, out var res) &&
-            res is Geometry geom)
+        IBrush? iconBrush = null;
+        if (Avalonia.Application.Current is { } app)
         {
-            iconGeometry = geom;
+            if (app.TryFindResource(entry.IconResourceKey, app.ActualThemeVariant, out var res) && res is Geometry geom)
+            {
+                iconGeometry = geom;
+            }
+
+            if (app.TryFindResource(entry.IconBrushKey, app.ActualThemeVariant, out var brushRes) && brushRes is IBrush b)
+            {
+                iconBrush = b;
+            }
         }
 
         var pathControl = new Avalonia.Controls.Shapes.Path
         {
             Data = iconGeometry,
-            Fill = entry.IsDirectory ? new SolidColorBrush(Color.Parse("#3B9BFF")) : null,
-            Stroke = entry.IsDirectory ? null : new SolidColorBrush(Color.Parse("#6754D9")),
+            Fill = entry.IsDirectory ? (iconBrush ?? new SolidColorBrush(Color.Parse("#3B9BFF"))) : null,
+            Stroke = entry.IsDirectory ? null : (iconBrush ?? new SolidColorBrush(Color.Parse("#6754D9"))),
             StrokeThickness = 1.9,
             StrokeLineCap = PenLineCap.Round,
             StrokeJoin = PenLineJoin.Round

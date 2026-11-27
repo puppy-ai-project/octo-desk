@@ -250,7 +250,25 @@ public sealed record VirtualWindowModel(
     bool IsFocused);
 
 /// <summary>
-/// 文件条目演示/视图模型。
+/// 流行文件类型语义分类，用于统一图标库与语义配色映射。
+/// </summary>
+public enum RemoteFileKind
+{
+    Directory,
+    Image,
+    Code,
+    Config,
+    Archive,
+    Pdf,
+    Video,
+    Audio,
+    Database,
+    Text,
+    Document
+}
+
+/// <summary>
+/// 文件条目视图模型。
 /// </summary>
 public sealed record RemoteFileEntry(
     string Name,
@@ -260,15 +278,142 @@ public sealed record RemoteFileEntry(
     string Permissions,
     string Owner)
 {
-    public bool IsArchive => !IsDirectory && (
-        Name.EndsWith(".tar.gz", StringComparison.OrdinalIgnoreCase) ||
-        Name.EndsWith(".tgz", StringComparison.OrdinalIgnoreCase) ||
-        Name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) ||
-        Name.EndsWith(".gz", StringComparison.OrdinalIgnoreCase));
+    public RemoteFileKind FileKind => ResolveFileKind(Name, IsDirectory);
 
-    public bool IsDocument => !IsDirectory && !IsArchive;
+    public bool IsImage => FileKind == RemoteFileKind.Image;
+    public bool IsCode => FileKind == RemoteFileKind.Code;
+    public bool IsConfig => FileKind == RemoteFileKind.Config;
+    public bool IsArchive => FileKind == RemoteFileKind.Archive;
+    public bool IsPdf => FileKind == RemoteFileKind.Pdf;
+    public bool IsVideo => FileKind == RemoteFileKind.Video;
+    public bool IsAudio => FileKind == RemoteFileKind.Audio;
+    public bool IsDatabase => FileKind == RemoteFileKind.Database;
+    public bool IsText => FileKind == RemoteFileKind.Text;
+    public bool IsDocument => FileKind == RemoteFileKind.Document;
+
     public bool IsHidden => Name.StartsWith('.');
     public double ItemOpacity => IsHidden ? 0.56 : 1.0;
+
+    /// <summary>
+    /// 网格视图下显示的短扩展名角标（如 PNG、PROTO、JSON、PDF；目录或无后缀文件为空）。
+    /// </summary>
+    public string ExtensionBadge => ResolveExtensionBadge(Name, IsDirectory);
+    public bool HasExtensionBadge => !string.IsNullOrEmpty(ExtensionBadge);
+
+    /// <summary>
+    /// 对应 OctoDeskIcons.axaml 中的统一矢量图标资源键名。
+    /// </summary>
+    public string IconResourceKey => FileKind switch
+    {
+        RemoteFileKind.Directory => "IconFolderFill",
+        RemoteFileKind.Image => "IconFileImage",
+        RemoteFileKind.Code => "IconFileCode",
+        RemoteFileKind.Config => "IconFileConfig",
+        RemoteFileKind.Archive => "IconFileArchive",
+        RemoteFileKind.Pdf => "IconFilePdf",
+        RemoteFileKind.Video => "IconFileVideo",
+        RemoteFileKind.Audio => "IconFileAudio",
+        RemoteFileKind.Database => "IconFileDatabase",
+        RemoteFileKind.Text => "IconFileText",
+        _ => "IconFileDoc"
+    };
+
+    /// <summary>
+    /// 对应 OctoDeskIcons.axaml 中的语义画刷资源键名。
+    /// </summary>
+    public string IconBrushKey => FileKind switch
+    {
+        RemoteFileKind.Directory => "FolderBlueBrush",
+        RemoteFileKind.Image => "ImageIconBrush",
+        RemoteFileKind.Code => "CodeIconBrush",
+        RemoteFileKind.Config => "ConfigIconBrush",
+        RemoteFileKind.Archive => "ArchiveIconBrush",
+        RemoteFileKind.Pdf => "PdfIconBrush",
+        RemoteFileKind.Video => "VideoIconBrush",
+        RemoteFileKind.Audio => "AudioIconBrush",
+        RemoteFileKind.Database => "DatabaseIconBrush",
+        RemoteFileKind.Text => "TextIconBrush",
+        _ => "DocIconBrush"
+    };
+
+    private static RemoteFileKind ResolveFileKind(string name, bool isDirectory)
+    {
+        if (isDirectory) return RemoteFileKind.Directory;
+        if (string.IsNullOrWhiteSpace(name)) return RemoteFileKind.Document;
+
+        var lower = name.ToLowerInvariant();
+
+        // 常见无后缀命名文件
+        if (lower is "dockerfile" or "makefile" or "cmakelists.txt" or "vagrantfile" or "procfile"
+            or ".gitignore" or ".gitattributes" or ".dockerignore" or ".editorconfig" or ".env"
+            or ".bashrc" or ".zshrc" or ".profile")
+        {
+            return RemoteFileKind.Config;
+        }
+
+        // 复合压缩包扩展名优先判断
+        if (lower.EndsWith(".tar.gz", StringComparison.Ordinal) ||
+            lower.EndsWith(".tar.bz2", StringComparison.Ordinal) ||
+            lower.EndsWith(".tar.xz", StringComparison.Ordinal) ||
+            lower.EndsWith(".tar.zst", StringComparison.Ordinal))
+        {
+            return RemoteFileKind.Archive;
+        }
+
+        var ext = Path.GetExtension(lower);
+        return ext switch
+        {
+            ".png" or ".jpg" or ".jpeg" or ".gif" or ".webp" or ".svg" or ".bmp" or ".ico" or ".heic" or ".tiff" or ".avif"
+                => RemoteFileKind.Image,
+
+            ".cs" or ".ts" or ".tsx" or ".js" or ".jsx" or ".mjs" or ".cjs" or ".py" or ".go" or ".rs"
+                or ".java" or ".kt" or ".kts" or ".c" or ".cpp" or ".cc" or ".h" or ".hpp" or ".swift"
+                or ".php" or ".rb" or ".sh" or ".bash" or ".zsh" or ".ps1" or ".bat" or ".cmd"
+                or ".sql" or ".proto" or ".graphql" or ".html" or ".htm" or ".css" or ".scss" or ".less"
+                or ".vue" or ".svelte" or ".axaml" or ".xaml" or ".csproj" or ".sln" or ".lua" or ".dart"
+                => RemoteFileKind.Code,
+
+            ".json" or ".jsonc" or ".yaml" or ".yml" or ".toml" or ".ini" or ".conf" or ".cfg"
+                or ".xml" or ".plist" or ".properties" or ".env" or ".lock" or ".service" or ".socket" or ".timer"
+                => RemoteFileKind.Config,
+
+            ".zip" or ".tar" or ".gz" or ".tgz" or ".7z" or ".rar" or ".bz2" or ".xz" or ".zst"
+                or ".dmg" or ".iso" or ".deb" or ".rpm" or ".apk" or ".jar" or ".war"
+                => RemoteFileKind.Archive,
+
+            ".pdf"
+                => RemoteFileKind.Pdf,
+
+            ".mp4" or ".mov" or ".mkv" or ".avi" or ".webm" or ".flv" or ".m4v" or ".wmv"
+                => RemoteFileKind.Video,
+
+            ".mp3" or ".wav" or ".flac" or ".aac" or ".ogg" or ".m4a" or ".wma"
+                => RemoteFileKind.Audio,
+
+            ".db" or ".sqlite" or ".sqlite3" or ".mdb" or ".parquet" or ".duckdb"
+                => RemoteFileKind.Database,
+
+            ".md" or ".markdown" or ".txt" or ".log" or ".csv" or ".tsv" or ".rtf" or ".doc" or ".docx" or ".xls" or ".xlsx" or ".ppt" or ".pptx"
+                => RemoteFileKind.Text,
+
+            _ => RemoteFileKind.Document
+        };
+    }
+
+    private static string ResolveExtensionBadge(string name, bool isDirectory)
+    {
+        if (isDirectory || string.IsNullOrWhiteSpace(name)) return string.Empty;
+
+        var lower = name.ToLowerInvariant();
+        if (lower.EndsWith(".tar.gz", StringComparison.Ordinal)) return "TGZ";
+        if (lower.EndsWith(".tar.xz", StringComparison.Ordinal)) return "TXZ";
+
+        var lastDot = name.LastIndexOf('.');
+        if (lastDot <= 0 || lastDot >= name.Length - 1) return string.Empty;
+
+        var ext = name[(lastDot + 1)..].ToUpperInvariant();
+        return ext.Length <= 5 ? ext : ext[..5];
+    }
 }
 
 /// <summary>

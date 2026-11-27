@@ -403,4 +403,26 @@ public sealed class DesktopShellTests
         var decoded = Encoding.Unicode.GetString(payload, 20, payload.Length - 20);
         Assert.Equal(samplePath + "\0\0", decoded);
     }
+
+    [Fact]
+    public void RemoteFileEntry_ShouldClassifyPopularFileTypesAndBadges()
+    {
+        static RemoteFileEntry Make(string name, bool isDir = false)
+            => new(name, isDir, "1 KB", "2026-11-27 17:00", "-rw-r--r--", "1000");
+
+        Assert.Equal(RemoteFileKind.Directory, Make("project", true).FileKind);
+        Assert.Equal(RemoteFileKind.Image, Make("1.png").FileKind);
+        Assert.Equal("PNG", Make("1.png").ExtensionBadge);
+        Assert.Equal(RemoteFileKind.Code, Make("test.proto").FileKind);
+        Assert.Equal("PROTO", Make("test.proto").ExtensionBadge);
+        Assert.Equal(RemoteFileKind.Config, Make("setting.json").FileKind);
+        Assert.Equal(RemoteFileKind.Config, Make("Dockerfile").FileKind);
+        Assert.Equal(RemoteFileKind.Archive, Make("release.tar.gz").FileKind);
+        Assert.Equal("TGZ", Make("release.tar.gz").ExtensionBadge);
+        Assert.Equal(RemoteFileKind.Pdf, Make("spec.pdf").FileKind);
+        Assert.Equal(RemoteFileKind.Video, Make("demo.mp4").FileKind);
+        Assert.Equal(RemoteFileKind.Audio, Make("track.mp3").FileKind);
+        Assert.Equal(RemoteFileKind.Database, Make("octodesk.db").FileKind);
+        Assert.Equal(RemoteFileKind.Text, Make("README.md").FileKind);
+    }
 }

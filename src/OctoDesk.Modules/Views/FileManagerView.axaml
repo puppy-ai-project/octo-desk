@@ -232,8 +232,32 @@
                     <Viewbox Width="17" Height="17" IsVisible="{Binding IsDirectory}" VerticalAlignment="Center">
                       <Path Data="{DynamicResource IconFolderFill}" Fill="{DynamicResource FolderBlueBrush}" />
                     </Viewbox>
+                    <Viewbox Width="16" Height="16" IsVisible="{Binding IsImage}" VerticalAlignment="Center">
+                      <Path Data="{DynamicResource IconFileImage}" Stroke="{DynamicResource ImageIconBrush}" StrokeThickness="1.8" StrokeLineCap="Round" StrokeJoin="Round" />
+                    </Viewbox>
+                    <Viewbox Width="16" Height="16" IsVisible="{Binding IsCode}" VerticalAlignment="Center">
+                      <Path Data="{DynamicResource IconFileCode}" Stroke="{DynamicResource CodeIconBrush}" StrokeThickness="1.8" StrokeLineCap="Round" StrokeJoin="Round" />
+                    </Viewbox>
+                    <Viewbox Width="16" Height="16" IsVisible="{Binding IsConfig}" VerticalAlignment="Center">
+                      <Path Data="{DynamicResource IconFileConfig}" Stroke="{DynamicResource ConfigIconBrush}" StrokeThickness="1.8" StrokeLineCap="Round" StrokeJoin="Round" />
+                    </Viewbox>
                     <Viewbox Width="16" Height="16" IsVisible="{Binding IsArchive}" VerticalAlignment="Center">
                       <Path Data="{DynamicResource IconFileArchive}" Stroke="{DynamicResource ArchiveIconBrush}" StrokeThickness="1.9" StrokeLineCap="Round" StrokeJoin="Round" />
+                    </Viewbox>
+                    <Viewbox Width="16" Height="16" IsVisible="{Binding IsPdf}" VerticalAlignment="Center">
+                      <Path Data="{DynamicResource IconFilePdf}" Stroke="{DynamicResource PdfIconBrush}" StrokeThickness="1.8" StrokeLineCap="Round" StrokeJoin="Round" />
+                    </Viewbox>
+                    <Viewbox Width="16" Height="16" IsVisible="{Binding IsVideo}" VerticalAlignment="Center">
+                      <Path Data="{DynamicResource IconFileVideo}" Stroke="{DynamicResource VideoIconBrush}" StrokeThickness="1.8" StrokeLineCap="Round" StrokeJoin="Round" />
+                    </Viewbox>
+                    <Viewbox Width="16" Height="16" IsVisible="{Binding IsAudio}" VerticalAlignment="Center">
+                      <Path Data="{DynamicResource IconFileAudio}" Stroke="{DynamicResource AudioIconBrush}" StrokeThickness="1.8" StrokeLineCap="Round" StrokeJoin="Round" />
+                    </Viewbox>
+                    <Viewbox Width="16" Height="16" IsVisible="{Binding IsDatabase}" VerticalAlignment="Center">
+                      <Path Data="{DynamicResource IconFileDatabase}" Stroke="{DynamicResource DatabaseIconBrush}" StrokeThickness="1.8" StrokeLineCap="Round" StrokeJoin="Round" />
+                    </Viewbox>
+                    <Viewbox Width="16" Height="16" IsVisible="{Binding IsText}" VerticalAlignment="Center">
+                      <Path Data="{DynamicResource IconFileText}" Stroke="{DynamicResource TextIconBrush}" StrokeThickness="1.8" StrokeLineCap="Round" StrokeJoin="Round" />
                     </Viewbox>
                     <Viewbox Width="16" Height="16" IsVisible="{Binding IsDocument}" VerticalAlignment="Center">
                       <Path Data="{DynamicResource IconFileDoc}" Stroke="{DynamicResource DocIconBrush}" StrokeThickness="1.8" StrokeLineCap="Round" StrokeJoin="Round" />
@@ -278,17 +302,57 @@
           <ListBox.ItemTemplate>
             <DataTemplate x:DataType="models:RemoteFileEntry">
               <StackPanel Spacing="6" HorizontalAlignment="Center" Width="88" Opacity="{Binding ItemOpacity}">
-                <Border Width="44" Height="44" HorizontalAlignment="Center">
+                <Border Width="48" Height="46" HorizontalAlignment="Center">
                   <Grid>
-                    <Viewbox Width="40" Height="40" IsVisible="{Binding IsDirectory}">
+                    <Viewbox Width="42" Height="42" IsVisible="{Binding IsDirectory}">
                       <Path Data="{DynamicResource IconFolderFill}" Fill="{DynamicResource FolderBlueBrush}" />
                     </Viewbox>
-                    <Viewbox Width="34" Height="34" IsVisible="{Binding IsArchive}">
+                    <Viewbox Width="36" Height="36" IsVisible="{Binding IsImage}">
+                      <Path Data="{DynamicResource IconFileImage}" Stroke="{DynamicResource ImageIconBrush}" StrokeThickness="1.65" StrokeLineCap="Round" StrokeJoin="Round" />
+                    </Viewbox>
+                    <Viewbox Width="36" Height="36" IsVisible="{Binding IsCode}">
+                      <Path Data="{DynamicResource IconFileCode}" Stroke="{DynamicResource CodeIconBrush}" StrokeThickness="1.65" StrokeLineCap="Round" StrokeJoin="Round" />
+                    </Viewbox>
+                    <Viewbox Width="36" Height="36" IsVisible="{Binding IsConfig}">
+                      <Path Data="{DynamicResource IconFileConfig}" Stroke="{DynamicResource ConfigIconBrush}" StrokeThickness="1.65" StrokeLineCap="Round" StrokeJoin="Round" />
+                    </Viewbox>
+                    <Viewbox Width="36" Height="36" IsVisible="{Binding IsArchive}">
                       <Path Data="{DynamicResource IconFileArchive}" Stroke="{DynamicResource ArchiveIconBrush}" StrokeThickness="1.7" StrokeLineCap="Round" StrokeJoin="Round" />
                     </Viewbox>
-                    <Viewbox Width="34" Height="34" IsVisible="{Binding IsDocument}">
+                    <Viewbox Width="36" Height="36" IsVisible="{Binding IsPdf}">
+                      <Path Data="{DynamicResource IconFilePdf}" Stroke="{DynamicResource PdfIconBrush}" StrokeThickness="1.65" StrokeLineCap="Round" StrokeJoin="Round" />
+                    </Viewbox>
+                    <Viewbox Width="36" Height="36" IsVisible="{Binding IsVideo}">
+                      <Path Data="{DynamicResource IconFileVideo}" Stroke="{DynamicResource VideoIconBrush}" StrokeThickness="1.65" StrokeLineCap="Round" StrokeJoin="Round" />
+                    </Viewbox>
+                    <Viewbox Width="36" Height="36" IsVisible="{Binding IsAudio}">
+                      <Path Data="{DynamicResource IconFileAudio}" Stroke="{DynamicResource AudioIconBrush}" StrokeThickness="1.65" StrokeLineCap="Round" StrokeJoin="Round" />
+                    </Viewbox>
+                    <Viewbox Width="36" Height="36" IsVisible="{Binding IsDatabase}">
+                      <Path Data="{DynamicResource IconFileDatabase}" Stroke="{DynamicResource DatabaseIconBrush}" StrokeThickness="1.65" StrokeLineCap="Round" StrokeJoin="Round" />
+                    </Viewbox>
+                    <Viewbox Width="36" Height="36" IsVisible="{Binding IsText}">
+                      <Path Data="{DynamicResource IconFileText}" Stroke="{DynamicResource TextIconBrush}" StrokeThickness="1.65" StrokeLineCap="Round" StrokeJoin="Round" />
+                    </Viewbox>
+                    <Viewbox Width="36" Height="36" IsVisible="{Binding IsDocument}">
                       <Path Data="{DynamicResource IconFileDoc}" Stroke="{DynamicResource DocIconBrush}" StrokeThickness="1.6" StrokeLineCap="Round" StrokeJoin="Round" />
                     </Viewbox>
+
+                    <!-- 右下角短扩展名角标（如 PNG / PROTO / JSON / PDF） -->
+                    <Border IsVisible="{Binding HasExtensionBadge}"
+                            HorizontalAlignment="Right"
+                            VerticalAlignment="Bottom"
+                            Background="{DynamicResource SurfaceBrush}"
+                            BorderBrush="{DynamicResource BorderBrushToken}"
+                            BorderThickness="1"
+                            CornerRadius="4"
+                            Padding="3,0.5">
+                      <TextBlock Text="{Binding ExtensionBadge}"
+                                 FontFamily="SF Mono, Menlo, Consolas, monospace"
+                                 FontSize="8.5"
+                                 FontWeight="Bold"
+                                 Foreground="{DynamicResource MutedBrush}" />
+                    </Border>
                   </Grid>
                 </Border>
                 <TextBlock Text="{Binding Name}"
