@@ -3,6 +3,7 @@ using System.Collections.Specialized;
 using System.Windows.Input;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
@@ -87,6 +88,15 @@ public partial class FileManagerView : UserControl
     public static readonly StyledProperty<Func<bool, Task<RemoteFileEntry?>>?> CreateEntryHandlerProperty =
         AvaloniaProperty.Register<FileManagerView, Func<bool, Task<RemoteFileEntry?>>?>(nameof(CreateEntryHandler));
 
+    public static readonly StyledProperty<ICommand?> DeleteEntryCommandProperty =
+        AvaloniaProperty.Register<FileManagerView, ICommand?>(nameof(DeleteEntryCommand));
+
+    public static readonly StyledProperty<ICommand?> CompressTargetCommandProperty =
+        AvaloniaProperty.Register<FileManagerView, ICommand?>(nameof(CompressTargetCommand));
+
+    public static readonly StyledProperty<ICommand?> ExtractArchiveCommandProperty =
+        AvaloniaProperty.Register<FileManagerView, ICommand?>(nameof(ExtractArchiveCommand));
+
     public static readonly StyledProperty<bool> IsRemoteDragActiveProperty =
         AvaloniaProperty.Register<FileManagerView, bool>(nameof(IsRemoteDragActive), false);
 
@@ -128,6 +138,18 @@ public partial class FileManagerView : UserControl
     private TextBox? _renamingTextBox;
     private bool _isCommittingRename;
     private CancellationTokenSource? _pendingClickRenameCts;
+
+    // 多选与鼠标范围框选状态
+    private readonly List<RemoteFileEntry> _selectedEntries = [];
+    private bool _isSyncingSelection;
+    private int _selectionAnchorIndex = -1;
+    private int? _pendingSingleSelectOnRelease;
+    private bool _isMarqueeCandidate;
+    private bool _isMarqueeSelecting;
+    private Point _marqueeStartPoint;
+    private bool _marqueeToggleModifier;
+    private bool _marqueeAdditiveModifier;
+    private int[] _marqueeBaseSelection = [];
 
     public FileManagerView()
     {
@@ -179,6 +201,9 @@ public partial class FileManagerView : UserControl
     public Func<RemoteFileEntry, string, string?, Task<bool>>? DownloadToDestinationHandler { get => GetValue(DownloadToDestinationHandlerProperty); set => SetValue(DownloadToDestinationHandlerProperty, value); }
     public Func<RemoteFileEntry, string, Task<bool>>? RenameEntryHandler { get => GetValue(RenameEntryHandlerProperty); set => SetValue(RenameEntryHandlerProperty, value); }
     public Func<bool, Task<RemoteFileEntry?>>? CreateEntryHandler { get => GetValue(CreateEntryHandlerProperty); set => SetValue(CreateEntryHandlerProperty, value); }
+    public ICommand? DeleteEntryCommand { get => GetValue(DeleteEntryCommandProperty); set => SetValue(DeleteEntryCommandProperty, value); }
+    public ICommand? CompressTargetCommand { get => GetValue(CompressTargetCommandProperty); set => SetValue(CompressTargetCommandProperty, value); }
+    public ICommand? ExtractArchiveCommand { get => GetValue(ExtractArchiveCommandProperty); set => SetValue(ExtractArchiveCommandProperty, value); }
     public bool IsRemoteDragActive { get => GetValue(IsRemoteDragActiveProperty); set => SetValue(IsRemoteDragActiveProperty, value); }
     public bool IsInlineRenaming { get => GetValue(IsInlineRenamingProperty); set => SetValue(IsInlineRenamingProperty, value); }
     public double NameColumnWidth { get => GetValue(NameColumnWidthProperty); set => SetValue(NameColumnWidthProperty, value); }
@@ -228,16 +253,28 @@ public partial class FileManagerView : UserControl
         {
             SetValue(IsListViewProperty, !IsGridView);
             SyncViewModeButtons();
+            SyncSelectionToBothListBoxes();
         }
-        else if (change.Property == SelectedFileProperty && SelectedFile is not null)
+        else if (change.Property == SelectedFileProperty && !_isSyncingSelection)
         {
-            if (IsListView)
+            if (SelectedFile is not null)
             {
-                FileListBox?.ScrollIntoView(SelectedFile);
+                var idx = IndexOfDisplayEntry(SelectedFile);
+                if (idx >= 0)
+                {
+                    if (!_selectedEntries.Contains(SelectedFile))
+                    {
+                        ApplySelectedIndices([idx], idx, scrollIntoView: true);
+                    }
+                    else
+                    {
+                        GetActiveListBox()?.ScrollIntoView(SelectedFile);
+                    }
+                }
             }
-            else
+            else if (_selectedEntries.Count > 0)
             {
-                FileGridBox?.ScrollIntoView(SelectedFile);
+                ApplySelectedIndices([], null);
             }
         }
     }
@@ -254,12 +291,43 @@ public partial class FileManagerView : UserControl
         if (Files is null)
         {
             DisplayFiles = [];
+            ApplySelectedIndices([], null);
+            _selectionAnchorIndex = -1;
             return;
         }
 
         DisplayFiles = ShowHiddenFiles
             ? Files as IReadOnlyList<RemoteFileEntry> ?? Files.ToArray()
             : Files.Where(item => !item.IsHidden).ToArray();
+
+        // 保留刷新后仍存在的选中项（按名称匹配）
+        if (_selectedEntries.Count > 0)
+        {
+            var prevNames = new HashSet<string>(_selectedEntries.Select(x => x.Name), StringComparer.Ordinal);
+            var keptIndices = new List<int>();
+            for (var i = 0; i < DisplayFiles.Count; i++)
+            {
+                if (prevNames.Contains(DisplayFiles[i].Name))
+                {
+                    keptIndices.Add(i);
+                }
+            }
+
+            ApplySelectedIndices(keptIndices, keptIndices.Count > 0 ? keptIndices[^1] : null);
+            if (_selectionAnchorIndex >= DisplayFiles.Count)
+            {
+                _selectionAnchorIndex = keptIndices.Count > 0 ? keptIndices[^1] : -1;
+            }
+        }
+        else if (SelectedFile is not null)
+        {
+            var idx = IndexOfDisplayEntry(SelectedFile);
+            if (idx >= 0)
+            {
+                ApplySelectedIndices([idx], idx);
+                _selectionAnchorIndex = idx;
+            }
+        }
     }
 
     private void OnSelectListViewClick(object? sender, RoutedEventArgs e)
@@ -313,10 +381,197 @@ public partial class FileManagerView : UserControl
     private void OnFileListKeyDown(object? sender, KeyEventArgs e)
     {
         if (_renamingEntry is not null) return;
-        if (e.Key is Key.Enter or Key.Return && SelectedFile is not null)
+
+        // ⌘A (macOS) / Ctrl+A (Windows) 全选当前目录
+        if (e.Key == Key.A && IsPrimaryMultiSelectModifier(e.KeyModifiers))
+        {
+            if (DisplayFiles.Count > 0)
+            {
+                var allIndices = Enumerable.Range(0, DisplayFiles.Count).ToArray();
+                ApplySelectedIndices(allIndices, DisplayFiles.Count - 1);
+                _selectionAnchorIndex = 0;
+            }
+
+            e.Handled = true;
+            return;
+        }
+
+        // Esc 清空选区
+        if (e.Key == Key.Escape && _selectedEntries.Count > 0)
+        {
+            ApplySelectedIndices([], null);
+            _selectionAnchorIndex = -1;
+            e.Handled = true;
+            return;
+        }
+
+        if (e.Key is Key.Enter or Key.Return && _selectedEntries.Count == 1 && SelectedFile is not null)
         {
             BeginInlineRename(SelectedFile);
             e.Handled = true;
+        }
+    }
+
+    private void OnListBoxSelectionChanged(object? sender, SelectionChangedEventArgs e)
+    {
+        if (_isSyncingSelection) return;
+        if (sender is not ListBox listBox || listBox != GetActiveListBox()) return;
+
+        var selected = listBox.SelectedItems?
+            .OfType<RemoteFileEntry>()
+            .ToList() ?? [];
+
+        _isSyncingSelection = true;
+        try
+        {
+            _selectedEntries.Clear();
+            _selectedEntries.AddRange(selected);
+
+            var primary = selected.Count > 0 ? selected[^1] : null;
+            if (!ReferenceEquals(SelectedFile, primary))
+            {
+                SelectedFile = primary;
+            }
+
+            if (primary is not null)
+            {
+                _selectionAnchorIndex = IndexOfDisplayEntry(primary);
+            }
+
+            SyncSelectionToListBox(IsListView ? FileGridBox : FileListBox);
+            UpdateSelectionCountBadge();
+        }
+        finally
+        {
+            _isSyncingSelection = false;
+        }
+    }
+
+    private static bool IsPrimaryMultiSelectModifier(KeyModifiers modifiers)
+        => OperatingSystem.IsMacOS()
+            ? modifiers.HasFlag(KeyModifiers.Meta)
+            : modifiers.HasFlag(KeyModifiers.Control);
+
+    private ListBox? GetActiveListBox() => IsListView ? FileListBox : FileGridBox;
+
+    private int IndexOfDisplayEntry(RemoteFileEntry entry)
+    {
+        for (var i = 0; i < DisplayFiles.Count; i++)
+        {
+            if (ReferenceEquals(DisplayFiles[i], entry) ||
+                string.Equals(DisplayFiles[i].Name, entry.Name, StringComparison.Ordinal))
+            {
+                return i;
+            }
+        }
+
+        return -1;
+    }
+
+    private int[] GetSelectedIndices()
+    {
+        if (_selectedEntries.Count == 0 || DisplayFiles.Count == 0) return [];
+        var selectedSet = new HashSet<RemoteFileEntry>(_selectedEntries);
+        var result = new List<int>(_selectedEntries.Count);
+        for (var i = 0; i < DisplayFiles.Count; i++)
+        {
+            if (selectedSet.Contains(DisplayFiles[i]))
+            {
+                result.Add(i);
+            }
+        }
+
+        return result.ToArray();
+    }
+
+    private void ApplySelectedIndices(IReadOnlyList<int> indices, int? primaryIndex, bool scrollIntoView = false)
+    {
+        _isSyncingSelection = true;
+        try
+        {
+            _selectedEntries.Clear();
+            foreach (var index in indices)
+            {
+                if (index >= 0 && index < DisplayFiles.Count)
+                {
+                    _selectedEntries.Add(DisplayFiles[index]);
+                }
+            }
+
+            SyncSelectionToBothListBoxes();
+
+            RemoteFileEntry? primary = null;
+            if (primaryIndex is int pIdx && pIdx >= 0 && pIdx < DisplayFiles.Count)
+            {
+                var candidate = DisplayFiles[pIdx];
+                if (_selectedEntries.Contains(candidate))
+                {
+                    primary = candidate;
+                }
+            }
+
+            primary ??= _selectedEntries.Count > 0 ? _selectedEntries[^1] : null;
+            if (!ReferenceEquals(SelectedFile, primary))
+            {
+                SelectedFile = primary;
+            }
+
+            if (scrollIntoView && primary is not null)
+            {
+                GetActiveListBox()?.ScrollIntoView(primary);
+            }
+
+            UpdateSelectionCountBadge();
+        }
+        finally
+        {
+            _isSyncingSelection = false;
+        }
+    }
+
+    private void SyncSelectionToBothListBoxes()
+    {
+        SyncSelectionToListBox(FileListBox);
+        SyncSelectionToListBox(FileGridBox);
+    }
+
+    private void SyncSelectionToListBox(ListBox? listBox)
+    {
+        if (listBox?.SelectedItems is null) return;
+
+        var desiredSet = new HashSet<RemoteFileEntry>(_selectedEntries);
+        var currentList = listBox.SelectedItems.OfType<RemoteFileEntry>().ToList();
+
+        foreach (var item in currentList)
+        {
+            if (!desiredSet.Contains(item))
+            {
+                listBox.SelectedItems.Remove(item);
+            }
+        }
+
+        var currentSet = new HashSet<RemoteFileEntry>(listBox.SelectedItems.OfType<RemoteFileEntry>());
+        foreach (var item in _selectedEntries)
+        {
+            if (!currentSet.Contains(item))
+            {
+                listBox.SelectedItems.Add(item);
+            }
+        }
+    }
+
+    private void UpdateSelectionCountBadge()
+    {
+        if (SelectionCountText is null) return;
+        if (_selectedEntries.Count > 1)
+        {
+            SelectionCountText.Text = $"已选 {_selectedEntries.Count} 项";
+            SelectionCountText.IsVisible = true;
+        }
+        else
+        {
+            SelectionCountText.Text = string.Empty;
+            SelectionCountText.IsVisible = false;
         }
     }
 
@@ -335,9 +590,53 @@ public partial class FileManagerView : UserControl
         var listBoxItem = (e.Source as Visual)?.FindAncestorOfType<ListBoxItem>();
         if (listBoxItem?.DataContext is RemoteFileEntry entry)
         {
-            SelectedFile = entry;
+            // 若右键项已在多选集合中，保留多选，仅将主项指向它；否则切换为单选该项
+            if (!_selectedEntries.Contains(entry))
+            {
+                var idx = IndexOfDisplayEntry(entry);
+                if (idx >= 0)
+                {
+                    ApplySelectedIndices([idx], idx);
+                    _selectionAnchorIndex = idx;
+                }
+            }
+            else
+            {
+                _isSyncingSelection = true;
+                try { SelectedFile = entry; }
+                finally { _isSyncingSelection = false; }
+            }
+
             if (Resources.TryGetValue("ItemContextMenu", out var itemMenuObj) && itemMenuObj is ContextMenu itemMenu)
             {
+                var selectedCount = _selectedEntries.Count;
+                var isMultiSelect = selectedCount > 1;
+
+                if (RenameItemMenuItem is not null)
+                {
+                    RenameItemMenuItem.IsVisible = !isMultiSelect;
+                }
+
+                if (CompressItemMenuItem is not null)
+                {
+                    if (isMultiSelect)
+                    {
+                        var dirLabel = string.IsNullOrWhiteSpace(CurrentDirectoryName) || CurrentDirectoryName == "/"
+                            ? "root"
+                            : CurrentDirectoryName;
+                        CompressItemMenuItem.Header = $"压缩 \"{dirLabel}-{selectedCount}\"";
+                    }
+                    else
+                    {
+                        CompressItemMenuItem.Header = $"压缩 \"{entry.Name}\"";
+                    }
+                }
+
+                if (ExtractItemMenuItem is not null)
+                {
+                    ExtractItemMenuItem.IsVisible = !isMultiSelect && !entry.IsDirectory && entry.IsArchive;
+                }
+
                 itemMenu.Open(targetControl);
                 e.Handled = true;
             }
@@ -346,9 +645,58 @@ public partial class FileManagerView : UserControl
         {
             if (Resources.TryGetValue("EmptyAreaContextMenu", out var emptyMenuObj) && emptyMenuObj is ContextMenu emptyMenu)
             {
+                if (CompressCurrentDirMenuItem is not null)
+                {
+                    var dirLabel = string.IsNullOrWhiteSpace(CurrentDirectoryName) ? "/" : CurrentDirectoryName;
+                    CompressCurrentDirMenuItem.Header = $"压缩 \"{dirLabel}\"";
+                }
+
                 emptyMenu.Open(targetControl);
                 e.Handled = true;
             }
+        }
+    }
+
+    private void OnDeleteSelectedContextClick(object? sender, RoutedEventArgs e)
+    {
+        if (SelectedFile is not null && DeleteEntryCommand?.CanExecute(SelectedFile) == true)
+        {
+            DeleteEntryCommand.Execute(SelectedFile);
+        }
+    }
+
+    private void OnCompressSelectedContextClick(object? sender, RoutedEventArgs e)
+    {
+        if (_selectedEntries.Count > 1)
+        {
+            var payload = _selectedEntries.ToArray();
+            if (CompressTargetCommand?.CanExecute(payload) == true)
+            {
+                CompressTargetCommand.Execute(payload);
+            }
+
+            return;
+        }
+
+        if (SelectedFile is not null && CompressTargetCommand?.CanExecute(SelectedFile) == true)
+        {
+            CompressTargetCommand.Execute(SelectedFile);
+        }
+    }
+
+    private void OnCompressCurrentDirContextClick(object? sender, RoutedEventArgs e)
+    {
+        if (CompressTargetCommand?.CanExecute(null) == true)
+        {
+            CompressTargetCommand.Execute(null);
+        }
+    }
+
+    private void OnExtractSelectedContextClick(object? sender, RoutedEventArgs e)
+    {
+        if (SelectedFile is not null && ExtractArchiveCommand?.CanExecute(SelectedFile) == true)
+        {
+            ExtractArchiveCommand.Execute(SelectedFile);
         }
     }
 
@@ -678,7 +1026,7 @@ public partial class FileManagerView : UserControl
     {
         if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
 
-        // 若正在内联重命名且点在输入框内，保持编辑态不触发拖拽
+        // 若正在内联重命名且点在输入框内，保持编辑态不触发选择或拖拽
         if (_renamingTextBox is not null &&
             e.Source is Visual src &&
             (ReferenceEquals(src, _renamingTextBox) || src.FindAncestorOfType<TextBox>() == _renamingTextBox))
@@ -686,22 +1034,109 @@ public partial class FileManagerView : UserControl
             return;
         }
 
+        // 忽略滚动条、表头分割线与按钮点击（不误触发框选）
+        if (e.Source is Visual sourceVisual)
+        {
+            if (sourceVisual.FindAncestorOfType<ScrollBar>() is not null ||
+                sourceVisual.FindAncestorOfType<Button>() is not null)
+            {
+                return;
+            }
+        }
+
+        var posInGrid = e.GetPosition(DropTargetGrid);
+        // 列表视图顶部 30px 为表头，不触发框选
+        if (IsListView && posInGrid.Y < 30)
+        {
+            return;
+        }
+
         if (e.ClickCount >= 2)
         {
             CancelPendingClickRename();
+            ResetMarqueeState(null);
             return;
         }
+
+        var isToggle = IsPrimaryMultiSelectModifier(e.KeyModifiers);
+        var isShift = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
+        var activeListBox = GetActiveListBox();
 
         var listBoxItem = (e.Source as Visual)?.FindAncestorOfType<ListBoxItem>();
         if (listBoxItem?.DataContext is RemoteFileEntry entry)
         {
+            ResetMarqueeState(null);
+            _pendingSingleSelectOnRelease = null;
+
+            var clickedIndex = IndexOfDisplayEntry(entry);
+            var wasAlreadySingleSelected = _selectedEntries.Count == 1 && ReferenceEquals(_selectedEntries[0], entry);
+
+            if (isShift && clickedIndex >= 0)
+            {
+                CancelPendingClickRename();
+                var anchor = _selectionAnchorIndex >= 0
+                    ? _selectionAnchorIndex
+                    : (SelectedFile is not null ? IndexOfDisplayEntry(SelectedFile) : clickedIndex);
+                if (_selectionAnchorIndex < 0)
+                {
+                    _selectionAnchorIndex = anchor;
+                }
+
+                var nextIndices = FileSelectionHelper.SelectRange(
+                    GetSelectedIndices(),
+                    anchor,
+                    clickedIndex,
+                    DisplayFiles.Count,
+                    additive: isToggle);
+                ApplySelectedIndices(nextIndices, clickedIndex);
+                activeListBox?.Focus();
+                e.Handled = true;
+                return;
+            }
+
+            if (isToggle && clickedIndex >= 0)
+            {
+                CancelPendingClickRename();
+                var nextIndices = FileSelectionHelper.ToggleIndex(GetSelectedIndices(), clickedIndex);
+                ApplySelectedIndices(nextIndices, clickedIndex);
+                _selectionAnchorIndex = clickedIndex;
+                activeListBox?.Focus();
+                e.Handled = true;
+                return;
+            }
+
+            // 普通左键点击
             _dragCandidateEntry = entry;
             _dragStartPoint = e.GetPosition(this);
             _isDraggingRemoteEntry = false;
 
-            // 当目标已被选中后，再次单击文件名标签则进入内联重命名（延迟 320ms 避开双击）
+            if (clickedIndex >= 0)
+            {
+                if (_selectedEntries.Count > 1 && _selectedEntries.Contains(entry))
+                {
+                    // 已在多选中：保留多选以允许后续拖拽，若只是单击则在释放时收敛为单选
+                    _pendingSingleSelectOnRelease = clickedIndex;
+                    e.Handled = true;
+                    CancelPendingClickRename();
+                    return;
+                }
+
+                if (!wasAlreadySingleSelected)
+                {
+                    ApplySelectedIndices([clickedIndex], clickedIndex);
+                    _selectionAnchorIndex = clickedIndex;
+                    activeListBox?.Focus();
+                    e.Handled = true;
+                    CancelPendingClickRename();
+                    return;
+                }
+
+                _selectionAnchorIndex = clickedIndex;
+            }
+
+            // 当目标已被单选后，再次单击文件名标签则进入内联重命名（延迟 320ms 避开双击）
             var clickedFileNameLabel = e.Source is TextBlock { Tag: string tag } && tag == "FileNameLabel";
-            if (clickedFileNameLabel && ReferenceEquals(SelectedFile, entry))
+            if (clickedFileNameLabel && wasAlreadySingleSelected)
             {
                 ScheduleClickRename(entry);
             }
@@ -712,14 +1147,61 @@ public partial class FileManagerView : UserControl
         }
         else
         {
+            // 点击空白区域：准备启动鼠标拖动范围框选（Marquee）
             CancelPendingClickRename();
             _dragCandidateEntry = null;
             _isDraggingRemoteEntry = false;
+            _pendingSingleSelectOnRelease = null;
+
+            _isMarqueeCandidate = true;
+            _isMarqueeSelecting = false;
+            _marqueeStartPoint = posInGrid;
+            _marqueeToggleModifier = isToggle;
+            _marqueeAdditiveModifier = isShift;
+            _marqueeBaseSelection = GetSelectedIndices();
+
+            if (!isToggle && !isShift)
+            {
+                ApplySelectedIndices([], null);
+                _selectionAnchorIndex = -1;
+            }
+
+            activeListBox?.Focus();
+            e.Handled = true;
         }
     }
 
     private void OnFileAreaPointerMoved(object? sender, PointerEventArgs e)
     {
+        // 1. 鼠标拖动范围框选
+        if (_isMarqueeCandidate)
+        {
+            if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
+            {
+                ResetMarqueeState(e.Pointer);
+                return;
+            }
+
+            var current = e.GetPosition(DropTargetGrid);
+            if (!_isMarqueeSelecting)
+            {
+                var dx = current.X - _marqueeStartPoint.X;
+                var dy = current.Y - _marqueeStartPoint.Y;
+                if ((dx * dx) + (dy * dy) < 16)
+                {
+                    return;
+                }
+
+                _isMarqueeSelecting = true;
+                e.Pointer.Capture(DropTargetGrid);
+            }
+
+            UpdateMarqueeSelection(current);
+            e.Handled = true;
+            return;
+        }
+
+        // 2. 原有远端文件拖出下载
         if (_dragCandidateEntry is null) return;
         if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
         {
@@ -734,6 +1216,7 @@ public partial class FileManagerView : UserControl
             var dy = current.Y - _dragStartPoint.Y;
             if ((dx * dx) + (dy * dy) >= 36)
             {
+                _pendingSingleSelectOnRelease = null;
                 CancelPendingClickRename();
                 var entry = _dragCandidateEntry;
 
@@ -761,8 +1244,115 @@ public partial class FileManagerView : UserControl
         }
     }
 
+    private void UpdateMarqueeSelection(Point currentPoint)
+    {
+        var minY = IsListView ? 30.0 : 0.0;
+        var maxX = Math.Max(0, DropTargetGrid.Bounds.Width);
+        var maxY = Math.Max(minY, DropTargetGrid.Bounds.Height);
+
+        var startX = Math.Clamp(_marqueeStartPoint.X, 0, maxX);
+        var startY = Math.Clamp(_marqueeStartPoint.Y, minY, maxY);
+        var endX = Math.Clamp(currentPoint.X, 0, maxX);
+        var endY = Math.Clamp(currentPoint.Y, minY, maxY);
+
+        var left = Math.Min(startX, endX);
+        var top = Math.Min(startY, endY);
+        var width = Math.Abs(endX - startX);
+        var height = Math.Abs(endY - startY);
+
+        if (SelectionMarqueeBox is not null)
+        {
+            Canvas.SetLeft(SelectionMarqueeBox, left);
+            Canvas.SetTop(SelectionMarqueeBox, top);
+            SelectionMarqueeBox.Width = width;
+            SelectionMarqueeBox.Height = height;
+            SelectionMarqueeBox.IsVisible = true;
+        }
+
+        var marqueeRect = new Rect(left, top, width, height);
+        var activeListBox = GetActiveListBox();
+        if (activeListBox is null) return;
+
+        var hitIndices = new List<int>();
+        foreach (var itemContainer in activeListBox.GetVisualDescendants().OfType<ListBoxItem>())
+        {
+            if (!itemContainer.IsVisible || itemContainer.DataContext is not RemoteFileEntry entry)
+            {
+                continue;
+            }
+
+            var topLeft = itemContainer.TranslatePoint(new Point(0, 0), DropTargetGrid);
+            if (topLeft is null) continue;
+
+            var itemRect = new Rect(topLeft.Value, itemContainer.Bounds.Size);
+            if (itemRect.Intersects(marqueeRect))
+            {
+                var idx = IndexOfDisplayEntry(entry);
+                if (idx >= 0)
+                {
+                    hitIndices.Add(idx);
+                }
+            }
+        }
+
+        var nextIndices = FileSelectionHelper.ApplyMarqueeSelection(
+            _marqueeBaseSelection,
+            hitIndices,
+            _marqueeToggleModifier,
+            _marqueeAdditiveModifier);
+
+        var primaryIdx = nextIndices.Count > 0 ? nextIndices[^1] : (int?)null;
+        ApplySelectedIndices(nextIndices, primaryIdx);
+        if (nextIndices.Count > 0)
+        {
+            _selectionAnchorIndex = nextIndices[0];
+        }
+    }
+
+    private void ResetMarqueeState(IPointer? pointer)
+    {
+        _isMarqueeCandidate = false;
+        _isMarqueeSelecting = false;
+        _marqueeBaseSelection = [];
+        if (SelectionMarqueeBox is not null)
+        {
+            SelectionMarqueeBox.IsVisible = false;
+            SelectionMarqueeBox.Width = 0;
+            SelectionMarqueeBox.Height = 0;
+        }
+
+        if (pointer is not null && ReferenceEquals(pointer.Captured, DropTargetGrid))
+        {
+            pointer.Capture(null);
+        }
+    }
+
     private void OnFileAreaPointerReleased(object? sender, PointerReleasedEventArgs e)
     {
+        if (_isMarqueeCandidate || _isMarqueeSelecting)
+        {
+            var wasMarquee = _isMarqueeSelecting;
+            ResetMarqueeState(e.Pointer);
+            if (wasMarquee)
+            {
+                e.Handled = true;
+            }
+
+            return;
+        }
+
+        if (_pendingSingleSelectOnRelease is int pendingIndex && !_isDraggingRemoteEntry)
+        {
+            _pendingSingleSelectOnRelease = null;
+            ApplySelectedIndices([pendingIndex], pendingIndex);
+            _selectionAnchorIndex = pendingIndex;
+            GetActiveListBox()?.Focus();
+        }
+        else
+        {
+            _pendingSingleSelectOnRelease = null;
+        }
+
         if (_dragCandidateEntry is null) return;
 
         var entry = _dragCandidateEntry;
@@ -787,6 +1377,7 @@ public partial class FileManagerView : UserControl
 
     private void OnFileAreaPointerCaptureLost(object? sender, PointerCaptureLostEventArgs e)
     {
+        ResetMarqueeState(null);
         ResetRemoteDragState(null);
     }
 

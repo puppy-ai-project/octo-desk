@@ -6,13 +6,19 @@
              x:DataType="views:FileManagerView">
   <UserControl.Resources>
     <ContextMenu x:Key="ItemContextMenu">
-      <MenuItem Header="重命名" InputGesture="Enter" Click="OnRenameSelectedContextClick" />
+      <MenuItem x:Name="RenameItemMenuItem" Header="重命名" InputGesture="Enter" Click="OnRenameSelectedContextClick" />
+      <MenuItem x:Name="CompressItemMenuItem" Header="压缩" Click="OnCompressSelectedContextClick" />
+      <MenuItem x:Name="ExtractItemMenuItem" Header="解压" IsVisible="False" Click="OnExtractSelectedContextClick" />
       <Separator />
       <MenuItem Header="下载到宿主机" Click="OnDownloadSelectedContextClick" />
+      <Separator />
+      <MenuItem Header="删除" Foreground="{DynamicResource DangerTextBrush}" Click="OnDeleteSelectedContextClick" />
     </ContextMenu>
     <ContextMenu x:Key="EmptyAreaContextMenu">
       <MenuItem Header="新建文件夹" Click="OnCreateFolderContextClick" />
       <MenuItem Header="新建文件" Click="OnCreateFileContextClick" />
+      <Separator />
+      <MenuItem x:Name="CompressCurrentDirMenuItem" Header="压缩当前目录" Click="OnCompressCurrentDirContextClick" />
       <Separator />
       <MenuItem Header="粘贴" IsEnabled="False" />
     </ContextMenu>
@@ -334,11 +340,12 @@
           <ListBox Grid.Row="1"
                    x:Name="FileListBox"
                    Classes="file-list"
+                   SelectionMode="Multiple"
+                   SelectionChanged="OnListBoxSelectionChanged"
                    DoubleTapped="OnFileDoubleTapped"
                    KeyDown="OnFileListKeyDown"
                    ContextRequested="OnFileAreaContextRequested"
-                   ItemsSource="{Binding DisplayFiles, RelativeSource={RelativeSource AncestorType=views:FileManagerView}}"
-                   SelectedItem="{Binding SelectedFile, RelativeSource={RelativeSource AncestorType=views:FileManagerView}, Mode=TwoWay}">
+                   ItemsSource="{Binding DisplayFiles, RelativeSource={RelativeSource AncestorType=views:FileManagerView}}">
             <ListBox.ItemTemplate>
               <DataTemplate x:DataType="models:RemoteFileEntry">
                 <StackPanel Orientation="Horizontal" Opacity="{Binding ItemOpacity}">
@@ -485,12 +492,13 @@
         <!-- 2. 网格/图标视图 -->
         <ListBox x:Name="FileGridBox"
                  Classes="file-grid"
+                 SelectionMode="Multiple"
+                 SelectionChanged="OnListBoxSelectionChanged"
                  DoubleTapped="OnFileDoubleTapped"
                  KeyDown="OnFileListKeyDown"
                  ContextRequested="OnFileAreaContextRequested"
                  IsVisible="{Binding IsGridView, RelativeSource={RelativeSource AncestorType=views:FileManagerView}}"
-                 ItemsSource="{Binding DisplayFiles, RelativeSource={RelativeSource AncestorType=views:FileManagerView}}"
-                 SelectedItem="{Binding SelectedFile, RelativeSource={RelativeSource AncestorType=views:FileManagerView}, Mode=TwoWay}">
+                 ItemsSource="{Binding DisplayFiles, RelativeSource={RelativeSource AncestorType=views:FileManagerView}}">
           <ListBox.ItemsPanel>
             <ItemsPanelTemplate>
               <WrapPanel Orientation="Horizontal" />
@@ -642,6 +650,17 @@
                        HorizontalAlignment="Center" />
           </StackPanel>
         </Border>
+
+        <!-- 鼠标拖动范围框选（橡胶带）反馈层 -->
+        <Canvas x:Name="MarqueeCanvas" IsHitTestVisible="False" ClipToBounds="True">
+          <Border x:Name="SelectionMarqueeBox"
+                  IsVisible="False"
+                  Background="{DynamicResource SelectionBrush}"
+                  Opacity="0.58"
+                  BorderBrush="{DynamicResource AccentBrush}"
+                  BorderThickness="1"
+                  CornerRadius="3" />
+        </Canvas>
       </Grid>
 
       <!-- 真实底部 Finder 路径栏（动态绑定真实目录层级，支持点击跳转；空白处支持拖动窗口） -->
@@ -651,40 +670,49 @@
               BorderBrush="{DynamicResource BorderBrushToken}"
               BorderThickness="0,1,0,0"
               Padding="8,0">
-        <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
-          <ItemsControl ItemsSource="{Binding Breadcrumbs, RelativeSource={RelativeSource AncestorType=views:FileManagerView}}">
-            <ItemsControl.ItemsPanel>
-              <ItemsPanelTemplate>
-                <StackPanel Orientation="Horizontal" Spacing="2" VerticalAlignment="Center" />
-              </ItemsPanelTemplate>
-            </ItemsControl.ItemsPanel>
-            <ItemsControl.ItemTemplate>
-              <DataTemplate x:DataType="models:PathBreadcrumbSegment">
-                <StackPanel Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
-                  <TextBlock Text="›"
-                             IsVisible="{Binding !IsHostRoot}"
-                             Foreground="{DynamicResource MutedBrush}"
-                             Opacity="0.6"
-                             VerticalAlignment="Center"
-                             Margin="1,0" />
-                  <Button Classes="path-crumb"
-                          Command="{Binding NavigateCommand, RelativeSource={RelativeSource AncestorType=views:FileManagerView}}"
-                          CommandParameter="{Binding FullPath}">
-                    <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
-                      <Viewbox Width="13" Height="13" IsVisible="{Binding IsHostRoot}" VerticalAlignment="Center">
-                        <Path Data="{DynamicResource IconServer}" Stroke="{DynamicResource MutedBrush}" StrokeThickness="1.9" StrokeLineCap="Round" StrokeJoin="Round" />
-                      </Viewbox>
-                      <Viewbox Width="14" Height="14" IsVisible="{Binding !IsHostRoot}" VerticalAlignment="Center">
-                        <Path Data="{DynamicResource IconFolderFill}" Fill="{DynamicResource FolderBlueBrush}" />
-                      </Viewbox>
-                      <TextBlock Text="{Binding Label}" VerticalAlignment="Center" />
-                    </StackPanel>
-                  </Button>
-                </StackPanel>
-              </DataTemplate>
-            </ItemsControl.ItemTemplate>
-          </ItemsControl>
-        </ScrollViewer>
+        <Grid ColumnDefinitions="*,Auto">
+          <ScrollViewer Grid.Column="0" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+            <ItemsControl ItemsSource="{Binding Breadcrumbs, RelativeSource={RelativeSource AncestorType=views:FileManagerView}}">
+              <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate>
+                  <StackPanel Orientation="Horizontal" Spacing="2" VerticalAlignment="Center" />
+                </ItemsPanelTemplate>
+              </ItemsControl.ItemsPanel>
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="models:PathBreadcrumbSegment">
+                  <StackPanel Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+                    <TextBlock Text="›"
+                               IsVisible="{Binding !IsHostRoot}"
+                               Foreground="{DynamicResource MutedBrush}"
+                               Opacity="0.6"
+                               VerticalAlignment="Center"
+                               Margin="1,0" />
+                    <Button Classes="path-crumb"
+                            Command="{Binding NavigateCommand, RelativeSource={RelativeSource AncestorType=views:FileManagerView}}"
+                            CommandParameter="{Binding FullPath}">
+                      <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                        <Viewbox Width="13" Height="13" IsVisible="{Binding IsHostRoot}" VerticalAlignment="Center">
+                          <Path Data="{DynamicResource IconServer}" Stroke="{DynamicResource MutedBrush}" StrokeThickness="1.9" StrokeLineCap="Round" StrokeJoin="Round" />
+                        </Viewbox>
+                        <Viewbox Width="14" Height="14" IsVisible="{Binding !IsHostRoot}" VerticalAlignment="Center">
+                          <Path Data="{DynamicResource IconFolderFill}" Fill="{DynamicResource FolderBlueBrush}" />
+                        </Viewbox>
+                        <TextBlock Text="{Binding Label}" VerticalAlignment="Center" />
+                      </StackPanel>
+                    </Button>
+                  </StackPanel>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </ScrollViewer>
+          <TextBlock Grid.Column="1"
+                     x:Name="SelectionCountText"
+                     IsVisible="False"
+                     FontSize="11"
+                     Foreground="{DynamicResource MutedBrush}"
+                     VerticalAlignment="Center"
+                     Margin="8,0,2,0" />
+        </Grid>
       </Border>
     </Grid>
   </Grid>

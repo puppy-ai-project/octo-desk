@@ -4,12 +4,14 @@ using System.Runtime.CompilerServices;
 namespace OctoDesk.Core.Models;
 
 /// <summary>
-/// 文件传输方向。
+/// 后台文件任务方向/类型。
 /// </summary>
 public enum TransferDirection
 {
     UploadToServer,
-    DownloadToLocal
+    DownloadToLocal,
+    Compress,
+    Extract
 }
 
 /// <summary>
@@ -73,8 +75,17 @@ public sealed class UploadTransferItem : INotifyPropertyChanged
 
     public bool IsDownload => Direction == TransferDirection.DownloadToLocal;
     public bool IsUpload => Direction == TransferDirection.UploadToServer;
-    public string RouteSummary => $"{SourceHostName} → {DestinationHostName}";
-    public string DirectionTag => IsDownload ? "下载" : "上传";
+    public bool IsRemoteArchiveOp => Direction is TransferDirection.Compress or TransferDirection.Extract;
+    public string RouteSummary => IsRemoteArchiveOp
+        ? DestinationHostName
+        : $"{SourceHostName} → {DestinationHostName}";
+    public string DirectionTag => Direction switch
+    {
+        TransferDirection.DownloadToLocal => "下载",
+        TransferDirection.Compress => "压缩",
+        TransferDirection.Extract => "解压",
+        _ => "上传"
+    };
 
     public double ProgressPercent
     {

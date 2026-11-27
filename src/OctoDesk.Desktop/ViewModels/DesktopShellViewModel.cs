@@ -84,7 +84,27 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
     private string _dialogMessage = string.Empty;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanConfirmDialogAction))]
     private bool _isDialogConfirmMode;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanConfirmDialogAction))]
+    private bool _isDialogInputConfirmMode;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanConfirmDialogAction))]
+    private string _dialogConfirmInput = string.Empty;
+
+    [ObservableProperty]
+    private string _dialogConfirmButtonText = "确认执行";
+
+    public bool CanConfirmDialogAction =>
+        !IsDialogInputConfirmMode || string.Equals(DialogConfirmInput.Trim(), "1", StringComparison.Ordinal);
+
+    private WorkspaceTabViewModel? _pendingDeleteWorkspace;
+    private VirtualWindowViewModel? _pendingDeleteWindow;
+    private string? _pendingDeleteDirectory;
+    private RemoteFileEntry? _pendingDeleteEntry;
 
     // ===== 首次主机指纹确认弹窗 =====
     [ObservableProperty]
@@ -742,6 +762,305 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
         return created;
     }
 
+    /// <summary>
+    /// 请求永久删除文件或目录：弹出高危二次确认框，要求用户输入 1 后才允许删除，并明确提示不可恢复。
+    /// </summary>
+    [RelayCommand]
+    public void RequestDeleteEntry(RemoteFileEntry? entry)
+    {
+        if (ActiveWorkspace is null || !ActiveWorkspace.IsConnected || entry is null)
+        {
+            return;
+        }
+
+        var targetTab = ActiveWorkspace;
+        var targetWindow = GetActiveFileManagerWindow(targetTab);
+        var currentDir = targetWindow?.CurrentPath ?? targetTab.CurrentPath;
+        var fullPath = currentDir == "/" ? "/" + entry.Name : $"{currentDir}/{entry.Name}";
+
+        _pendingActionUnit = null;
+        _pendingActionType = null;
+        _pendingDeleteWorkspace = targetTab;
+        _pendingDeleteWindow = targetWindow;
+        _pendingDeleteDirectory = currentDir;
+        _pendingDeleteEntry = entry;
+
+        DialogConfirmInput = string.Empty;
+        DialogConfirmButtonText = "确认永久删除";
+        IsDialogConfirmMode = true;
+        IsDialogInputConfirmMode = true;
+        DialogTitle = entry.IsDirectory ? "永久删除目录确认" : "永久删除文件确认";
+        DialogMessage =
+            $"目标服务器：{targetTab.Name}（{targetTab.AddressDisplay}）\n" +
+            $"删除路径：{fullPath}\n\n" +
+            "警告：此操作将直接从服务器永久删除该目标，删除后不可恢复（无回收站）。\n" +
+            "请在下方输入 1 后点击「确认永久删除」。";
+        IsDialogOpen = true;
+    }
+
+    /// <summary>
+    /// 压缩选中的单个/多个文件或目录，或（target 为 null 时）压缩当前打开的整个目录为 .tar.gz（压缩前自动检查重名并避让，带进度与取消）。
+    /// </summary>
+    [RelayCommand]
+    public void CompressTarget(object? target)
+    {
+        if (ActiveWorkspace is null || !ActiveWorkspace.IsConnected || ActiveWorkspace.SessionId == Guid.Empty)
+        {
+            ShowDialog("无法压缩", "请先建立 SSH 连接后再执行压缩。");
+            return;
+        }
+
+        var targetTab = ActiveWorkspace;
+        var targetWindow = GetActiveFileManagerWindow(targetTab);
+        var currentDir = targetWindow?.CurrentPath ?? targetTab.CurrentPath;
+
+        // 在实际压缩前汇总当前目录已有文件名 + 同目录已创建的压缩任务名，自动避让重名
+        var existingNames = new HashSet<string>(
+            (targetWindow?.Files ?? targetTab.Files).Select(f => f.Name),
+            StringComparer.Ordinal);
+        foreach (var activeTransfer in Transfers)
+        {
+            if (activeTransfer.Direction == TransferDirection.Compress &&
+                activeTransfer.WorkspaceId == targetTab.WorkspaceId &&
+                string.Equals(activeTransfer.DestinationPath, currentDir, StringComparison.Ordinal) &&
+                !string.IsNullOrWhiteSpace(activeTransfer.ItemName))
+            {
+                existingNames.Add(activeTransfer.ItemName);
+            }
+        }
+
+        var dirName = currentDir == "/"
+            ? "root"
+            : currentDir.Split('/', StringSplitOptions.RemoveEmptyEntries).LastOrDefault() ?? "archive";
+
+        string baseTitle;
+        IReadOnlyList<string>? targetEntryNames;
+        string sourceDisplayPath;
+
+        if (target is IReadOnlyList<RemoteFileEntry> multiEntries && multiEntries.Count > 1)
+        {
+            baseTitle = $"{dirName}-{multiEntries.Count}";
+            targetEntryNames = multiEntries.Select(e => e.Name).Distinct(StringComparer.Ordinal).ToArray();
+            sourceDisplayPath = $"{currentDir}（{targetEntryNames.Count} 项）";
+        }
+        else if (target is IReadOnlyList<RemoteFileEntry> singleList && singleList.Count == 1)
+        {
+            var single = singleList[0];
+            baseTitle = single.Name;
+            targetEntryNames = [single.Name];
+            sourceDisplayPath = currentDir == "/" ? "/" + single.Name : $"{currentDir}/{single.Name}";
+        }
+        else if (target is RemoteFileEntry entry)
+        {
+            baseTitle = entry.Name;
+            targetEntryNames = [entry.Name];
+            sourceDisplayPath = currentDir == "/" ? "/" + entry.Name : $"{currentDir}/{entry.Name}";
+        }
+        else
+        {
+            baseTitle = currentDir == "/" ? targetTab.Name : dirName;
+            targetEntryNames = null;
+            sourceDisplayPath = currentDir;
+        }
+
+        var archiveName = FileNameConflictResolver.ResolveUniqueName($"{baseTitle}.tar.gz", false, existingNames.Contains);
+        var taskId = Guid.NewGuid();
+        var transferItem = new UploadTransferItem(
+            taskId,
+            targetTab.WorkspaceId,
+            destinationHostName: targetTab.Name,
+            itemName: archiveName,
+            destinationPath: currentDir,
+            isDirectory: false,
+            direction: TransferDirection.Compress,
+            sourceHostName: targetTab.Name,
+            sourcePath: sourceDisplayPath);
+
+        var cts = new CancellationTokenSource();
+        _uploadCtsMap[taskId] = cts;
+
+        Transfers.Insert(0, transferItem);
+        IsDesktopTransferDismissed = false;
+        OnPropertyChanged(nameof(ActiveTransferCount));
+        OnPropertyChanged(nameof(HasNoTransfers));
+        OnPropertyChanged(nameof(ShowDesktopTransferOverlay));
+
+        _ = ExecuteCompressTaskAsync(targetTab, targetWindow, targetTab.SessionId, transferItem, currentDir, targetEntryNames, archiveName, cts);
+    }
+
+    /// <summary>
+    /// 解压选中的归档文件到当前目录的独立子目录（自动防重名、带实时进度与取消）。
+    /// </summary>
+    [RelayCommand]
+    public void ExtractArchive(RemoteFileEntry? entry)
+    {
+        if (ActiveWorkspace is null || !ActiveWorkspace.IsConnected || ActiveWorkspace.SessionId == Guid.Empty)
+        {
+            ShowDialog("无法解压", "请先建立 SSH 连接后再执行解压。");
+            return;
+        }
+
+        if (entry is null || entry.IsDirectory || !entry.IsArchive)
+        {
+            return;
+        }
+
+        var targetTab = ActiveWorkspace;
+        var targetWindow = GetActiveFileManagerWindow(targetTab);
+        var currentDir = targetWindow?.CurrentPath ?? targetTab.CurrentPath;
+        var existingNames = new HashSet<string>(
+            (targetWindow?.Files ?? targetTab.Files).Select(f => f.Name),
+            StringComparer.Ordinal);
+
+        var rawBase = StripArchiveExtension(entry.Name);
+        var isSingleGz = entry.Name.EndsWith(".gz", StringComparison.OrdinalIgnoreCase) &&
+                         !entry.Name.EndsWith(".tar.gz", StringComparison.OrdinalIgnoreCase);
+        var destName = FileNameConflictResolver.ResolveUniqueName(rawBase, !isSingleGz, existingNames.Contains);
+        var sourceDisplayPath = currentDir == "/" ? "/" + entry.Name : $"{currentDir}/{entry.Name}";
+
+        var taskId = Guid.NewGuid();
+        var transferItem = new UploadTransferItem(
+            taskId,
+            targetTab.WorkspaceId,
+            destinationHostName: targetTab.Name,
+            itemName: destName,
+            destinationPath: currentDir,
+            isDirectory: !isSingleGz,
+            direction: TransferDirection.Extract,
+            sourceHostName: targetTab.Name,
+            sourcePath: sourceDisplayPath);
+
+        var cts = new CancellationTokenSource();
+        _uploadCtsMap[taskId] = cts;
+
+        Transfers.Insert(0, transferItem);
+        IsDesktopTransferDismissed = false;
+        OnPropertyChanged(nameof(ActiveTransferCount));
+        OnPropertyChanged(nameof(HasNoTransfers));
+        OnPropertyChanged(nameof(ShowDesktopTransferOverlay));
+
+        _ = ExecuteExtractTaskAsync(targetTab, targetWindow, targetTab.SessionId, transferItem, currentDir, entry.Name, destName, cts);
+    }
+
+    private static string StripArchiveExtension(string fileName)
+    {
+        string[] suffixes = [".tar.gz", ".tar.bz2", ".tar.xz", ".tar.zst", ".tgz", ".zip", ".tar", ".gz"];
+        foreach (var suffix in suffixes)
+        {
+            if (fileName.Length > suffix.Length && fileName.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
+            {
+                return fileName[..^suffix.Length];
+            }
+        }
+
+        var stem = Path.GetFileNameWithoutExtension(fileName);
+        return string.IsNullOrWhiteSpace(stem) ? fileName + "_extracted" : stem;
+    }
+
+    private async Task ExecuteCompressTaskAsync(
+        WorkspaceTabViewModel targetTab,
+        VirtualWindowViewModel? targetWindow,
+        Guid sessionId,
+        UploadTransferItem item,
+        string workingDir,
+        IReadOnlyList<string>? targetEntryNames,
+        string archiveName,
+        CancellationTokenSource cts)
+    {
+        var progress = new Progress<UploadProgressReport>(report => PostToUi(() => item.ApplyProgress(report)));
+        try
+        {
+            var result = await _sshSessionManager.CompressPathAsync(
+                sessionId,
+                item.TaskId,
+                workingDir,
+                targetEntryNames,
+                archiveName,
+                progress,
+                cts.Token);
+
+            PostToUi(() =>
+            {
+                if (result.Status == OperationStatus.Ok) item.MarkCompleted(1);
+                else if (result.Status == OperationStatus.Cancelled) item.MarkCancelled();
+                else item.MarkFailed(result.Error ?? "压缩失败");
+                OnPropertyChanged(nameof(ActiveTransferCount));
+            });
+
+            if (result.Status == OperationStatus.Ok &&
+                targetTab.IsConnected &&
+                targetTab.SessionId == sessionId &&
+                string.Equals(targetWindow?.CurrentPath ?? targetTab.CurrentPath, workingDir, StringComparison.Ordinal))
+            {
+                await LoadDirectoryForWindowAsync(targetTab, targetWindow, workingDir, pushHistory: false, CancellationToken.None);
+            }
+        }
+        catch (Exception ex)
+        {
+            PostToUi(() =>
+            {
+                item.MarkFailed($"压缩异常：{ex.Message}");
+                OnPropertyChanged(nameof(ActiveTransferCount));
+            });
+        }
+        finally
+        {
+            if (_uploadCtsMap.TryRemove(item.TaskId, out var removed)) removed.Dispose();
+        }
+    }
+
+    private async Task ExecuteExtractTaskAsync(
+        WorkspaceTabViewModel targetTab,
+        VirtualWindowViewModel? targetWindow,
+        Guid sessionId,
+        UploadTransferItem item,
+        string workingDir,
+        string archiveName,
+        string destName,
+        CancellationTokenSource cts)
+    {
+        var progress = new Progress<UploadProgressReport>(report => PostToUi(() => item.ApplyProgress(report)));
+        try
+        {
+            var result = await _sshSessionManager.ExtractArchiveAsync(
+                sessionId,
+                item.TaskId,
+                workingDir,
+                archiveName,
+                destName,
+                progress,
+                cts.Token);
+
+            PostToUi(() =>
+            {
+                if (result.Status == OperationStatus.Ok) item.MarkCompleted(1);
+                else if (result.Status == OperationStatus.Cancelled) item.MarkCancelled();
+                else item.MarkFailed(result.Error ?? "解压失败");
+                OnPropertyChanged(nameof(ActiveTransferCount));
+            });
+
+            if (result.Status == OperationStatus.Ok &&
+                targetTab.IsConnected &&
+                targetTab.SessionId == sessionId &&
+                string.Equals(targetWindow?.CurrentPath ?? targetTab.CurrentPath, workingDir, StringComparison.Ordinal))
+            {
+                await LoadDirectoryForWindowAsync(targetTab, targetWindow, workingDir, pushHistory: false, CancellationToken.None);
+            }
+        }
+        catch (Exception ex)
+        {
+            PostToUi(() =>
+            {
+                item.MarkFailed($"解压异常：{ex.Message}");
+                OnPropertyChanged(nameof(ActiveTransferCount));
+            });
+        }
+        finally
+        {
+            if (_uploadCtsMap.TryRemove(item.TaskId, out var removed)) removed.Dispose();
+        }
+    }
+
     public async Task<bool> RenameFileEntryAsync(RemoteFileEntry entry, string newName)
     {
         if (ActiveWorkspace is null || !ActiveWorkspace.IsConnected || ActiveWorkspace.SessionId == Guid.Empty)
@@ -927,7 +1246,7 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
     {
         if (item is null || !item.IsCompleted) return;
 
-        if (item.IsUpload)
+        if (item.IsUpload || item.IsRemoteArchiveOp)
         {
             var tab = Workspaces.FirstOrDefault(w => w.WorkspaceId == item.WorkspaceId);
             if (tab is null) return;
@@ -1213,6 +1532,10 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
 
         _pendingActionUnit = SelectedService.UnitName;
         _pendingActionType = actionName;
+        _pendingDeleteEntry = null;
+        IsDialogInputConfirmMode = false;
+        DialogConfirmInput = string.Empty;
+        DialogConfirmButtonText = "确认执行";
         IsDialogConfirmMode = true;
         DialogTitle = $"确认执行服务操作：{actionName}";
         DialogMessage =
@@ -1226,10 +1549,48 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
     [RelayCommand]
     public async Task ConfirmDialogActionAsync(CancellationToken cancellationToken)
     {
-        IsDialogOpen = false;
-        if (!IsDialogConfirmMode || ActiveWorkspace is null || _pendingActionUnit is null || _pendingActionType is null)
+        if (!CanConfirmDialogAction)
         {
-            IsDialogConfirmMode = false;
+            return;
+        }
+
+        IsDialogOpen = false;
+        var wasInputConfirm = IsDialogInputConfirmMode;
+        IsDialogConfirmMode = false;
+        IsDialogInputConfirmMode = false;
+        DialogConfirmInput = string.Empty;
+
+        // 1. 永久删除文件/目录确认分支
+        if (wasInputConfirm && _pendingDeleteEntry is not null && _pendingDeleteWorkspace is not null && _pendingDeleteDirectory is not null)
+        {
+            var tab = _pendingDeleteWorkspace;
+            var window = _pendingDeleteWindow;
+            var dir = _pendingDeleteDirectory;
+            var entry = _pendingDeleteEntry;
+            _pendingDeleteWorkspace = null;
+            _pendingDeleteWindow = null;
+            _pendingDeleteDirectory = null;
+            _pendingDeleteEntry = null;
+
+            var delResult = await _sshSessionManager.DeleteEntryAsync(tab.SessionId, dir, entry.Name, cancellationToken);
+            if (delResult.Status == OperationStatus.Ok)
+            {
+                if (tab.IsConnected && string.Equals(window?.CurrentPath ?? tab.CurrentPath, dir, StringComparison.Ordinal))
+                {
+                    await LoadDirectoryForWindowAsync(tab, window, dir, pushHistory: false, cancellationToken);
+                }
+            }
+            else
+            {
+                ShowDialog("删除失败", delResult.Error ?? "无法删除目标，请检查权限。");
+            }
+
+            return;
+        }
+
+        // 2. 服务管理操作确认分支
+        if (ActiveWorkspace is null || _pendingActionUnit is null || _pendingActionType is null)
+        {
             return;
         }
 
@@ -1237,7 +1598,6 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
         var action = _pendingActionType;
         _pendingActionUnit = null;
         _pendingActionType = null;
-        IsDialogConfirmMode = false;
 
         var result = await _sshSessionManager.ExecuteServiceActionAsync(
             ActiveWorkspace.SessionId,
@@ -1418,6 +1778,15 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
     public void ShowDialog(string title, string message)
     {
         IsDialogConfirmMode = false;
+        IsDialogInputConfirmMode = false;
+        DialogConfirmInput = string.Empty;
+        DialogConfirmButtonText = "确认执行";
+        _pendingActionUnit = null;
+        _pendingActionType = null;
+        _pendingDeleteWorkspace = null;
+        _pendingDeleteWindow = null;
+        _pendingDeleteDirectory = null;
+        _pendingDeleteEntry = null;
         DialogTitle = title;
         DialogMessage = message;
         IsDialogOpen = true;
@@ -1427,8 +1796,15 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
     public void CloseDialog()
     {
         IsDialogConfirmMode = false;
+        IsDialogInputConfirmMode = false;
+        DialogConfirmInput = string.Empty;
+        DialogConfirmButtonText = "确认执行";
         _pendingActionUnit = null;
         _pendingActionType = null;
+        _pendingDeleteWorkspace = null;
+        _pendingDeleteWindow = null;
+        _pendingDeleteDirectory = null;
+        _pendingDeleteEntry = null;
         IsDialogOpen = false;
     }
 

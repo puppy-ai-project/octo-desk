@@ -44,6 +44,30 @@ public interface ISshSessionManager
         string fileName,
         CancellationToken cancellationToken);
 
+    Task<OperationResult<string>> DeleteEntryAsync(
+        Guid sessionId,
+        string directoryPath,
+        string entryName,
+        CancellationToken cancellationToken);
+
+    Task<OperationResult<string>> CompressPathAsync(
+        Guid sessionId,
+        Guid taskId,
+        string workingDirectory,
+        IReadOnlyList<string>? targetEntryNames,
+        string archiveName,
+        IProgress<UploadProgressReport>? progress,
+        CancellationToken cancellationToken);
+
+    Task<OperationResult<string>> ExtractArchiveAsync(
+        Guid sessionId,
+        Guid taskId,
+        string directoryPath,
+        string archiveName,
+        string destinationFolderName,
+        IProgress<UploadProgressReport>? progress,
+        CancellationToken cancellationToken);
+
     Task<OperationResult<SystemMetricsSnapshot>> SampleMetricsAsync(
         Guid sessionId,
         CancellationToken cancellationToken);

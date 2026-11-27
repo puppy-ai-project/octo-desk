@@ -129,6 +129,52 @@ public sealed class DesktopShellTests
                 5));
         }
 
+        public int DeleteCallCount { get; private set; }
+
+        public Task<OperationResult<string>> DeleteEntryAsync(
+            Guid sessionId,
+            string directoryPath,
+            string entryName,
+            CancellationToken cancellationToken)
+        {
+            DeleteCallCount++;
+            StubDirectoryEntries = StubDirectoryEntries.Where(e => e.Name != entryName).ToArray();
+            return Task.FromResult(new OperationResult<string>(Guid.NewGuid(), OperationStatus.Ok, 0, $"{directoryPath.TrimEnd('/')}/{entryName}", null, 5));
+        }
+
+        public IReadOnlyList<string>? LastCompressedTargets { get; private set; }
+
+        public async Task<OperationResult<string>> CompressPathAsync(
+            Guid sessionId,
+            Guid taskId,
+            string workingDirectory,
+            IReadOnlyList<string>? targetEntryNames,
+            string archiveName,
+            IProgress<UploadProgressReport>? progress,
+            CancellationToken cancellationToken)
+        {
+            LastCompressedTargets = targetEntryNames;
+            progress?.Report(new UploadProgressReport(taskId, "压缩中", 0, 0, 0, 1, 2, archiveName));
+            await Task.Delay(15, cancellationToken);
+            progress?.Report(new UploadProgressReport(taskId, "已完成", 0, 0, 0, 2, 2, archiveName));
+            return new OperationResult<string>(Guid.NewGuid(), OperationStatus.Ok, 0, $"{workingDirectory.TrimEnd('/')}/{archiveName}", null, 15);
+        }
+
+        public async Task<OperationResult<string>> ExtractArchiveAsync(
+            Guid sessionId,
+            Guid taskId,
+            string directoryPath,
+            string archiveName,
+            string destinationFolderName,
+            IProgress<UploadProgressReport>? progress,
+            CancellationToken cancellationToken)
+        {
+            progress?.Report(new UploadProgressReport(taskId, "解压中", 0, 0, 0, 1, 2, destinationFolderName));
+            await Task.Delay(15, cancellationToken);
+            progress?.Report(new UploadProgressReport(taskId, "已完成", 0, 0, 0, 2, 2, destinationFolderName));
+            return new OperationResult<string>(Guid.NewGuid(), OperationStatus.Ok, 0, $"{directoryPath.TrimEnd('/')}/{destinationFolderName}", null, 15);
+        }
+
         public Task<OperationResult<SystemMetricsSnapshot>> SampleMetricsAsync(Guid sessionId, CancellationToken cancellationToken)
             => Task.FromResult(new OperationResult<SystemMetricsSnapshot>(
                 Guid.NewGuid(),
@@ -656,5 +702,103 @@ public sealed class DesktopShellTests
         Assert.NotNull(file1);
         Assert.Equal("未命名文件.txt", file1!.Name);
         Assert.Equal("未命名文件.txt", vm.SelectedFile?.Name);
+    }
+
+    [Fact]
+    public async Task DeleteRequiresTypingOne_AndCompressExtractShouldTrackProgress()
+    {
+        var host = new HostProfile(
+            Guid.NewGuid(),
+            "归档删除主机",
+            "10.0.0.10",
+            22,
+            "ubuntu",
+            ServerEnvironment.Development,
+            "默认分组",
+            "Ubuntu 24.04",
+            false,
+            AuthType.Password,
+            CredentialRef: "host:del");
+
+        var sshStub = new StubSshSessionManager();
+        var hostService = new HostManagementService(new InMemoryHostRepository(host), new NoopCredentialStore());
+        using var vm = new DesktopShellViewModel(sshStub, hostService);
+        await vm.LoadSavedHostsAsync();
+        await vm.ConnectActiveWorkspaceAsync(CancellationToken.None);
+        await vm.TrustHostKeyAndConnectAsync(CancellationToken.None);
+
+        var entry = vm.ActiveWorkspace!.Files[0];
+        vm.RequestDeleteEntry(entry);
+
+        Assert.True(vm.IsDialogOpen);
+        Assert.True(vm.IsDialogInputConfirmMode);
+        Assert.Contains("不可恢复", vm.DialogMessage);
+        Assert.False(vm.CanConfirmDialogAction);
+
+        // 输入非 1 不可确认
+        vm.DialogConfirmInput = "2";
+        Assert.False(vm.CanConfirmDialogAction);
+        await vm.ConfirmDialogActionAsync(CancellationToken.None);
+        Assert.Equal(0, sshStub.DeleteCallCount);
+
+        // 输入 1 允许删除并执行
+        vm.DialogConfirmInput = "1";
+        Assert.True(vm.CanConfirmDialogAction);
+        await vm.ConfirmDialogActionAsync(CancellationToken.None);
+        Assert.Equal(1, sshStub.DeleteCallCount);
+
+        // 空白处压缩当前目录与解压归档均应生成桌面进度任务
+        vm.CompressTarget(null);
+        Assert.Single(vm.Transfers);
+        Assert.Equal("压缩", vm.Transfers[0].DirectionTag);
+        Assert.Equal("ubuntu.tar.gz", vm.Transfers[0].ItemName);
+
+        var archive = new RemoteFileEntry("release.tar.gz", false, "1 MB", "2026-11-27 18:40", "-rw-r--r--", "1000");
+        vm.ExtractArchive(archive);
+        Assert.Equal(2, vm.Transfers.Count);
+        Assert.Equal("解压", vm.Transfers[0].DirectionTag);
+        Assert.Equal("release", vm.Transfers[0].ItemName);
+
+        // 多选压缩：默认命名为 <当前目录名>-<选中数量>.tar.gz，连续压缩遇重名时自动避让
+        var multi = new RemoteFileEntry[]
+        {
+            new("a.txt", false, "1 KB", "2026-11-27 18:40", "-rw-r--r--", "1000"),
+            new("b.txt", false, "2 KB", "2026-11-27 18:40", "-rw-r--r--", "1000")
+        };
+        vm.CompressTarget(multi);
+        Assert.Equal("ubuntu-2.tar.gz", vm.Transfers[0].ItemName);
+
+        vm.CompressTarget(multi);
+        Assert.Equal("ubuntu-2 (1).tar.gz", vm.Transfers[0].ItemName);
+    }
+
+    [Fact]
+    public void FileSelectionHelper_ShouldSupportToggleRangeAndMarquee()
+    {
+        // 1. Command / Ctrl 多选切换（新增 & 取消）
+        var toggled1 = FileSelectionHelper.ToggleIndex([1, 3], 5);
+        Assert.Equal([1, 3, 5], toggled1);
+        var toggled2 = FileSelectionHelper.ToggleIndex(toggled1, 3);
+        Assert.Equal([1, 5], toggled2);
+
+        // 2. Shift 正向与反向连续选中，以及与 Cmd/Ctrl 叠加
+        var forwardRange = FileSelectionHelper.SelectRange([0], anchorIndex: 2, targetIndex: 5, itemCount: 8, additive: false);
+        Assert.Equal([2, 3, 4, 5], forwardRange);
+
+        var backwardRange = FileSelectionHelper.SelectRange(forwardRange, anchorIndex: 5, targetIndex: 2, itemCount: 8, additive: false);
+        Assert.Equal([2, 3, 4, 5], backwardRange);
+
+        var additiveRange = FileSelectionHelper.SelectRange([0], anchorIndex: 3, targetIndex: 5, itemCount: 8, additive: true);
+        Assert.Equal([0, 3, 4, 5], additiveRange);
+
+        // 3. 拖动范围框选：普通框选 / Shift 并集框选 / Cmd(Ctrl) 切换框选
+        var plainMarquee = FileSelectionHelper.ApplyMarqueeSelection([0], [2, 3, 4], isToggleModifier: false, isAdditiveModifier: false);
+        Assert.Equal([2, 3, 4], plainMarquee);
+
+        var shiftMarquee = FileSelectionHelper.ApplyMarqueeSelection([0, 2], [2, 3, 4], isToggleModifier: false, isAdditiveModifier: true);
+        Assert.Equal([0, 2, 3, 4], shiftMarquee);
+
+        var cmdMarquee = FileSelectionHelper.ApplyMarqueeSelection([0, 2], [2, 3, 4], isToggleModifier: true, isAdditiveModifier: false);
+        Assert.Equal([0, 3, 4], cmdMarquee);
     }
 }

@@ -595,6 +595,400 @@ public sealed partial class SshNetSessionManager : ISshSessionManager, IDisposab
         }
     }
 
+    /// <summary>
+    /// 永久删除目标服务器上的指定文件或目录（严格校验单段名称且禁止删除根目录）。
+    /// </summary>
+    public async Task<OperationResult<string>> DeleteEntryAsync(
+        Guid sessionId,
+        string directoryPath,
+        string entryName,
+        CancellationToken cancellationToken)
+    {
+        var requestId = Guid.NewGuid();
+        var stopwatch = Stopwatch.StartNew();
+
+        if (!_sessions.TryGetValue(sessionId, out var session) || !session.SshClient.IsConnected)
+        {
+            return FailureResult<string>(requestId, OperationStatus.Failed, "SSH 会话未连接。", 0);
+        }
+
+        if (!IsValidSinglePathSegment(entryName))
+        {
+            return FailureResult<string>(requestId, OperationStatus.Failed, "目标名称无效，已拒绝删除。", 0);
+        }
+
+        var normalizedDir = NormalizeUnixDirectory(directoryPath);
+        var fullPath = CombineUnixPath(normalizedDir, entryName);
+        if (string.IsNullOrWhiteSpace(fullPath) || fullPath == "/")
+        {
+            return FailureResult<string>(requestId, OperationStatus.Failed, "禁止删除根目录。", 0);
+        }
+
+        var command = $"LC_ALL=C rm -rf -- {EscapePosixSingleQuoted(fullPath)}";
+        try
+        {
+            var (exitCode, stdout, stderr) = await RunExecDetailedAsync(session, command, cancellationToken).ConfigureAwait(false);
+            stopwatch.Stop();
+
+            if (exitCode != 0)
+            {
+                var detail = string.IsNullOrWhiteSpace(stderr) ? stdout : stderr;
+                return new OperationResult<string>(
+                    requestId,
+                    OperationStatus.Failed,
+                    exitCode,
+                    null,
+                    string.IsNullOrWhiteSpace(detail) ? $"删除失败（退出码 {exitCode}）。" : detail.Trim(),
+                    stopwatch.ElapsedMilliseconds);
+            }
+
+            return new OperationResult<string>(requestId, OperationStatus.Ok, 0, fullPath, null, stopwatch.ElapsedMilliseconds);
+        }
+        catch (Exception ex)
+        {
+            stopwatch.Stop();
+            return FailureResult<string>(requestId, OperationStatus.Failed, $"删除失败：{ex.Message}", stopwatch.ElapsedMilliseconds);
+        }
+    }
+
+    /// <summary>
+    /// 在目标服务器上流式压缩指定文件/目录或当前整个目录为 .tar.gz（先写入临时文件并排除自身，实时上报进度，支持取消）。
+    /// </summary>
+    public async Task<OperationResult<string>> CompressPathAsync(
+        Guid sessionId,
+        Guid taskId,
+        string workingDirectory,
+        IReadOnlyList<string>? targetEntryNames,
+        string archiveName,
+        IProgress<UploadProgressReport>? progress,
+        CancellationToken cancellationToken)
+    {
+        var requestId = Guid.NewGuid();
+        var stopwatch = Stopwatch.StartNew();
+
+        if (!_sessions.TryGetValue(sessionId, out var session))
+        {
+            return FailureResult<string>(requestId, OperationStatus.Failed, "会话不存在或已断开。", 0);
+        }
+
+        if (!IsValidSinglePathSegment(archiveName))
+        {
+            return FailureResult<string>(requestId, OperationStatus.Failed, "目标压缩文件名无效。", 0);
+        }
+
+        var normalizedTargets = targetEntryNames?
+            .Where(name => !string.IsNullOrWhiteSpace(name))
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+
+        if (normalizedTargets is { Length: > 0 } && normalizedTargets.Any(name => !IsValidSinglePathSegment(name)))
+        {
+            return FailureResult<string>(requestId, OperationStatus.Failed, "待压缩目标名称无效。", 0);
+        }
+
+        var normalizedDir = NormalizeUnixDirectory(workingDirectory);
+        var tempArchiveName = $".octodesk.tmp.{Guid.NewGuid():N}.tar.gz";
+        var tempArchivePath = CombineUnixPath(normalizedDir, tempArchiveName);
+        var finalArchivePath = CombineUnixPath(normalizedDir, archiveName);
+
+        progress?.Report(new UploadProgressReport(taskId, "统计文件中…", 0, 0, 0, 0, 0, archiveName));
+
+        var auth = BuildAuthenticationMethod(session.Host.Username, session.Host.AuthType, session.Host.PrivateKeyPath, session.Secret);
+        var info = CreateConnectionInfo(session.Host.Address, session.Host.Port, session.Host.Username, auth);
+        using var execClient = new SshClient(info) { KeepAliveInterval = DefaultKeepAlive };
+        execClient.HostKeyReceived += (_, args) =>
+        {
+            var fp = ComputeSha256Fingerprint(args.HostKey);
+            args.CanTrust = string.Equals(fp, session.TrustedFingerprint, StringComparison.Ordinal);
+        };
+
+        var committed = false;
+        try
+        {
+            await execClient.ConnectAsync(cancellationToken).ConfigureAwait(false);
+
+            var escapedDir = EscapePosixSingleQuoted(normalizedDir);
+            var escapedTemp = EscapePosixSingleQuoted(tempArchivePath);
+            var escapedFinal = EscapePosixSingleQuoted(finalArchivePath);
+            var escapedArchiveName = EscapePosixSingleQuoted(archiveName);
+
+            // 1. 统计总条目数用于精确百分比计算
+            string countCmd;
+            string compressCmd;
+            if (normalizedTargets is null || normalizedTargets.Length == 0)
+            {
+                countCmd = $"LC_ALL=C find {escapedDir} ! -name '.octodesk.tmp.*' ! -name {escapedArchiveName} 2>/dev/null | wc -l";
+                compressCmd = $"LC_ALL=C tar -czvf {escapedTemp} --exclude='.octodesk.tmp.*' --exclude={escapedArchiveName} -C {escapedDir} . 2>&1";
+            }
+            else
+            {
+                var findPaths = string.Join(" ", normalizedTargets.Select(name => EscapePosixSingleQuoted(CombineUnixPath(normalizedDir, name))));
+                var tarTargets = string.Join(" ", normalizedTargets.Select(EscapePosixSingleQuoted));
+                countCmd = $"LC_ALL=C find {findPaths} 2>/dev/null | wc -l";
+                compressCmd = $"LC_ALL=C tar -czvf {escapedTemp} -C {escapedDir} -- {tarTargets} 2>&1";
+            }
+
+            var totalItems = await CountCommandLinesAsync(execClient, countCmd, cancellationToken).ConfigureAwait(false);
+            totalItems = Math.Max(1, totalItems);
+
+            var (exitCode, lastErrorLine) = await RunStreamingArchiveCommandAsync(
+                execClient,
+                compressCmd,
+                taskId,
+                "压缩中",
+                totalItems,
+                progress,
+                cancellationToken).ConfigureAwait(false);
+
+            if (exitCode != 0)
+            {
+                stopwatch.Stop();
+                return new OperationResult<string>(
+                    requestId,
+                    OperationStatus.Failed,
+                    exitCode,
+                    null,
+                    string.IsNullOrWhiteSpace(lastErrorLine) ? $"压缩失败（退出码 {exitCode}）。" : lastErrorLine,
+                    stopwatch.ElapsedMilliseconds);
+            }
+
+            // 3. 将临时压缩包原子提交为最终名称
+            var commitCmd = $"LC_ALL=C mv -f -- {escapedTemp} {escapedFinal}";
+            using (var mvCmd = execClient.CreateCommand(commitCmd))
+            {
+                await Task.Run(() => mvCmd.Execute(), cancellationToken).ConfigureAwait(false);
+                if (mvCmd.ExitStatus != 0)
+                {
+                    throw new IOException(string.IsNullOrWhiteSpace(mvCmd.Error) ? "提交压缩文件失败。" : mvCmd.Error.Trim());
+                }
+            }
+
+            committed = true;
+            progress?.Report(new UploadProgressReport(taskId, "已完成", 0, 0, 0, totalItems, totalItems, archiveName));
+            stopwatch.Stop();
+            return new OperationResult<string>(requestId, OperationStatus.Ok, 0, finalArchivePath, null, stopwatch.ElapsedMilliseconds);
+        }
+        catch (OperationCanceledException)
+        {
+            stopwatch.Stop();
+            return FailureResult<string>(requestId, OperationStatus.Cancelled, "压缩已取消。", stopwatch.ElapsedMilliseconds);
+        }
+        catch (Exception ex)
+        {
+            stopwatch.Stop();
+            return FailureResult<string>(requestId, OperationStatus.Failed, $"压缩失败：{ex.Message}", stopwatch.ElapsedMilliseconds);
+        }
+        finally
+        {
+            if (!committed && execClient.IsConnected)
+            {
+                try
+                {
+                    using var cleanup = execClient.CreateCommand($"rm -f -- {EscapePosixSingleQuoted(tempArchivePath)}");
+                    cleanup.Execute();
+                }
+                catch
+                {
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// 在目标服务器上流式解压常见归档（.tar.gz/.tgz/.tar/.tar.bz2/.tar.xz/.zip/.gz），实时上报进度并支持取消。
+    /// </summary>
+    public async Task<OperationResult<string>> ExtractArchiveAsync(
+        Guid sessionId,
+        Guid taskId,
+        string directoryPath,
+        string archiveName,
+        string destinationFolderName,
+        IProgress<UploadProgressReport>? progress,
+        CancellationToken cancellationToken)
+    {
+        var requestId = Guid.NewGuid();
+        var stopwatch = Stopwatch.StartNew();
+
+        if (!_sessions.TryGetValue(sessionId, out var session))
+        {
+            return FailureResult<string>(requestId, OperationStatus.Failed, "会话不存在或已断开。", 0);
+        }
+
+        if (!IsValidSinglePathSegment(archiveName) || !IsValidSinglePathSegment(destinationFolderName))
+        {
+            return FailureResult<string>(requestId, OperationStatus.Failed, "压缩包或目标目录名称无效。", 0);
+        }
+
+        var normalizedDir = NormalizeUnixDirectory(directoryPath);
+        var archivePath = CombineUnixPath(normalizedDir, archiveName);
+        var destDirPath = CombineUnixPath(normalizedDir, destinationFolderName);
+        var lower = archiveName.ToLowerInvariant();
+
+        progress?.Report(new UploadProgressReport(taskId, "读取归档清单中…", 0, 0, 0, 0, 0, archiveName));
+
+        var auth = BuildAuthenticationMethod(session.Host.Username, session.Host.AuthType, session.Host.PrivateKeyPath, session.Secret);
+        var info = CreateConnectionInfo(session.Host.Address, session.Host.Port, session.Host.Username, auth);
+        using var execClient = new SshClient(info) { KeepAliveInterval = DefaultKeepAlive };
+        execClient.HostKeyReceived += (_, args) =>
+        {
+            var fp = ComputeSha256Fingerprint(args.HostKey);
+            args.CanTrust = string.Equals(fp, session.TrustedFingerprint, StringComparison.Ordinal);
+        };
+
+        try
+        {
+            await execClient.ConnectAsync(cancellationToken).ConfigureAwait(false);
+
+            var escapedArchive = EscapePosixSingleQuoted(archivePath);
+            var escapedDestDir = EscapePosixSingleQuoted(destDirPath);
+
+            string countCmd;
+            string extractCmd;
+
+            if (lower.EndsWith(".zip", StringComparison.Ordinal))
+            {
+                countCmd = $"LC_ALL=C unzip -Z1 {escapedArchive} 2>/dev/null | wc -l";
+                extractCmd = $"LC_ALL=C mkdir -p -- {escapedDestDir} && LC_ALL=C unzip -o {escapedArchive} -d {escapedDestDir} 2>&1";
+            }
+            else if (lower.EndsWith(".tar.gz", StringComparison.Ordinal) ||
+                     lower.EndsWith(".tgz", StringComparison.Ordinal) ||
+                     lower.EndsWith(".tar", StringComparison.Ordinal) ||
+                     lower.EndsWith(".tar.bz2", StringComparison.Ordinal) ||
+                     lower.EndsWith(".tar.xz", StringComparison.Ordinal) ||
+                     lower.EndsWith(".tar.zst", StringComparison.Ordinal))
+            {
+                countCmd = $"LC_ALL=C tar -tf {escapedArchive} 2>/dev/null | wc -l";
+                extractCmd = $"LC_ALL=C mkdir -p -- {escapedDestDir} && LC_ALL=C tar -xvf {escapedArchive} -C {escapedDestDir} 2>&1";
+            }
+            else if (lower.EndsWith(".gz", StringComparison.Ordinal))
+            {
+                var outFile = CombineUnixPath(normalizedDir, destinationFolderName);
+                countCmd = "echo 1";
+                extractCmd = $"LC_ALL=C gzip -dc -- {escapedArchive} > {EscapePosixSingleQuoted(outFile)} 2>&1";
+            }
+            else
+            {
+                stopwatch.Stop();
+                return FailureResult<string>(requestId, OperationStatus.Failed, $"暂不支持自动解压该归档格式：{archiveName}", stopwatch.ElapsedMilliseconds);
+            }
+
+            var totalItems = await CountCommandLinesAsync(execClient, countCmd, cancellationToken).ConfigureAwait(false);
+            totalItems = Math.Max(1, totalItems);
+
+            var (exitCode, lastErrorLine) = await RunStreamingArchiveCommandAsync(
+                execClient,
+                extractCmd,
+                taskId,
+                "解压中",
+                totalItems,
+                progress,
+                cancellationToken).ConfigureAwait(false);
+
+            if (exitCode != 0)
+            {
+                stopwatch.Stop();
+                return new OperationResult<string>(
+                    requestId,
+                    OperationStatus.Failed,
+                    exitCode,
+                    null,
+                    string.IsNullOrWhiteSpace(lastErrorLine) ? $"解压失败（退出码 {exitCode}）。" : lastErrorLine,
+                    stopwatch.ElapsedMilliseconds);
+            }
+
+            progress?.Report(new UploadProgressReport(taskId, "已完成", 0, 0, 0, totalItems, totalItems, destinationFolderName));
+            stopwatch.Stop();
+            return new OperationResult<string>(requestId, OperationStatus.Ok, 0, destDirPath, null, stopwatch.ElapsedMilliseconds);
+        }
+        catch (OperationCanceledException)
+        {
+            stopwatch.Stop();
+            return FailureResult<string>(requestId, OperationStatus.Cancelled, "解压已取消。", stopwatch.ElapsedMilliseconds);
+        }
+        catch (Exception ex)
+        {
+            stopwatch.Stop();
+            return FailureResult<string>(requestId, OperationStatus.Failed, $"解压失败：{ex.Message}", stopwatch.ElapsedMilliseconds);
+        }
+    }
+
+    private static async Task<int> CountCommandLinesAsync(SshClient client, string commandText, CancellationToken cancellationToken)
+    {
+        try
+        {
+            using var cmd = client.CreateCommand(commandText);
+            var text = await Task.Run(() => cmd.Execute(), cancellationToken).ConfigureAwait(false);
+            return int.TryParse(text?.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var n) && n > 0 ? n : 1;
+        }
+        catch
+        {
+            return 1;
+        }
+    }
+
+    private static async Task<(int ExitCode, string LastLine)> RunStreamingArchiveCommandAsync(
+        SshClient client,
+        string commandText,
+        Guid taskId,
+        string stateText,
+        int totalItems,
+        IProgress<UploadProgressReport>? progress,
+        CancellationToken cancellationToken)
+    {
+        using var cmd = client.CreateCommand(commandText);
+        var asyncResult = cmd.BeginExecute();
+
+        using var reg = cancellationToken.Register(() =>
+        {
+            try { cmd.CancelAsync(); } catch { }
+        });
+
+        var processed = 0;
+        var lastLine = string.Empty;
+        var watch = Stopwatch.StartNew();
+        var lastReportMs = 0L;
+
+        using var reader = new StreamReader(cmd.OutputStream, Encoding.UTF8, detectEncodingFromByteOrderMarks: false, bufferSize: 4096, leaveOpen: true);
+
+        while (true)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var line = await reader.ReadLineAsync(cancellationToken).ConfigureAwait(false);
+            if (line is null)
+            {
+                if (asyncResult.IsCompleted) break;
+                await Task.Delay(30, cancellationToken).ConfigureAwait(false);
+                continue;
+            }
+
+            var trimmed = line.Trim();
+            if (string.IsNullOrEmpty(trimmed)) continue;
+
+            lastLine = trimmed;
+            processed++;
+
+            var elapsed = watch.ElapsedMilliseconds;
+            if (elapsed - lastReportMs >= 150)
+            {
+                lastReportMs = elapsed;
+                var clampedDone = Math.Min(processed, Math.Max(1, totalItems - 1));
+                progress?.Report(new UploadProgressReport(
+                    taskId,
+                    stateText,
+                    0,
+                    0,
+                    0,
+                    clampedDone,
+                    totalItems,
+                    trimmed));
+            }
+        }
+
+        cmd.EndExecute(asyncResult);
+        cancellationToken.ThrowIfCancellationRequested();
+        return (cmd.ExitStatus ?? -1, lastLine);
+    }
+
     internal static bool IsValidSinglePathSegment(string? name)
     {
         if (string.IsNullOrWhiteSpace(name)) return false;
