@@ -487,4 +487,43 @@ public sealed class DesktopShellTests
         Assert.Equal("app", vm.ActiveWorkspace.Files[0].Name);
         Assert.Equal("app", vm.SelectedFile?.Name);
     }
+
+    [Fact]
+    public async Task NewFileManagerWindowAsync_ShouldOpenSecondWindowAtCurrentPathAndRemoveOnClose()
+    {
+        var host = new HostProfile(
+            Guid.NewGuid(),
+            "多窗主机",
+            "10.0.0.10",
+            22,
+            "ubuntu",
+            ServerEnvironment.Development,
+            "默认分组",
+            "Ubuntu 24.04",
+            false,
+            AuthType.Password,
+            CredentialRef: "host:multiwin");
+
+        var sshStub = new StubSshSessionManager();
+        var hostService = new HostManagementService(new InMemoryHostRepository(host), new NoopCredentialStore());
+        using var vm = new DesktopShellViewModel(sshStub, hostService);
+        await vm.LoadSavedHostsAsync();
+        await vm.ConnectActiveWorkspaceAsync(CancellationToken.None);
+        await vm.TrustHostKeyAndConnectAsync(CancellationToken.None);
+
+        await vm.NavigateToPathAsync("/var/log");
+        var initialWindowCount = vm.ActiveWindows.Count;
+
+        await vm.NewFileManagerWindowAsync();
+
+        Assert.Equal(initialWindowCount + 1, vm.ActiveWindows.Count);
+        var newWin = vm.ActiveWindows.Last();
+        Assert.True(newWin.IsSecondaryFileManager);
+        Assert.Equal("/var/log", newWin.CurrentPath);
+        Assert.True(newWin.IsFocused);
+
+        // 关闭新建的副窗口应直接从窗口列表移除
+        vm.CloseVirtualWindow(newWin);
+        Assert.Equal(initialWindowCount, vm.ActiveWindows.Count);
+    }
 }

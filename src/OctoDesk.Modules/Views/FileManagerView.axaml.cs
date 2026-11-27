@@ -24,6 +24,9 @@ public partial class FileManagerView : UserControl
     public static readonly StyledProperty<IEnumerable<PathBreadcrumbSegment>?> BreadcrumbsProperty =
         AvaloniaProperty.Register<FileManagerView, IEnumerable<PathBreadcrumbSegment>?>(nameof(Breadcrumbs));
 
+    public static readonly StyledProperty<string> CurrentPathProperty =
+        AvaloniaProperty.Register<FileManagerView, string>(nameof(CurrentPath), "/");
+
     public static readonly StyledProperty<string> CurrentDirectoryNameProperty =
         AvaloniaProperty.Register<FileManagerView, string>(nameof(CurrentDirectoryName), "/");
 
@@ -50,6 +53,9 @@ public partial class FileManagerView : UserControl
 
     public static readonly StyledProperty<ICommand?> RefreshCommandProperty =
         AvaloniaProperty.Register<FileManagerView, ICommand?>(nameof(RefreshCommand));
+
+    public static readonly StyledProperty<ICommand?> NewWindowCommandProperty =
+        AvaloniaProperty.Register<FileManagerView, ICommand?>(nameof(NewWindowCommand));
 
     public static readonly StyledProperty<ICommand?> OpenEntryCommandProperty =
         AvaloniaProperty.Register<FileManagerView, ICommand?>(nameof(OpenEntryCommand));
@@ -141,6 +147,7 @@ public partial class FileManagerView : UserControl
     public IEnumerable<RemoteFileEntry>? Files { get => GetValue(FilesProperty); set => SetValue(FilesProperty, value); }
     public RemoteFileEntry? SelectedFile { get => GetValue(SelectedFileProperty); set => SetValue(SelectedFileProperty, value); }
     public IEnumerable<PathBreadcrumbSegment>? Breadcrumbs { get => GetValue(BreadcrumbsProperty); set => SetValue(BreadcrumbsProperty, value); }
+    public string CurrentPath { get => GetValue(CurrentPathProperty); set => SetValue(CurrentPathProperty, value); }
     public string CurrentDirectoryName { get => GetValue(CurrentDirectoryNameProperty); set => SetValue(CurrentDirectoryNameProperty, value); }
     public string? StatusMessage { get => GetValue(StatusMessageProperty); set => SetValue(StatusMessageProperty, value); }
     public ICommand? NavigateCommand { get => GetValue(NavigateCommandProperty); set => SetValue(NavigateCommandProperty, value); }
@@ -150,6 +157,8 @@ public partial class FileManagerView : UserControl
     public bool CanGoBack { get => GetValue(CanGoBackProperty); set => SetValue(CanGoBackProperty, value); }
     public bool CanGoForward { get => GetValue(CanGoForwardProperty); set => SetValue(CanGoForwardProperty, value); }
     public ICommand? RefreshCommand { get => GetValue(RefreshCommandProperty); set => SetValue(RefreshCommandProperty, value); }
+    public ICommand? NewWindowCommand { get => GetValue(NewWindowCommandProperty); set => SetValue(NewWindowCommandProperty, value); }
+    public string NewWindowShortcutText => OperatingSystem.IsMacOS() ? "⌘N" : "Ctrl+N";
     public ICommand? OpenEntryCommand { get => GetValue(OpenEntryCommandProperty); set => SetValue(OpenEntryCommandProperty, value); }
     public ICommand? SettingsChangedCommand { get => GetValue(SettingsChangedCommandProperty); set => SetValue(SettingsChangedCommandProperty, value); }
     public ICommand? UploadLocalPathsCommand { get => GetValue(UploadLocalPathsCommandProperty); set => SetValue(UploadLocalPathsCommandProperty, value); }
@@ -256,6 +265,15 @@ public partial class FileManagerView : UserControl
     {
         ShowHiddenFiles = !ShowHiddenFiles;
         NotifySettingsChanged();
+    }
+
+    private void OnNewWindowMenuItemClick(object? sender, RoutedEventArgs e)
+    {
+        MoreMenuButton?.Flyout?.Hide();
+        if (NewWindowCommand?.CanExecute(CurrentPath) == true)
+        {
+            NewWindowCommand.Execute(CurrentPath);
+        }
     }
 
     private void NotifySettingsChanged()

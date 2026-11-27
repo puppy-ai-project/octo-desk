@@ -92,7 +92,7 @@
               BorderBrush="{DynamicResource BorderBrushToken}"
               BorderThickness="0,0,0,1"
               Padding="10,0">
-        <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto,Auto">
+        <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto,Auto,Auto">
           <!-- 前进/后退（macOS Finder 胶囊分段导航，无历史时自动禁用且无灰块） -->
           <Border Grid.Column="0"
                   Background="{DynamicResource SurfaceSecondaryBrush}"
@@ -184,9 +184,52 @@
                   Classes="toolbar-icon"
                   Command="{Binding RefreshCommand, RelativeSource={RelativeSource AncestorType=views:FileManagerView}}"
                   ToolTip.Tip="刷新目录"
+                  Margin="0,0,2,0"
                   VerticalAlignment="Center">
             <Viewbox Width="14" Height="14">
               <Path Data="{DynamicResource IconRefresh}" Stroke="{DynamicResource MutedBrush}" StrokeThickness="1.9" StrokeLineCap="Round" StrokeJoin="Round" />
+            </Viewbox>
+          </Button>
+
+          <!-- 更多操作（下拉菜单：新建窗口 + ⌘N / Ctrl+N） -->
+          <Button Grid.Column="6"
+                  x:Name="MoreMenuButton"
+                  Classes="toolbar-icon"
+                  ToolTip.Tip="更多"
+                  VerticalAlignment="Center">
+            <Button.Flyout>
+              <Flyout Placement="BottomEdgeAlignedRight" ShowMode="TransientWithDismissOnPointerMoveAway">
+                <Border Background="{DynamicResource SurfaceBrush}"
+                        BorderBrush="{DynamicResource BorderBrushToken}"
+                        BorderThickness="1"
+                        CornerRadius="9"
+                        Padding="5"
+                        MinWidth="196"
+                        BoxShadow="0 10 26 0 #26000000">
+                  <StackPanel Spacing="2">
+                    <Button Classes="sidebar-nav"
+                            Padding="10,7"
+                            Click="OnNewWindowMenuItemClick">
+                      <Grid ColumnDefinitions="Auto,*,Auto" HorizontalAlignment="Stretch">
+                        <Viewbox Grid.Column="0" Width="15" Height="15" Margin="0,0,9,0" VerticalAlignment="Center">
+                          <Path Data="{DynamicResource IconNewWindow}" Stroke="{DynamicResource AccentBrush}" StrokeThickness="1.8" StrokeLineCap="Round" StrokeJoin="Round" />
+                        </Viewbox>
+                        <TextBlock Grid.Column="1" Text="新建窗口" FontSize="12.5" Foreground="{DynamicResource TextBrush}" VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="2"
+                                   Text="{Binding NewWindowShortcutText, RelativeSource={RelativeSource AncestorType=views:FileManagerView}}"
+                                   FontFamily="SF Mono, Menlo, Consolas, monospace"
+                                   FontSize="11"
+                                   Foreground="{DynamicResource MutedBrush}"
+                                   Margin="18,0,0,0"
+                                   VerticalAlignment="Center" />
+                      </Grid>
+                    </Button>
+                  </StackPanel>
+                </Border>
+              </Flyout>
+            </Button.Flyout>
+            <Viewbox Width="15" Height="15">
+              <Path Data="{DynamicResource IconMoreHorizontal}" Fill="{DynamicResource MutedBrush}" />
             </Viewbox>
           </Button>
         </Grid>

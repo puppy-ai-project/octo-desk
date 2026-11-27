@@ -492,7 +492,7 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
         ActiveWorkspace.DiskSummary = "未知";
     }
 
-    // ===== 真实文件管理器导航命令 =====
+    // ===== 真实文件管理器导航命令（支持多窗口各自独立目录状态） =====
     [RelayCommand]
     public async Task NavigateToPathAsync(string? path)
     {
@@ -501,24 +501,25 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
             return;
         }
 
-        await LoadDirectoryInternalAsync(ActiveWorkspace, path, pushHistory: true, CancellationToken.None);
+        await LoadDirectoryForWindowAsync(ActiveWorkspace, GetActiveFileManagerWindow(ActiveWorkspace), path, pushHistory: true, CancellationToken.None);
     }
 
     [RelayCommand]
     public async Task NavigateHomeAsync()
     {
         if (ActiveWorkspace is null || !ActiveWorkspace.IsConnected) return;
-        await LoadDirectoryInternalAsync(ActiveWorkspace, ActiveWorkspace.HomeDirectory, pushHistory: true, CancellationToken.None);
+        await LoadDirectoryForWindowAsync(ActiveWorkspace, GetActiveFileManagerWindow(ActiveWorkspace), ActiveWorkspace.HomeDirectory, pushHistory: true, CancellationToken.None);
     }
 
     [RelayCommand]
     public async Task NavigateBackAsync()
     {
         if (ActiveWorkspace is null || !ActiveWorkspace.IsConnected) return;
-        var prev = ActiveWorkspace.TryMoveBack();
+        var window = GetActiveFileManagerWindow(ActiveWorkspace);
+        var prev = window is not null ? window.TryMoveBack() : ActiveWorkspace.TryMoveBack();
         if (prev is not null)
         {
-            await LoadDirectoryInternalAsync(ActiveWorkspace, prev, pushHistory: false, CancellationToken.None);
+            await LoadDirectoryForWindowAsync(ActiveWorkspace, window, prev, pushHistory: false, CancellationToken.None);
         }
     }
 
@@ -526,10 +527,11 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
     public async Task NavigateForwardAsync()
     {
         if (ActiveWorkspace is null || !ActiveWorkspace.IsConnected) return;
-        var next = ActiveWorkspace.TryMoveForward();
+        var window = GetActiveFileManagerWindow(ActiveWorkspace);
+        var next = window is not null ? window.TryMoveForward() : ActiveWorkspace.TryMoveForward();
         if (next is not null)
         {
-            await LoadDirectoryInternalAsync(ActiveWorkspace, next, pushHistory: false, CancellationToken.None);
+            await LoadDirectoryForWindowAsync(ActiveWorkspace, window, next, pushHistory: false, CancellationToken.None);
         }
     }
 
@@ -537,7 +539,9 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
     public async Task RefreshCurrentDirectoryAsync()
     {
         if (ActiveWorkspace is null || !ActiveWorkspace.IsConnected) return;
-        await LoadDirectoryInternalAsync(ActiveWorkspace, ActiveWorkspace.CurrentPath, pushHistory: false, CancellationToken.None);
+        var window = GetActiveFileManagerWindow(ActiveWorkspace);
+        var path = window?.CurrentPath ?? ActiveWorkspace.CurrentPath;
+        await LoadDirectoryForWindowAsync(ActiveWorkspace, window, path, pushHistory: false, CancellationToken.None);
     }
 
     [RelayCommand]
@@ -553,10 +557,68 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
             return;
         }
 
-        var nextPath = ActiveWorkspace.CurrentPath == "/"
+        var window = GetActiveFileManagerWindow(ActiveWorkspace);
+        var basePath = window?.CurrentPath ?? ActiveWorkspace.CurrentPath;
+        var nextPath = basePath == "/"
             ? "/" + entry.Name
-            : $"{ActiveWorkspace.CurrentPath}/{entry.Name}";
-        await LoadDirectoryInternalAsync(ActiveWorkspace, nextPath, pushHistory: true, CancellationToken.None);
+            : $"{basePath}/{entry.Name}";
+        await LoadDirectoryForWindowAsync(ActiveWorkspace, window, nextPath, pushHistory: true, CancellationToken.None);
+    }
+
+    /// <summary>
+    /// 在当前服务器桌面新建一个文件管理器窗口，并默认打开当前目录路径（支持菜单与 ⌘N / Ctrl+N 快捷键）。
+    /// </summary>
+    [RelayCommand]
+    public async Task NewFileManagerWindowAsync(string? sourcePath = null)
+    {
+        if (ActiveWorkspace is null || !ActiveWorkspace.IsConnected || ActiveWorkspace.SessionId == Guid.Empty)
+        {
+            return;
+        }
+
+        var tab = ActiveWorkspace;
+        if (!_windowsByWorkspace.TryGetValue(tab.WorkspaceId, out var windows))
+        {
+            return;
+        }
+
+        var anchor = GetActiveFileManagerWindow(tab);
+        var targetPath = !string.IsNullOrWhiteSpace(sourcePath)
+            ? sourcePath
+            : (anchor?.CurrentPath ?? tab.CurrentPath);
+
+        var width = anchor is not null ? anchor.Width : 740;
+        var height = anchor is not null ? anchor.Height : 490;
+        var left = (anchor?.Left ?? 28) + 28;
+        var top = (anchor?.Top ?? 24) + 28;
+        if (left > 320) left = 48;
+        if (top > 220) top = 36;
+
+        var newWindowModel = new VirtualWindowModel(
+            WindowKey: $"files-{Guid.NewGuid():N}",
+            Kind: VirtualWindowKind.FileManager,
+            Title: "文件管理器",
+            Subtitle: tab.Name,
+            Left: left,
+            Top: top,
+            Width: width,
+            Height: height,
+            ZIndex: ++_topZIndex,
+            IsOpen: true,
+            IsMinimized: false,
+            IsMaximized: false,
+            IsFocused: true);
+
+        var newWindow = new VirtualWindowViewModel(newWindowModel);
+        newWindow.RecordPathVisit(targetPath, tab.Name, pushHistory: true);
+
+        foreach (var existing in windows)
+        {
+            existing.IsFocused = false;
+        }
+
+        windows.Add(newWindow);
+        await LoadDirectoryForWindowAsync(tab, newWindow, targetPath, pushHistory: false, CancellationToken.None);
     }
 
     [RelayCommand]
@@ -590,8 +652,9 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
         }
 
         var targetTab = ActiveWorkspace;
+        var targetWindow = GetActiveFileManagerWindow(targetTab);
         var targetSessionId = targetTab.SessionId;
-        var targetRemoteDir = targetTab.CurrentPath;
+        var targetRemoteDir = targetWindow?.CurrentPath ?? targetTab.CurrentPath;
 
         foreach (var rawPath in localPaths)
         {
@@ -649,8 +712,9 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
         }
 
         var targetTab = ActiveWorkspace;
-        var originalPath = targetTab.CurrentPath;
-        var originalFiles = targetTab.Files;
+        var targetWindow = GetActiveFileManagerWindow(targetTab);
+        var originalPath = targetWindow?.CurrentPath ?? targetTab.CurrentPath;
+        var originalFiles = targetWindow?.Files ?? targetTab.Files;
         var optimisticEntry = entry with { Name = trimmed };
 
         // 确认瞬间先乐观显示最新名称，提升响应手感；若远端原子命令失败再回滚恢复实际名称
@@ -676,6 +740,12 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
 
         if (replaced)
         {
+            if (targetWindow is not null)
+            {
+                targetWindow.Files = optimisticList;
+                targetWindow.SelectedFile = optimisticEntry;
+            }
+
             targetTab.Files = optimisticList;
             SelectedFile = optimisticEntry;
         }
@@ -691,8 +761,14 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
         if (result.Status != OperationStatus.Ok)
         {
             // 修改失败时变更回实际名称并展示目标主机返回的错误原因
-            if (replaced && string.Equals(targetTab.CurrentPath, originalPath, StringComparison.Ordinal))
+            if (replaced && string.Equals(targetWindow?.CurrentPath ?? targetTab.CurrentPath, originalPath, StringComparison.Ordinal))
             {
+                if (targetWindow is not null)
+                {
+                    targetWindow.Files = originalFiles;
+                    targetWindow.SelectedFile = entry;
+                }
+
                 targetTab.Files = originalFiles;
                 SelectedFile = entry;
             }
@@ -701,12 +777,14 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
             return false;
         }
 
-        if (string.Equals(targetTab.CurrentPath, originalPath, StringComparison.Ordinal))
+        if (string.Equals(targetWindow?.CurrentPath ?? targetTab.CurrentPath, originalPath, StringComparison.Ordinal))
         {
-            await LoadDirectoryInternalAsync(targetTab, targetTab.CurrentPath, pushHistory: false, CancellationToken.None);
-            var renamed = targetTab.Files.FirstOrDefault(f => string.Equals(f.Name, trimmed, StringComparison.Ordinal));
+            await LoadDirectoryForWindowAsync(targetTab, targetWindow, originalPath, pushHistory: false, CancellationToken.None);
+            var filesAfter = targetWindow?.Files ?? targetTab.Files;
+            var renamed = filesAfter.FirstOrDefault(f => string.Equals(f.Name, trimmed, StringComparison.Ordinal));
             if (renamed is not null)
             {
+                if (targetWindow is not null) targetWindow.SelectedFile = renamed;
                 SelectedFile = renamed;
             }
         }
@@ -756,9 +834,11 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
         var targetSessionId = targetTab.SessionId;
         var targetWorkspaceId = targetTab.WorkspaceId;
         var sourceHostName = targetTab.Name;
-        var remoteSourcePath = targetTab.CurrentPath == "/"
+        var activeFileWindow = GetActiveFileManagerWindow(targetTab);
+        var currentDir = activeFileWindow?.CurrentPath ?? targetTab.CurrentPath;
+        var remoteSourcePath = currentDir == "/"
             ? "/" + entry.Name
-            : $"{targetTab.CurrentPath}/{entry.Name}";
+            : $"{currentDir}/{entry.Name}";
 
         var effectiveName = string.IsNullOrWhiteSpace(preferredLocalName) ? entry.Name : preferredLocalName;
         var localTargetPath = Path.Combine(localDestinationDirectory, effectiveName);
@@ -822,9 +902,11 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
                 }
 
                 // 自动高亮选中刚上传的目标文件或目录
-                var matched = tab.Files.FirstOrDefault(f => string.Equals(f.Name, item.ItemName, StringComparison.Ordinal));
+                var activeWin = GetActiveFileManagerWindow(tab);
+                var matched = (activeWin?.Files ?? tab.Files).FirstOrDefault(f => string.Equals(f.Name, item.ItemName, StringComparison.Ordinal));
                 if (matched is not null)
                 {
+                    if (activeWin is not null) activeWin.SelectedFile = matched;
                     SelectedFile = matched;
                 }
             }
@@ -1179,6 +1261,22 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
     public void CloseVirtualWindow(VirtualWindowViewModel? window)
     {
         if (window is null) return;
+
+        if (window.IsSecondaryFileManager)
+        {
+            ActiveWindows.Remove(window);
+            var nextTop = ActiveWindows
+                .Where(w => w.IsVisibleOnDesktop)
+                .OrderByDescending(w => w.ZIndex)
+                .FirstOrDefault();
+            if (nextTop is not null)
+            {
+                nextTop.IsFocused = true;
+            }
+
+            return;
+        }
+
         window.IsOpen = false;
         window.IsMinimized = false;
         window.IsMaximized = false;
@@ -1372,8 +1470,29 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
         }
     }
 
-    private async Task LoadDirectoryInternalAsync(
+    private VirtualWindowViewModel? GetActiveFileManagerWindow(WorkspaceTabViewModel tab)
+    {
+        if (!_windowsByWorkspace.TryGetValue(tab.WorkspaceId, out var windows))
+        {
+            return null;
+        }
+
+        return windows.FirstOrDefault(w => w.IsFileManager && w.IsVisibleOnDesktop && w.IsFocused)
+               ?? windows.Where(w => w.IsFileManager && w.IsVisibleOnDesktop).OrderByDescending(w => w.ZIndex).FirstOrDefault()
+               ?? windows.FirstOrDefault(w => w.WindowKey == "files")
+               ?? windows.FirstOrDefault(w => w.IsFileManager);
+    }
+
+    private Task LoadDirectoryInternalAsync(
         WorkspaceTabViewModel tab,
+        string path,
+        bool pushHistory,
+        CancellationToken cancellationToken)
+        => LoadDirectoryForWindowAsync(tab, GetActiveFileManagerWindow(tab), path, pushHistory, cancellationToken);
+
+    private async Task LoadDirectoryForWindowAsync(
+        WorkspaceTabViewModel tab,
+        VirtualWindowViewModel? window,
         string path,
         bool pushHistory,
         CancellationToken cancellationToken)
@@ -1381,18 +1500,32 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
         var result = await _sshSessionManager.ListDirectoryAsync(tab.SessionId, path, cancellationToken);
         if (result.Status != OperationStatus.Ok || result.Data is null)
         {
-            tab.FileManagerMessage = result.Error ?? "读取目录失败。";
+            var err = result.Error ?? "读取目录失败。";
+            if (window is not null) window.FileManagerMessage = err;
+            tab.FileManagerMessage = err;
             return;
         }
 
-        tab.RecordPathVisit(result.Data.CurrentPath, pushHistory);
-        // 原子整体替换文件列表，避免逐条 Add 触发多次重绘导致列表闪烁
-        tab.Files = result.Data.Entries;
+        var entries = result.Data.Entries;
+        var emptyMessage = entries.Count == 0 ? "当前目录为空。" : null;
 
-        tab.FileManagerMessage = tab.Files.Count == 0 ? "当前目录为空。" : null;
-        if (ActiveWorkspace?.WorkspaceId == tab.WorkspaceId)
+        if (window is not null)
         {
-            SelectedFile = tab.Files.FirstOrDefault();
+            window.RecordPathVisit(result.Data.CurrentPath, tab.Name, pushHistory);
+            window.Files = entries;
+            window.FileManagerMessage = emptyMessage;
+            window.SelectedFile = entries.FirstOrDefault();
+        }
+
+        if (window is null || ReferenceEquals(window, GetActiveFileManagerWindow(tab)))
+        {
+            tab.RecordPathVisit(result.Data.CurrentPath, pushHistory);
+            tab.Files = entries;
+            tab.FileManagerMessage = emptyMessage;
+            if (ActiveWorkspace?.WorkspaceId == tab.WorkspaceId)
+            {
+                SelectedFile = entries.FirstOrDefault();
+            }
         }
     }
 
