@@ -32,6 +32,18 @@ public interface ISshSessionManager
         bool isDirectory,
         CancellationToken cancellationToken);
 
+    Task<OperationResult<string>> CreateDirectoryAsync(
+        Guid sessionId,
+        string directoryPath,
+        string folderName,
+        CancellationToken cancellationToken);
+
+    Task<OperationResult<string>> CreateFileAsync(
+        Guid sessionId,
+        string directoryPath,
+        string fileName,
+        CancellationToken cancellationToken);
+
     Task<OperationResult<SystemMetricsSnapshot>> SampleMetricsAsync(
         Guid sessionId,
         CancellationToken cancellationToken);

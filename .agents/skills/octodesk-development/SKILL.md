@@ -67,7 +67,7 @@ description: OctoDesk 项目的强制开发规范。适用于 C#、Avalonia、AX
 ## 6. Avalonia / AXAML 与视觉规范
 
 - 使用 MVVM、Compiled Bindings（适用时声明 x:DataType）、ObservableProperty、RelayCommand；业务逻辑不得写入 code-behind，纯视图行为可例外。
-- 样式、主题、颜色、字号、间距、圆角、阴影、动画时长集中管理；禁止在各页面复制硬编码样式。
+- 样式、主题、颜色、字号、间距、圆角、阴影、动画时长集中管理；禁止在各页面复制硬编码样式。配色必须严格遵守 `docs/OctoDesk-主题配色规范.md`（专业蓝 `#3478F6` 体系）；所有右键菜单与下拉菜单必须严格遵守 `docs/OctoDesk-交互与菜单视觉规范.md`（统一使用 `MenuHoverBgBrush` / `MenuHoverFgBrush` 与 `Button.menu-item`，无阴影单层外壳）。
 - 支持亮/暗主题、键盘焦点、可访问名称、合理 Tab 顺序、中文 IME、高 DPI、多显示器及系统缩放。
 - 大目录、日志、进程列表必须虚拟化或分页；监控图表增量刷新；不可见工作区停止或降低非必要 UI 更新。
 - 虚拟应用窗口使用 Canvas/自定义 Panel 与窗口管理器，不为每个虚拟窗口创建原生 Window。

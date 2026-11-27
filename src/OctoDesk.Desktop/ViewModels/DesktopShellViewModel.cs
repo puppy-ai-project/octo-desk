@@ -697,6 +697,51 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
     /// </summary>
     public Func<RemoteFileEntry, string, Task<bool>> RenameEntryHandler => RenameFileEntryAsync;
 
+    /// <summary>
+    /// 供文件管理器空白处右键菜单调用：新建文件夹或新建文件，创建成功后刷新并选中返回新条目以便直接重命名。
+    /// </summary>
+    public Func<bool, Task<RemoteFileEntry?>> CreateEntryHandler => CreateNewEntryAsync;
+
+    public async Task<RemoteFileEntry?> CreateNewEntryAsync(bool isDirectory)
+    {
+        if (ActiveWorkspace is null || !ActiveWorkspace.IsConnected || ActiveWorkspace.SessionId == Guid.Empty)
+        {
+            ShowDialog("无法创建", "请先建立 SSH 连接后再新建文件或文件夹。");
+            return null;
+        }
+
+        var targetTab = ActiveWorkspace;
+        var targetWindow = GetActiveFileManagerWindow(targetTab);
+        var currentDir = targetWindow?.CurrentPath ?? targetTab.CurrentPath;
+        var existingNames = new HashSet<string>(
+            (targetWindow?.Files ?? targetTab.Files).Select(f => f.Name),
+            StringComparer.Ordinal);
+
+        var baseName = isDirectory ? "未命名文件夹" : "未命名文件.txt";
+        var targetName = FileNameConflictResolver.ResolveUniqueName(baseName, isDirectory, existingNames.Contains);
+
+        var result = isDirectory
+            ? await _sshSessionManager.CreateDirectoryAsync(targetTab.SessionId, currentDir, targetName, CancellationToken.None)
+            : await _sshSessionManager.CreateFileAsync(targetTab.SessionId, currentDir, targetName, CancellationToken.None);
+
+        if (result.Status != OperationStatus.Ok)
+        {
+            ShowDialog(isDirectory ? "新建文件夹失败" : "新建文件失败", result.Error ?? "无法在当前目录创建，请检查权限。");
+            return null;
+        }
+
+        await LoadDirectoryForWindowAsync(targetTab, targetWindow, currentDir, pushHistory: false, CancellationToken.None);
+        var filesAfter = targetWindow?.Files ?? targetTab.Files;
+        var created = filesAfter.FirstOrDefault(f => string.Equals(f.Name, targetName, StringComparison.Ordinal));
+        if (created is not null)
+        {
+            if (targetWindow is not null) targetWindow.SelectedFile = created;
+            SelectedFile = created;
+        }
+
+        return created;
+    }
+
     public async Task<bool> RenameFileEntryAsync(RemoteFileEntry entry, string newName)
     {
         if (ActiveWorkspace is null || !ActiveWorkspace.IsConnected || ActiveWorkspace.SessionId == Guid.Empty)
@@ -1572,6 +1617,7 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
         _metricsLoopCts = new CancellationTokenSource();
         var token = _metricsLoopCts.Token;
         _ = RunMetricsLoopAsync(tab, token);
+        _ = RunDirectoryAutoRefreshLoopAsync(tab, token);
     }
 
     private async Task RunMetricsLoopAsync(WorkspaceTabViewModel tab, CancellationToken token)
@@ -1592,6 +1638,120 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
         catch (OperationCanceledException)
         {
         }
+    }
+
+    /// <summary>
+    /// 中心后台定时任务：每 5 秒静默刷新当前活跃工作区中可见的文件管理器目录（同路径去重、无变化零重绘、不打断重命名）。
+    /// </summary>
+    private async Task RunDirectoryAutoRefreshLoopAsync(WorkspaceTabViewModel tab, CancellationToken token)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(5));
+        try
+        {
+            while (await timer.WaitForNextTickAsync(token))
+            {
+                if (!tab.IsConnected || ActiveWorkspace?.WorkspaceId != tab.WorkspaceId)
+                {
+                    break;
+                }
+
+                await SilentRefreshOpenDirectoriesOnceAsync(tab, token);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
+    public async Task SilentRefreshOpenDirectoriesOnceAsync(WorkspaceTabViewModel tab, CancellationToken cancellationToken)
+    {
+        if (!tab.IsConnected || tab.SessionId == Guid.Empty) return;
+        if (ActiveWorkspace?.WorkspaceId != tab.WorkspaceId) return;
+        if (!_windowsByWorkspace.TryGetValue(tab.WorkspaceId, out var windows)) return;
+
+        var openFileWindows = windows
+            .Where(w => w.IsFileManager && w.IsVisibleOnDesktop && !w.IsInlineRenaming)
+            .ToArray();
+        if (openFileWindows.Length == 0) return;
+
+        // 同一轮定时刷新中，多个窗口打开相同路径仅发起一次 SFTP 查询
+        var groups = openFileWindows.GroupBy(w => w.CurrentPath, StringComparer.Ordinal).ToArray();
+        var activeFileWindow = GetActiveFileManagerWindow(tab);
+
+        foreach (var group in groups)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!tab.IsConnected || ActiveWorkspace?.WorkspaceId != tab.WorkspaceId) return;
+
+            var path = group.Key;
+            OperationResult<RemoteDirectoryListing> result;
+            try
+            {
+                result = await _sshSessionManager.ListDirectoryAsync(tab.SessionId, path, cancellationToken);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch
+            {
+                // 静默刷新遇到临时网络抖动时不弹窗、不清空现有列表
+                continue;
+            }
+
+            if (result.Status != OperationStatus.Ok || result.Data is null)
+            {
+                continue;
+            }
+
+            var latestEntries = result.Data.Entries;
+            var emptyMessage = latestEntries.Count == 0 ? "当前目录为空。" : null;
+
+            foreach (var win in group)
+            {
+                // 若期间窗口已切换路径、关闭或正在内联重命名，跳过避免打断用户
+                if (!win.IsVisibleOnDesktop || win.IsInlineRenaming ||
+                    !string.Equals(win.CurrentPath, path, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                // 目录内容完全未变化时零更新、零闪烁
+                if (AreFileListsEqual(win.Files, latestEntries))
+                {
+                    continue;
+                }
+
+                var previousSelectedName = win.SelectedFile?.Name;
+                win.Files = latestEntries;
+                win.FileManagerMessage = emptyMessage;
+                win.SelectedFile = previousSelectedName is not null
+                    ? latestEntries.FirstOrDefault(e => string.Equals(e.Name, previousSelectedName, StringComparison.Ordinal))
+                    : null;
+
+                if (ReferenceEquals(win, activeFileWindow))
+                {
+                    tab.Files = latestEntries;
+                    tab.FileManagerMessage = emptyMessage;
+                    if (ActiveWorkspace?.WorkspaceId == tab.WorkspaceId)
+                    {
+                        SelectedFile = win.SelectedFile;
+                    }
+                }
+            }
+        }
+    }
+
+    private static bool AreFileListsEqual(IReadOnlyList<RemoteFileEntry> current, IReadOnlyList<RemoteFileEntry> next)
+    {
+        if (ReferenceEquals(current, next)) return true;
+        if (current.Count != next.Count) return false;
+        for (var i = 0; i < current.Count; i++)
+        {
+            if (current[i] != next[i]) return false;
+        }
+
+        return true;
     }
 
     private void StopMetricsPolling()

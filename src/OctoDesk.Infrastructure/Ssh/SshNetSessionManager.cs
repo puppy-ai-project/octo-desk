@@ -314,14 +314,17 @@ public sealed partial class SshNetSessionManager : ISshSessionManager, IDisposab
             return FailureResult<RemoteDirectoryListing>(requestId, OperationStatus.Failed, "远端 SFTP 子系统不可用或已断开。", 0);
         }
 
+        string targetPath;
+        var entries = new List<RemoteFileEntry>();
+        var hasRegularFiles = false;
+
         await session.SftpLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            var targetPath = string.IsNullOrWhiteSpace(path)
+            targetPath = string.IsNullOrWhiteSpace(path)
                 ? session.SftpClient.WorkingDirectory
                 : path;
 
-            var entries = new List<RemoteFileEntry>();
             await foreach (var item in session.SftpClient.ListDirectoryAsync(targetPath, cancellationToken).ConfigureAwait(false))
             {
                 if (item.Name is "." or "..")
@@ -329,28 +332,37 @@ public sealed partial class SshNetSessionManager : ISshSessionManager, IDisposab
                     continue;
                 }
 
+                var isSymlink = item.IsSymbolicLink;
+                var isDir = item.IsDirectory;
+                if (isSymlink && !isDir)
+                {
+                    // 探测软链接目标是否为目录，支持正确渲染目录图标与双击进入
+                    try
+                    {
+                        var targetAttrs = session.SftpClient.GetAttributes(item.FullName);
+                        isDir = targetAttrs.IsDirectory;
+                    }
+                    catch
+                    {
+                        // 断链或无权 stat 目标时按普通文件展示，不阻断目录加载
+                    }
+                }
+
+                if (!isDir && !isSymlink)
+                {
+                    hasRegularFiles = true;
+                }
+
                 entries.Add(new RemoteFileEntry(
                     Name: item.Name,
-                    IsDirectory: item.IsDirectory,
-                    SizeDisplay: item.IsDirectory ? "—" : FormatFileSize(item.Length),
+                    IsDirectory: isDir,
+                    SizeDisplay: isDir ? "—" : FormatFileSize(item.Length),
                     ModifiedDisplay: item.LastWriteTime.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture),
                     Permissions: FormatPermissions(item),
-                    Owner: item.UserId.ToString(CultureInfo.InvariantCulture)));
+                    Owner: item.UserId.ToString(CultureInfo.InvariantCulture),
+                    IsSymbolicLink: isSymlink,
+                    IsHardLink: false));
             }
-
-            var ordered = entries
-                .OrderByDescending(e => e.IsDirectory)
-                .ThenBy(e => e.Name, StringComparer.OrdinalIgnoreCase)
-                .ToArray();
-
-            stopwatch.Stop();
-            return new OperationResult<RemoteDirectoryListing>(
-                requestId,
-                OperationStatus.Ok,
-                0,
-                new RemoteDirectoryListing(targetPath, ordered),
-                null,
-                stopwatch.ElapsedMilliseconds);
         }
         catch (Exception ex)
         {
@@ -361,6 +373,70 @@ public sealed partial class SshNetSessionManager : ISshSessionManager, IDisposab
         {
             session.SftpLock.Release();
         }
+
+        // 在 SFTP 锁外探测普通文件硬链接（st_nlink > 1），失败时静默跳过不影响目录展示
+        if (hasRegularFiles && session.SshClient.IsConnected)
+        {
+            var hardLinkedNames = await TryDetectHardLinkedFilesAsync(session, targetPath, cancellationToken).ConfigureAwait(false);
+            if (hardLinkedNames.Count > 0)
+            {
+                for (var i = 0; i < entries.Count; i++)
+                {
+                    var e = entries[i];
+                    if (!e.IsDirectory && !e.IsSymbolicLink && hardLinkedNames.Contains(e.Name))
+                    {
+                        entries[i] = e with { IsHardLink = true };
+                    }
+                }
+            }
+        }
+
+        var ordered = entries
+            .OrderByDescending(e => e.IsDirectory)
+            .ThenBy(e => e.Name, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+
+        stopwatch.Stop();
+        return new OperationResult<RemoteDirectoryListing>(
+            requestId,
+            OperationStatus.Ok,
+            0,
+            new RemoteDirectoryListing(targetPath, ordered),
+            null,
+            stopwatch.ElapsedMilliseconds);
+    }
+
+    private async Task<HashSet<string>> TryDetectHardLinkedFilesAsync(
+        ActiveSshSession session,
+        string directoryPath,
+        CancellationToken cancellationToken)
+    {
+        var resultSet = new HashSet<string>(StringComparer.Ordinal);
+        try
+        {
+            var escapedDir = EscapePosixSingleQuoted(NormalizeUnixDirectory(directoryPath));
+            var cmd = $"LC_ALL=C find {escapedDir} -maxdepth 1 -type f -links +1 2>/dev/null";
+            var output = await RunExecAsync(session, cmd, cancellationToken).ConfigureAwait(false);
+            if (string.IsNullOrWhiteSpace(output)) return resultSet;
+
+            foreach (var rawLine in output.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+            {
+                var line = rawLine.TrimEnd('\r', '/');
+                if (string.IsNullOrEmpty(line)) continue;
+                var idx = line.LastIndexOf('/');
+                var name = idx >= 0 ? line[(idx + 1)..] : line;
+                if (!string.IsNullOrEmpty(name))
+                {
+                    resultSet.Add(name);
+                }
+            }
+        }
+        catch
+        {
+            // 部分精简设备可能不支持 -links，静默忽略
+        }
+
+        return resultSet;
     }
 
     /// <summary>
@@ -414,6 +490,108 @@ public sealed partial class SshNetSessionManager : ISshSessionManager, IDisposab
         {
             stopwatch.Stop();
             return FailureResult<string>(requestId, OperationStatus.Failed, $"重命名失败：{ex.Message}", stopwatch.ElapsedMilliseconds);
+        }
+    }
+
+    /// <summary>
+    /// 在目标服务器指定目录原子创建新文件夹（mkdir，目标已存在时由系统原子报错，绝不覆盖）。
+    /// </summary>
+    public async Task<OperationResult<string>> CreateDirectoryAsync(
+        Guid sessionId,
+        string directoryPath,
+        string folderName,
+        CancellationToken cancellationToken)
+    {
+        var requestId = Guid.NewGuid();
+        var stopwatch = Stopwatch.StartNew();
+
+        if (!_sessions.TryGetValue(sessionId, out var session) || !session.SshClient.IsConnected)
+        {
+            return FailureResult<string>(requestId, OperationStatus.Failed, "SSH 会话未连接。", 0);
+        }
+
+        if (!IsValidSinglePathSegment(folderName))
+        {
+            return FailureResult<string>(requestId, OperationStatus.Failed, "文件夹名称无效。", 0);
+        }
+
+        var fullPath = CombineUnixPath(NormalizeUnixDirectory(directoryPath), folderName);
+        var escaped = EscapePosixSingleQuoted(fullPath);
+        var command = $"LC_ALL=C mkdir -- {escaped}";
+
+        try
+        {
+            var (exitCode, stdout, stderr) = await RunExecDetailedAsync(session, command, cancellationToken).ConfigureAwait(false);
+            stopwatch.Stop();
+            if (exitCode != 0)
+            {
+                var detail = string.IsNullOrWhiteSpace(stderr) ? stdout : stderr;
+                return new OperationResult<string>(
+                    requestId,
+                    OperationStatus.Failed,
+                    exitCode,
+                    null,
+                    string.IsNullOrWhiteSpace(detail) ? $"新建文件夹失败（退出码 {exitCode}）。" : detail.Trim(),
+                    stopwatch.ElapsedMilliseconds);
+            }
+
+            return new OperationResult<string>(requestId, OperationStatus.Ok, 0, fullPath, null, stopwatch.ElapsedMilliseconds);
+        }
+        catch (Exception ex)
+        {
+            stopwatch.Stop();
+            return FailureResult<string>(requestId, OperationStatus.Failed, $"新建文件夹失败：{ex.Message}", stopwatch.ElapsedMilliseconds);
+        }
+    }
+
+    /// <summary>
+    /// 在目标服务器指定目录原子创建空文件（使用 POSIX noclobber 语义 O_CREAT|O_EXCL，目标已存在则报错，绝不覆盖）。
+    /// </summary>
+    public async Task<OperationResult<string>> CreateFileAsync(
+        Guid sessionId,
+        string directoryPath,
+        string fileName,
+        CancellationToken cancellationToken)
+    {
+        var requestId = Guid.NewGuid();
+        var stopwatch = Stopwatch.StartNew();
+
+        if (!_sessions.TryGetValue(sessionId, out var session) || !session.SshClient.IsConnected)
+        {
+            return FailureResult<string>(requestId, OperationStatus.Failed, "SSH 会话未连接。", 0);
+        }
+
+        if (!IsValidSinglePathSegment(fileName))
+        {
+            return FailureResult<string>(requestId, OperationStatus.Failed, "文件名称无效。", 0);
+        }
+
+        var fullPath = CombineUnixPath(NormalizeUnixDirectory(directoryPath), fileName);
+        var escaped = EscapePosixSingleQuoted(fullPath);
+        var command = $"LC_ALL=C sh -C -c ': > \"$1\"' -- {escaped}";
+
+        try
+        {
+            var (exitCode, stdout, stderr) = await RunExecDetailedAsync(session, command, cancellationToken).ConfigureAwait(false);
+            stopwatch.Stop();
+            if (exitCode != 0)
+            {
+                var detail = string.IsNullOrWhiteSpace(stderr) ? stdout : stderr;
+                return new OperationResult<string>(
+                    requestId,
+                    OperationStatus.Failed,
+                    exitCode,
+                    null,
+                    string.IsNullOrWhiteSpace(detail) ? $"新建文件失败（退出码 {exitCode}）。" : detail.Trim(),
+                    stopwatch.ElapsedMilliseconds);
+            }
+
+            return new OperationResult<string>(requestId, OperationStatus.Ok, 0, fullPath, null, stopwatch.ElapsedMilliseconds);
+        }
+        catch (Exception ex)
+        {
+            stopwatch.Stop();
+            return FailureResult<string>(requestId, OperationStatus.Failed, $"新建文件失败：{ex.Message}", stopwatch.ElapsedMilliseconds);
         }
     }
 

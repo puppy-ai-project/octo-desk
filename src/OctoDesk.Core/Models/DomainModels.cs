@@ -276,9 +276,12 @@ public sealed record RemoteFileEntry(
     string SizeDisplay,
     string ModifiedDisplay,
     string Permissions,
-    string Owner)
+    string Owner,
+    bool IsSymbolicLink = false,
+    bool IsHardLink = false)
 {
     public RemoteFileKind FileKind => ResolveFileKind(Name, IsDirectory);
+    public bool IsLink => IsSymbolicLink || IsHardLink;
 
     public bool IsImage => FileKind == RemoteFileKind.Image;
     public bool IsCode => FileKind == RemoteFileKind.Code;

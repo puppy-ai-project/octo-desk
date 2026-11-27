@@ -53,12 +53,15 @@ public sealed class DesktopShellTests
                 12));
         }
 
+        public IReadOnlyList<RemoteFileEntry> StubDirectoryEntries { get; set; } =
+            [new RemoteFileEntry("app", true, "—", "2026-11-27 15:00", "drwxr-xr-x", "1000")];
+
         public Task<OperationResult<RemoteDirectoryListing>> ListDirectoryAsync(Guid sessionId, string? path, CancellationToken cancellationToken)
             => Task.FromResult(new OperationResult<RemoteDirectoryListing>(
                 Guid.NewGuid(),
                 OperationStatus.Ok,
                 0,
-                new RemoteDirectoryListing(path ?? "/home/ubuntu", [new RemoteFileEntry("app", true, "—", "2026-11-27 15:00", "drwxr-xr-x", "1000")]),
+                new RemoteDirectoryListing(path ?? "/home/ubuntu", StubDirectoryEntries),
                 null,
                 4));
 
@@ -86,6 +89,42 @@ public sealed class DesktopShellTests
                 OperationStatus.Ok,
                 0,
                 $"{directoryPath.TrimEnd('/')}/{newName}",
+                null,
+                5));
+        }
+
+        public Task<OperationResult<string>> CreateDirectoryAsync(
+            Guid sessionId,
+            string directoryPath,
+            string folderName,
+            CancellationToken cancellationToken)
+        {
+            var list = StubDirectoryEntries.ToList();
+            list.Add(new RemoteFileEntry(folderName, true, "—", "2026-11-27 18:30", "drwxr-xr-x", "1000"));
+            StubDirectoryEntries = list;
+            return Task.FromResult(new OperationResult<string>(
+                Guid.NewGuid(),
+                OperationStatus.Ok,
+                0,
+                $"{directoryPath.TrimEnd('/')}/{folderName}",
+                null,
+                5));
+        }
+
+        public Task<OperationResult<string>> CreateFileAsync(
+            Guid sessionId,
+            string directoryPath,
+            string fileName,
+            CancellationToken cancellationToken)
+        {
+            var list = StubDirectoryEntries.ToList();
+            list.Add(new RemoteFileEntry(fileName, false, "0 B", "2026-11-27 18:30", "-rw-r--r--", "1000"));
+            StubDirectoryEntries = list;
+            return Task.FromResult(new OperationResult<string>(
+                Guid.NewGuid(),
+                OperationStatus.Ok,
+                0,
+                $"{directoryPath.TrimEnd('/')}/{fileName}",
                 null,
                 5));
         }
@@ -452,6 +491,15 @@ public sealed class DesktopShellTests
         Assert.Equal(RemoteFileKind.Audio, Make("track.mp3").FileKind);
         Assert.Equal(RemoteFileKind.Database, Make("octodesk.db").FileKind);
         Assert.Equal(RemoteFileKind.Text, Make("README.md").FileKind);
+
+        var symlinkDir = new RemoteFileEntry("current", true, "—", "2026-11-27 18:00", "lrwxrwxrwx", "1000", IsSymbolicLink: true);
+        var hardlinkFile = new RemoteFileEntry("data.bin", false, "4 KB", "2026-11-27 18:00", "-rw-r--r--", "1000", IsHardLink: true);
+        Assert.True(symlinkDir.IsLink);
+        Assert.True(symlinkDir.IsSymbolicLink);
+        Assert.False(symlinkDir.IsHardLink);
+        Assert.True(hardlinkFile.IsLink);
+        Assert.True(hardlinkFile.IsHardLink);
+        Assert.False(hardlinkFile.IsSymbolicLink);
     }
 
     [Fact]
@@ -525,5 +573,88 @@ public sealed class DesktopShellTests
         // 关闭新建的副窗口应直接从窗口列表移除
         vm.CloseVirtualWindow(newWin);
         Assert.Equal(initialWindowCount, vm.ActiveWindows.Count);
+    }
+
+    [Fact]
+    public async Task SilentRefreshOpenDirectoriesOnceAsync_ShouldSkipUnchangedPreserveSelectionAndRespectInlineRename()
+    {
+        var host = new HostProfile(
+            Guid.NewGuid(),
+            "静默刷新主机",
+            "10.0.0.10",
+            22,
+            "ubuntu",
+            ServerEnvironment.Development,
+            "默认分组",
+            "Ubuntu 24.04",
+            false,
+            AuthType.Password,
+            CredentialRef: "host:silent");
+
+        var sshStub = new StubSshSessionManager();
+        var hostService = new HostManagementService(new InMemoryHostRepository(host), new NoopCredentialStore());
+        using var vm = new DesktopShellViewModel(sshStub, hostService);
+        await vm.LoadSavedHostsAsync();
+        await vm.ConnectActiveWorkspaceAsync(CancellationToken.None);
+        await vm.TrustHostKeyAndConnectAsync(CancellationToken.None);
+
+        var fileWin = vm.ActiveWindows.First(w => w.WindowKey == "files");
+        var initialRef = fileWin.Files;
+
+        // 1. 内容无变化时零替换（不闪烁）
+        await vm.SilentRefreshOpenDirectoriesOnceAsync(vm.ActiveWorkspace!, CancellationToken.None);
+        Assert.Same(initialRef, fileWin.Files);
+
+        // 2. 正在内联重命名时跳过刷新（不打断输入）
+        fileWin.IsInlineRenaming = true;
+        sshStub.StubDirectoryEntries =
+        [
+            new RemoteFileEntry("app", true, "—", "2026-11-27 15:00", "drwxr-xr-x", "1000"),
+            new RemoteFileEntry("new.log", false, "2 KB", "2026-11-27 17:55", "-rw-r--r--", "1000")
+        ];
+        await vm.SilentRefreshOpenDirectoriesOnceAsync(vm.ActiveWorkspace!, CancellationToken.None);
+        Assert.Single(fileWin.Files);
+
+        // 3. 退出重命名后静默刷新并保留当前选中项
+        fileWin.IsInlineRenaming = false;
+        await vm.SilentRefreshOpenDirectoriesOnceAsync(vm.ActiveWorkspace!, CancellationToken.None);
+        Assert.Equal(2, fileWin.Files.Count);
+        Assert.Equal("app", fileWin.SelectedFile?.Name);
+    }
+
+    [Fact]
+    public async Task CreateNewEntryAsync_ShouldCreateFolderAndFileWithConflictSafeNames()
+    {
+        var host = new HostProfile(
+            Guid.NewGuid(),
+            "新建测试主机",
+            "10.0.0.10",
+            22,
+            "ubuntu",
+            ServerEnvironment.Development,
+            "默认分组",
+            "Ubuntu 24.04",
+            false,
+            AuthType.Password,
+            CredentialRef: "host:create");
+
+        var sshStub = new StubSshSessionManager();
+        var hostService = new HostManagementService(new InMemoryHostRepository(host), new NoopCredentialStore());
+        using var vm = new DesktopShellViewModel(sshStub, hostService);
+        await vm.LoadSavedHostsAsync();
+        await vm.ConnectActiveWorkspaceAsync(CancellationToken.None);
+        await vm.TrustHostKeyAndConnectAsync(CancellationToken.None);
+
+        var dir1 = await vm.CreateNewEntryAsync(isDirectory: true);
+        var dir2 = await vm.CreateNewEntryAsync(isDirectory: true);
+        var file1 = await vm.CreateNewEntryAsync(isDirectory: false);
+
+        Assert.NotNull(dir1);
+        Assert.Equal("未命名文件夹", dir1!.Name);
+        Assert.NotNull(dir2);
+        Assert.Equal("未命名文件夹 (1)", dir2!.Name);
+        Assert.NotNull(file1);
+        Assert.Equal("未命名文件.txt", file1!.Name);
+        Assert.Equal("未命名文件.txt", vm.SelectedFile?.Name);
     }
 }

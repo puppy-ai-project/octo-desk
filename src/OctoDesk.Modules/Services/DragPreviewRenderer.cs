@@ -31,6 +31,7 @@ internal static class DragPreviewRenderer
 
         Geometry? iconGeometry = null;
         IBrush? iconBrush = null;
+        IBrush? accentBrush = null;
         if (Avalonia.Application.Current is { } app)
         {
             if (app.TryFindResource(entry.IconResourceKey, app.ActualThemeVariant, out var res) && res is Geometry geom)
@@ -42,13 +43,18 @@ internal static class DragPreviewRenderer
             {
                 iconBrush = b;
             }
+
+            if (app.TryFindResource("AccentBrush", app.ActualThemeVariant, out var accentRes) && accentRes is IBrush ab)
+            {
+                accentBrush = ab;
+            }
         }
 
         var pathControl = new Avalonia.Controls.Shapes.Path
         {
             Data = iconGeometry,
             Fill = entry.IsDirectory ? (iconBrush ?? new SolidColorBrush(Color.Parse("#3B9BFF"))) : null,
-            Stroke = entry.IsDirectory ? null : (iconBrush ?? new SolidColorBrush(Color.Parse("#6754D9"))),
+            Stroke = entry.IsDirectory ? null : (iconBrush ?? accentBrush ?? new SolidColorBrush(Color.Parse("#3478F6"))),
             StrokeThickness = 1.9,
             StrokeLineCap = PenLineCap.Round,
             StrokeJoin = PenLineJoin.Round
@@ -60,7 +66,7 @@ internal static class DragPreviewRenderer
             Height = logicalHeight,
             CornerRadius = new CornerRadius(9),
             Background = new SolidColorBrush(Color.Parse("#EBFFFFFF")),
-            BorderBrush = new SolidColorBrush(Color.Parse("#6754D9")),
+            BorderBrush = accentBrush ?? new SolidColorBrush(Color.Parse("#3478F6")),
             BorderThickness = new Thickness(1.2),
             Padding = new Thickness(10, 0),
             Child = new StackPanel

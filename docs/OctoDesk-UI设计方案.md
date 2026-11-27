@@ -47,18 +47,29 @@ OctoDesk
 
 ## 4. 视觉设计规范
 
+> 完整配色体系与交互状态色值以 `docs/OctoDesk-主题配色规范.md` 为准（主色已升级为专业蓝 `#3478F6`）。
+
 | Token | 浅色 | 深色 |
 |---|---|---|
-| desktop | #DCE5EF | #182332 |
-| surface | #FFFFFF | #202B39 |
-| surface-secondary | #F3F5F8 | #293646 |
+| brand | #3478F6 | #3478F6 |
+| accent | #3478F6 | #83B0FF |
+| primary-button | #2563EB | #2563EB |
+| selection | #EDF4FF | #203755 |
+| selection-text | #1D4ED8 | #83B0FF |
+| desktop | #E4E9F0 | #171B24 |
+| surface | #FFFFFF | #242A35 |
+| surface-secondary | #F3F5F8 | #2C3340 |
+| dock | #FFFFFF | #303744 |
 | text | #172334 | #E8EDF5 |
 | muted | #526174 | #A7B5C6 |
-| border | #D8DFE8 | #3C4B5D |
-| accent | #6754D9 | #A99BFF |
-| success | #16734B | #67D6A2 |
-| warning | #925600 | #F2BE6B |
-| danger | #B42332 | #FF8995 |
+| border | #D8DFE8 | #414B5B |
+| hover | #E9EEF5 | #343C49 |
+| success | #22A06B | #67D6A2 |
+| warning | #D97706 | #F2BE6B |
+| danger | #DC2626 | #FF8995 |
+| success-text | #16734B | #67D6A2 |
+| warning-text | #925600 | #F2BE6B |
+| danger-text | #B42332 | #FF8995 |
 
 字体：macOS 系统字体、Windows Segoe UI，中文回退 PingFang SC / Microsoft YaHei；终端使用系统等宽字体。正文 13–14px，辅助 12px，窗口标题 14px/600，页面标题 20px/600。间距 4/8/12/16/24/32px；控件圆角 6px，窗口 10px，Dock 14px。图标使用 Lucide 统一线宽，桌面应用图标可采用统一自绘双色图标。正文对比度目标 WCAG AA，状态不能只依赖颜色。避免大面积毛玻璃、过重阴影、花哨渐变。
 
@@ -212,4 +223,4 @@ Tab 右键菜单：重新连接、复制标签页（新工作区）、移动到�
 
 ## 20. 品牌与实施约束
 
-品牌 OctoDesk（章鱼桌面），主色 #6754D9；宣传语 Your servers. One desktop. 使用 C# + .NET 10 LTS + Avalonia/AXAML/Skia + SSH.NET，禁止 HTML UI、WebView、Electron、Tauri。Logo 最终图稿待定。双平台实测自定义窗口、PTY 实时命令、后台切换、动画及跨窗口迁移；未验证不标记完成。
+品牌 OctoDesk（章鱼桌面），主色 #3478F6（白字主按钮 #2563EB，完整配色见 `docs/OctoDesk-主题配色规范.md`）；宣传语 Your servers. One desktop. 使用 C# + .NET 10 LTS + Avalonia/AXAML/Skia + SSH.NET，禁止 HTML UI、WebView、Electron、Tauri。Logo 最终图稿待定。双平台实测自定义窗口、PTY 实时命令、后台切换、动画及跨窗口迁移；未验证不标记完成。

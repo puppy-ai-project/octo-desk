@@ -84,8 +84,14 @@ public partial class FileManagerView : UserControl
     public static readonly StyledProperty<Func<RemoteFileEntry, string, Task<bool>>?> RenameEntryHandlerProperty =
         AvaloniaProperty.Register<FileManagerView, Func<RemoteFileEntry, string, Task<bool>>?>(nameof(RenameEntryHandler));
 
+    public static readonly StyledProperty<Func<bool, Task<RemoteFileEntry?>>?> CreateEntryHandlerProperty =
+        AvaloniaProperty.Register<FileManagerView, Func<bool, Task<RemoteFileEntry?>>?>(nameof(CreateEntryHandler));
+
     public static readonly StyledProperty<bool> IsRemoteDragActiveProperty =
         AvaloniaProperty.Register<FileManagerView, bool>(nameof(IsRemoteDragActive), false);
+
+    public static readonly StyledProperty<bool> IsInlineRenamingProperty =
+        AvaloniaProperty.Register<FileManagerView, bool>(nameof(IsInlineRenaming), false);
 
     public static readonly StyledProperty<double> NameColumnWidthProperty =
         AvaloniaProperty.Register<FileManagerView, double>(nameof(NameColumnWidth), 240);
@@ -126,6 +132,10 @@ public partial class FileManagerView : UserControl
     public FileManagerView()
     {
         InitializeComponent();
+        if (NewWindowShortcutLabel is not null)
+        {
+            NewWindowShortcutLabel.Text = NewWindowShortcutText;
+        }
         DropTargetGrid.AddHandler(DragDrop.DragEnterEvent, OnDragEnter);
         DropTargetGrid.AddHandler(DragDrop.DragOverEvent, OnDragOver);
         DropTargetGrid.AddHandler(DragDrop.DragLeaveEvent, OnDragLeave);
@@ -136,6 +146,9 @@ public partial class FileManagerView : UserControl
         DropTargetGrid.AddHandler(PointerReleasedEvent, OnFileAreaPointerReleased, RoutingStrategies.Tunnel);
         DropTargetGrid.AddHandler(PointerCaptureLostEvent, OnFileAreaPointerCaptureLost, RoutingStrategies.Tunnel);
         DropTargetGrid.SizeChanged += OnDropTargetGridSizeChanged;
+
+        // 监听整个文件管理器视图的 Tunnel 点击：重命名时点击任意空白处或其他区域均自动提交
+        AddHandler(PointerPressedEvent, OnViewTunnelPointerPressed, RoutingStrategies.Tunnel);
     }
 
     public IReadOnlyList<RemoteFileEntry> DisplayFiles
@@ -165,7 +178,9 @@ public partial class FileManagerView : UserControl
     public ICommand? DownloadRemoteEntryCommand { get => GetValue(DownloadRemoteEntryCommandProperty); set => SetValue(DownloadRemoteEntryCommandProperty, value); }
     public Func<RemoteFileEntry, string, string?, Task<bool>>? DownloadToDestinationHandler { get => GetValue(DownloadToDestinationHandlerProperty); set => SetValue(DownloadToDestinationHandlerProperty, value); }
     public Func<RemoteFileEntry, string, Task<bool>>? RenameEntryHandler { get => GetValue(RenameEntryHandlerProperty); set => SetValue(RenameEntryHandlerProperty, value); }
+    public Func<bool, Task<RemoteFileEntry?>>? CreateEntryHandler { get => GetValue(CreateEntryHandlerProperty); set => SetValue(CreateEntryHandlerProperty, value); }
     public bool IsRemoteDragActive { get => GetValue(IsRemoteDragActiveProperty); set => SetValue(IsRemoteDragActiveProperty, value); }
+    public bool IsInlineRenaming { get => GetValue(IsInlineRenamingProperty); set => SetValue(IsInlineRenamingProperty, value); }
     public double NameColumnWidth { get => GetValue(NameColumnWidthProperty); set => SetValue(NameColumnWidthProperty, value); }
     public double SizeColumnWidth { get => GetValue(SizeColumnWidthProperty); set => SetValue(SizeColumnWidthProperty, value); }
     public double ModifiedColumnWidth { get => GetValue(ModifiedColumnWidthProperty); set => SetValue(ModifiedColumnWidthProperty, value); }
@@ -313,6 +328,56 @@ public partial class FileManagerView : UserControl
         }
     }
 
+    private void OnFileAreaContextRequested(object? sender, ContextRequestedEventArgs e)
+    {
+        if (sender is not Control targetControl) return;
+
+        var listBoxItem = (e.Source as Visual)?.FindAncestorOfType<ListBoxItem>();
+        if (listBoxItem?.DataContext is RemoteFileEntry entry)
+        {
+            SelectedFile = entry;
+            if (Resources.TryGetValue("ItemContextMenu", out var itemMenuObj) && itemMenuObj is ContextMenu itemMenu)
+            {
+                itemMenu.Open(targetControl);
+                e.Handled = true;
+            }
+        }
+        else
+        {
+            if (Resources.TryGetValue("EmptyAreaContextMenu", out var emptyMenuObj) && emptyMenuObj is ContextMenu emptyMenu)
+            {
+                emptyMenu.Open(targetControl);
+                e.Handled = true;
+            }
+        }
+    }
+
+    private async void OnCreateFolderContextClick(object? sender, RoutedEventArgs e)
+    {
+        await CreateAndBeginRenameAsync(isDirectory: true);
+    }
+
+    private async void OnCreateFileContextClick(object? sender, RoutedEventArgs e)
+    {
+        await CreateAndBeginRenameAsync(isDirectory: false);
+    }
+
+    private async Task CreateAndBeginRenameAsync(bool isDirectory)
+    {
+        if (CreateEntryHandler is null) return;
+        try
+        {
+            var created = await CreateEntryHandler(isDirectory);
+            if (created is not null)
+            {
+                Dispatcher.UIThread.Post(() => BeginInlineRename(created), DispatcherPriority.Loaded);
+            }
+        }
+        catch
+        {
+        }
+    }
+
     private void OnRenameTextBoxKeyDown(object? sender, KeyEventArgs e)
     {
         if (e.Key is Key.Enter or Key.Return)
@@ -359,6 +424,7 @@ public partial class FileManagerView : UserControl
         _renamingLabel = label;
         _renamingTextBox = textBox;
         _isCommittingRename = false;
+        IsInlineRenaming = true;
 
         label.IsVisible = false;
         textBox.Text = entry.Name;
@@ -434,6 +500,7 @@ public partial class FileManagerView : UserControl
         _renamingEntry = null;
         _renamingLabel = null;
         _renamingTextBox = null;
+        IsInlineRenaming = false;
     }
 
     private void ScheduleClickRename(RemoteFileEntry entry)
@@ -591,6 +658,19 @@ public partial class FileManagerView : UserControl
             case "uid":
                 UidColumnWidth = width;
                 break;
+        }
+    }
+
+    private void OnViewTunnelPointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (_renamingTextBox is null || _isCommittingRename) return;
+
+        var clickedInsideRenameBox =
+            e.Source is Visual src &&
+            (ReferenceEquals(src, _renamingTextBox) || src.FindAncestorOfType<TextBox>() == _renamingTextBox);
+        if (!clickedInsideRenameBox)
+        {
+            _ = CommitInlineRenameAsync();
         }
     }
 

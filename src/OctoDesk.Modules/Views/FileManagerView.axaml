@@ -4,6 +4,19 @@
              xmlns:views="using:OctoDesk.Modules.Views"
              x:Class="OctoDesk.Modules.Views.FileManagerView"
              x:DataType="views:FileManagerView">
+  <UserControl.Resources>
+    <ContextMenu x:Key="ItemContextMenu">
+      <MenuItem Header="重命名" InputGesture="Enter" Click="OnRenameSelectedContextClick" />
+      <Separator />
+      <MenuItem Header="下载到宿主机" Click="OnDownloadSelectedContextClick" />
+    </ContextMenu>
+    <ContextMenu x:Key="EmptyAreaContextMenu">
+      <MenuItem Header="新建文件夹" Click="OnCreateFolderContextClick" />
+      <MenuItem Header="新建文件" Click="OnCreateFileContextClick" />
+      <Separator />
+      <MenuItem Header="粘贴" IsEnabled="False" />
+    </ContextMenu>
+  </UserControl.Resources>
   <Grid ColumnDefinitions="184,*">
     <!-- Finder 风格左侧边栏（全部使用统一矢量图标并绑定真实导航命令；空白处支持拖动窗口） -->
     <Border Grid.Column="0"
@@ -199,28 +212,29 @@
                   VerticalAlignment="Center">
             <Button.Flyout>
               <Flyout Placement="BottomEdgeAlignedRight" ShowMode="TransientWithDismissOnPointerMoveAway">
-                <Border Background="{DynamicResource SurfaceBrush}"
-                        BorderBrush="{DynamicResource BorderBrushToken}"
+                <Border Background="{DynamicResource ContextMenuBgBrush}"
+                        BorderBrush="{DynamicResource ContextMenuBorderBrush}"
                         BorderThickness="1"
-                        CornerRadius="9"
-                        Padding="5"
-                        MinWidth="196"
-                        BoxShadow="0 10 26 0 #26000000">
-                  <StackPanel Spacing="2">
-                    <Button Classes="sidebar-nav"
-                            Padding="10,7"
+                        CornerRadius="8"
+                        Padding="3"
+                        MinWidth="132">
+                  <StackPanel Spacing="1">
+                    <Button Classes="menu-item"
                             Click="OnNewWindowMenuItemClick">
-                      <Grid ColumnDefinitions="Auto,*,Auto" HorizontalAlignment="Stretch">
-                        <Viewbox Grid.Column="0" Width="15" Height="15" Margin="0,0,9,0" VerticalAlignment="Center">
-                          <Path Data="{DynamicResource IconNewWindow}" Stroke="{DynamicResource AccentBrush}" StrokeThickness="1.8" StrokeLineCap="Round" StrokeJoin="Round" />
+                      <Grid ColumnDefinitions="Auto,*,Auto" VerticalAlignment="Center">
+                        <Viewbox Grid.Column="0" Width="13" Height="13" Margin="0,-0.5,7,0" VerticalAlignment="Center">
+                          <Canvas Width="24" Height="24">
+                            <Path Data="{DynamicResource IconNewWindow}" Stroke="{DynamicResource AccentBrush}" StrokeThickness="1.9" StrokeLineCap="Round" StrokeJoin="Round" />
+                          </Canvas>
                         </Viewbox>
-                        <TextBlock Grid.Column="1" Text="新建窗口" FontSize="12.5" Foreground="{DynamicResource TextBrush}" VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="1" Text="新建窗口" FontSize="11.5" LineHeight="15" VerticalAlignment="Center" />
                         <TextBlock Grid.Column="2"
-                                   Text="{Binding NewWindowShortcutText, RelativeSource={RelativeSource AncestorType=views:FileManagerView}}"
+                                   x:Name="NewWindowShortcutLabel"
                                    FontFamily="SF Mono, Menlo, Consolas, monospace"
-                                   FontSize="11"
+                                   FontSize="10"
+                                   LineHeight="15"
                                    Foreground="{DynamicResource MutedBrush}"
-                                   Margin="18,0,0,0"
+                                   Margin="12,0,0,0"
                                    VerticalAlignment="Center" />
                       </Grid>
                     </Button>
@@ -322,14 +336,9 @@
                    Classes="file-list"
                    DoubleTapped="OnFileDoubleTapped"
                    KeyDown="OnFileListKeyDown"
+                   ContextRequested="OnFileAreaContextRequested"
                    ItemsSource="{Binding DisplayFiles, RelativeSource={RelativeSource AncestorType=views:FileManagerView}}"
                    SelectedItem="{Binding SelectedFile, RelativeSource={RelativeSource AncestorType=views:FileManagerView}, Mode=TwoWay}">
-            <ListBox.ContextMenu>
-              <ContextMenu>
-                <MenuItem Header="重命名（Enter）" Click="OnRenameSelectedContextClick" />
-                <MenuItem Header="下载到宿主机（~/Downloads）" Click="OnDownloadSelectedContextClick" />
-              </ContextMenu>
-            </ListBox.ContextMenu>
             <ListBox.ItemTemplate>
               <DataTemplate x:DataType="models:RemoteFileEntry">
                 <StackPanel Orientation="Horizontal" Opacity="{Binding ItemOpacity}">
@@ -372,6 +381,38 @@
                       <Viewbox Width="16" Height="16" IsVisible="{Binding IsDocument}" VerticalAlignment="Center">
                         <Path Data="{DynamicResource IconFileDoc}" Stroke="{DynamicResource DocIconBrush}" StrokeThickness="1.8" StrokeLineCap="Round" StrokeJoin="Round" />
                       </Viewbox>
+
+                      <!-- 左下角软链接 / 硬链接角标 -->
+                      <Border IsVisible="{Binding IsSymbolicLink}"
+                              Width="9" Height="9"
+                              HorizontalAlignment="Left" VerticalAlignment="Bottom"
+                              Margin="-1,0,0,-1"
+                              CornerRadius="2.5"
+                              Background="{DynamicResource SurfaceBrush}"
+                              BorderBrush="{DynamicResource BorderBrushToken}"
+                              BorderThickness="0.8"
+                              ToolTip.Tip="软链接（符号链接）">
+                        <Viewbox Width="7" Height="7" HorizontalAlignment="Center" VerticalAlignment="Center">
+                          <Canvas Width="24" Height="24">
+                            <Path Data="{DynamicResource IconSymlinkBadge}" Stroke="{DynamicResource AccentBrush}" StrokeThickness="2.8" StrokeLineCap="Round" StrokeJoin="Round" />
+                          </Canvas>
+                        </Viewbox>
+                      </Border>
+                      <Border IsVisible="{Binding IsHardLink}"
+                              Width="9" Height="9"
+                              HorizontalAlignment="Left" VerticalAlignment="Bottom"
+                              Margin="-1,0,0,-1"
+                              CornerRadius="2.5"
+                              Background="{DynamicResource SurfaceBrush}"
+                              BorderBrush="{DynamicResource BorderBrushToken}"
+                              BorderThickness="0.8"
+                              ToolTip.Tip="硬链接">
+                        <Viewbox Width="7" Height="7" HorizontalAlignment="Center" VerticalAlignment="Center">
+                          <Canvas Width="24" Height="24">
+                            <Path Data="{DynamicResource IconHardlinkBadge}" Stroke="{DynamicResource WarningBrush}" StrokeThickness="2.6" StrokeLineCap="Round" StrokeJoin="Round" />
+                          </Canvas>
+                        </Viewbox>
+                      </Border>
                     </Grid>
 
                     <Grid Grid.Column="1" VerticalAlignment="Center" Margin="0,0,8,0">
@@ -446,15 +487,10 @@
                  Classes="file-grid"
                  DoubleTapped="OnFileDoubleTapped"
                  KeyDown="OnFileListKeyDown"
+                 ContextRequested="OnFileAreaContextRequested"
                  IsVisible="{Binding IsGridView, RelativeSource={RelativeSource AncestorType=views:FileManagerView}}"
                  ItemsSource="{Binding DisplayFiles, RelativeSource={RelativeSource AncestorType=views:FileManagerView}}"
                  SelectedItem="{Binding SelectedFile, RelativeSource={RelativeSource AncestorType=views:FileManagerView}, Mode=TwoWay}">
-          <ListBox.ContextMenu>
-            <ContextMenu>
-              <MenuItem Header="重命名（Enter）" Click="OnRenameSelectedContextClick" />
-              <MenuItem Header="下载到宿主机（~/Downloads）" Click="OnDownloadSelectedContextClick" />
-            </ContextMenu>
-          </ListBox.ContextMenu>
           <ListBox.ItemsPanel>
             <ItemsPanelTemplate>
               <WrapPanel Orientation="Horizontal" />
@@ -498,6 +534,38 @@
                     <Viewbox Width="36" Height="36" IsVisible="{Binding IsDocument}">
                       <Path Data="{DynamicResource IconFileDoc}" Stroke="{DynamicResource DocIconBrush}" StrokeThickness="1.6" StrokeLineCap="Round" StrokeJoin="Round" />
                     </Viewbox>
+
+                    <!-- 左下角软链接 / 硬链接快捷方式角标 -->
+                    <Border IsVisible="{Binding IsSymbolicLink}"
+                            Width="16" Height="16"
+                            HorizontalAlignment="Left"
+                            VerticalAlignment="Bottom"
+                            Background="{DynamicResource SurfaceBrush}"
+                            BorderBrush="{DynamicResource BorderBrushToken}"
+                            BorderThickness="1"
+                            CornerRadius="4"
+                            ToolTip.Tip="软链接（符号链接）">
+                      <Viewbox Width="11" Height="11" HorizontalAlignment="Center" VerticalAlignment="Center">
+                        <Canvas Width="24" Height="24">
+                          <Path Data="{DynamicResource IconSymlinkBadge}" Stroke="{DynamicResource AccentBrush}" StrokeThickness="2.4" StrokeLineCap="Round" StrokeJoin="Round" />
+                        </Canvas>
+                      </Viewbox>
+                    </Border>
+                    <Border IsVisible="{Binding IsHardLink}"
+                            Width="16" Height="16"
+                            HorizontalAlignment="Left"
+                            VerticalAlignment="Bottom"
+                            Background="{DynamicResource SurfaceBrush}"
+                            BorderBrush="{DynamicResource BorderBrushToken}"
+                            BorderThickness="1"
+                            CornerRadius="4"
+                            ToolTip.Tip="硬链接">
+                      <Viewbox Width="11" Height="11" HorizontalAlignment="Center" VerticalAlignment="Center">
+                        <Canvas Width="24" Height="24">
+                          <Path Data="{DynamicResource IconHardlinkBadge}" Stroke="{DynamicResource WarningBrush}" StrokeThickness="2.3" StrokeLineCap="Round" StrokeJoin="Round" />
+                        </Canvas>
+                      </Viewbox>
+                    </Border>
 
                     <!-- 右下角短扩展名角标（如 PNG / PROTO / JSON / PDF） -->
                     <Border IsVisible="{Binding HasExtensionBadge}"

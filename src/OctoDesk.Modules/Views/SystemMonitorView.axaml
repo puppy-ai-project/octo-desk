@@ -34,7 +34,7 @@
             <TextBlock Text="内存使用（/proc/meminfo）" FontSize="11.5" Foreground="{DynamicResource MutedBrush}" />
             <TextBlock Text="{Binding MemorySummary, RelativeSource={RelativeSource AncestorType=views:SystemMonitorView}}" FontSize="22" FontWeight="SemiBold" FontFamily="SF Mono, Menlo, Consolas, monospace" />
             <TextBlock Text="{Binding Metrics.MemoryDetail, RelativeSource={RelativeSource AncestorType=views:SystemMonitorView}, FallbackValue=未知}" FontSize="11" Foreground="{DynamicResource MutedBrush}" />
-            <ProgressBar Value="{Binding Metrics.MemoryPercent, RelativeSource={RelativeSource AncestorType=views:SystemMonitorView}, FallbackValue=0, TargetNullValue=0}" Minimum="0" Maximum="100" Height="5" Foreground="{DynamicResource SuccessBrush}" />
+            <ProgressBar Value="{Binding Metrics.MemoryPercent, RelativeSource={RelativeSource AncestorType=views:SystemMonitorView}, FallbackValue=0, TargetNullValue=0}" Minimum="0" Maximum="100" Height="5" Foreground="{DynamicResource MetricMemoryBrush}" />
           </StackPanel>
         </Border>
 

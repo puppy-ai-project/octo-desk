@@ -91,6 +91,9 @@ public sealed partial class VirtualWindowViewModel : ObservableObject
     [ObservableProperty]
     private string? _fileManagerMessage;
 
+    [ObservableProperty]
+    private bool _isInlineRenaming;
+
     public ObservableCollection<PathBreadcrumbSegment> Breadcrumbs { get; }
 
     public bool CanGoBack => _historyIndex > 0;
