@@ -82,7 +82,7 @@
       </ScrollViewer>
     </Border>
 
-    <!-- 右侧内容区：极简 Finder 工具栏 + 列表/网格双视图 + 真实底部路径栏 -->
+    <!-- 右侧内容区：极简 Finder 工具栏 + 列表/网格双视图（支持拖拽） + 真实底部路径栏 -->
     <Grid Grid.Column="1" RowDefinitions="40,*,28" Background="{DynamicResource SurfaceBrush}">
       <!-- 顶部工具栏 -->
       <Border Grid.Row="0"
@@ -189,8 +189,11 @@
         </Grid>
       </Border>
 
-      <!-- 视图区域：列表视图 / 网格视图 + 空态/状态提示 -->
-      <Grid Grid.Row="1">
+      <!-- 视图区域：列表视图 / 网格视图 + 宿主机文件/目录拖拽热区 -->
+      <Grid Grid.Row="1"
+            x:Name="DropTargetGrid"
+            DragDrop.AllowDrop="True"
+            Background="Transparent">
         <!-- 1. 列表视图 -->
         <Grid RowDefinitions="30,*"
               IsVisible="{Binding IsListView, RelativeSource={RelativeSource AncestorType=views:FileManagerView}}">
@@ -209,10 +212,16 @@
           </Border>
 
           <ListBox Grid.Row="1"
+                   x:Name="FileListBox"
                    Classes="file-list"
                    DoubleTapped="OnFileDoubleTapped"
                    ItemsSource="{Binding DisplayFiles, RelativeSource={RelativeSource AncestorType=views:FileManagerView}}"
                    SelectedItem="{Binding SelectedFile, RelativeSource={RelativeSource AncestorType=views:FileManagerView}, Mode=TwoWay}">
+            <ListBox.ContextMenu>
+              <ContextMenu>
+                <MenuItem Header="下载到宿主机（~/Downloads）" Click="OnDownloadSelectedContextClick" />
+              </ContextMenu>
+            </ListBox.ContextMenu>
             <ListBox.ItemTemplate>
               <DataTemplate x:DataType="models:RemoteFileEntry">
                 <Grid ColumnDefinitions="*,78,136,96,56" Opacity="{Binding ItemOpacity}">
@@ -247,11 +256,17 @@
         </Grid>
 
         <!-- 2. 网格/图标视图 -->
-        <ListBox Classes="file-grid"
+        <ListBox x:Name="FileGridBox"
+                 Classes="file-grid"
                  DoubleTapped="OnFileDoubleTapped"
                  IsVisible="{Binding IsGridView, RelativeSource={RelativeSource AncestorType=views:FileManagerView}}"
                  ItemsSource="{Binding DisplayFiles, RelativeSource={RelativeSource AncestorType=views:FileManagerView}}"
                  SelectedItem="{Binding SelectedFile, RelativeSource={RelativeSource AncestorType=views:FileManagerView}, Mode=TwoWay}">
+          <ListBox.ContextMenu>
+            <ContextMenu>
+              <MenuItem Header="下载到宿主机（~/Downloads）" Click="OnDownloadSelectedContextClick" />
+            </ContextMenu>
+          </ListBox.ContextMenu>
           <ListBox.ItemsPanel>
             <ItemsPanelTemplate>
               <WrapPanel Orientation="Horizontal" />
@@ -297,6 +312,27 @@
                    VerticalAlignment="Center"
                    FontSize="12.5"
                    Foreground="{DynamicResource MutedBrush}" />
+
+        <!-- 宿主机拖拽悬停反馈层 -->
+        <Border x:Name="DropOverlay"
+                IsVisible="False"
+                IsHitTestVisible="False"
+                Margin="10"
+                CornerRadius="10"
+                Background="{DynamicResource AccentSoftBrush}"
+                BorderBrush="{DynamicResource AccentBrush}"
+                BorderThickness="1.5">
+          <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="6">
+            <Viewbox Width="28" Height="28" HorizontalAlignment="Center">
+              <Path Data="{DynamicResource IconTransfer}" Stroke="{DynamicResource AccentBrush}" StrokeThickness="1.9" StrokeLineCap="Round" StrokeJoin="Round" />
+            </Viewbox>
+            <TextBlock Text="松开鼠标上传文件或目录到当前服务器目录"
+                       FontSize="13"
+                       FontWeight="SemiBold"
+                       Foreground="{DynamicResource AccentBrush}"
+                       HorizontalAlignment="Center" />
+          </StackPanel>
+        </Border>
       </Grid>
 
       <!-- 真实底部 Finder 路径栏（动态绑定真实目录层级，支持点击跳转） -->

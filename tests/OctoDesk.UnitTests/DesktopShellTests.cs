@@ -94,6 +94,39 @@ public sealed class DesktopShellTests
             return Task.FromResult(new OperationResult<string>(Guid.NewGuid(), OperationStatus.Ok, 0, "/home/ubuntu/.octoDeskSSH/setting.json", null, 3));
         }
 
+        public async Task<OperationResult<int>> UploadLocalPathAsync(
+            Guid sessionId,
+            Guid taskId,
+            string localPath,
+            string remoteDestinationDirectory,
+            IProgress<UploadProgressReport>? progress,
+            CancellationToken cancellationToken)
+        {
+            progress?.Report(new UploadProgressReport(taskId, "传输中", 512 * 1024, 1024 * 1024, 2 * 1024 * 1024, 0, 1, Path.GetFileName(localPath)));
+            await Task.Delay(30, cancellationToken);
+            progress?.Report(new UploadProgressReport(taskId, "已完成", 1024 * 1024, 1024 * 1024, 2 * 1024 * 1024, 1, 1, Path.GetFileName(localPath)));
+            return new OperationResult<int>(Guid.NewGuid(), OperationStatus.Ok, 0, 1, null, 30);
+        }
+
+        public async Task<OperationResult<int>> DownloadRemotePathAsync(
+            Guid sessionId,
+            Guid taskId,
+            string remoteSourcePath,
+            bool isDirectory,
+            string localDestinationDirectory,
+            IProgress<UploadProgressReport>? progress,
+            CancellationToken cancellationToken,
+            string? preferredLocalName = null)
+        {
+            var itemName = !string.IsNullOrWhiteSpace(preferredLocalName)
+                ? preferredLocalName
+                : Path.GetFileName(remoteSourcePath.TrimEnd('/'));
+            progress?.Report(new UploadProgressReport(taskId, "下载中", 512 * 1024, 1024 * 1024, 4 * 1024 * 1024, 0, 1, itemName));
+            await Task.Delay(20, cancellationToken);
+            progress?.Report(new UploadProgressReport(taskId, "已完成", 1024 * 1024, 1024 * 1024, 4 * 1024 * 1024, 1, 1, itemName));
+            return new OperationResult<int>(Guid.NewGuid(), OperationStatus.Ok, 0, 1, null, 20);
+        }
+
         public Task DisconnectAsync(Guid sessionId, CancellationToken cancellationToken) => Task.CompletedTask;
     }
 
@@ -226,5 +259,130 @@ public sealed class DesktopShellTests
 
         Assert.True(vm.IsTestConnectionSuccess);
         Assert.Contains("SHA256:TestFingerprint123", vm.TestConnectionFingerprint);
+    }
+
+    [Fact]
+    public void UploadTransferItem_ShouldCalculateProgressSpeedAndCancelCleanly()
+    {
+        var item = new UploadTransferItem(Guid.NewGuid(), Guid.NewGuid(), "生产节点", "archive.tar.gz", "/var/www", false);
+        item.ApplyProgress(new UploadProgressReport(item.TaskId, "传输中", 5 * 1024 * 1024, 10 * 1024 * 1024, 2.5 * 1024 * 1024, 0, 1, "archive.tar.gz"));
+
+        Assert.Equal(50.0, item.ProgressPercent, 1);
+        Assert.Contains("2.5 MB/s", item.SpeedText);
+        Assert.Contains("5 MB / 10 MB", item.BytesText);
+        Assert.True(item.IsActive);
+
+        item.MarkCancelled();
+        Assert.False(item.IsActive);
+        Assert.Equal("已取消", item.StatusText);
+        Assert.Equal("—", item.SpeedText);
+    }
+
+    [Fact]
+    public async Task DownloadRemoteEntry_AndOpenTransferTarget_ShouldTrackSourceDestinationAndHighlightFile()
+    {
+        var host = new HostProfile(
+            Guid.NewGuid(),
+            "生产 API 01",
+            "10.0.0.10",
+            22,
+            "ubuntu",
+            ServerEnvironment.Production,
+            "默认分组",
+            "Ubuntu 24.04",
+            false,
+            AuthType.Password,
+            CredentialRef: "host:test");
+
+        var sshStub = new StubSshSessionManager();
+        var hostService = new HostManagementService(new InMemoryHostRepository(host), new NoopCredentialStore());
+        using var vm = new DesktopShellViewModel(sshStub, hostService);
+        await vm.LoadSavedHostsAsync();
+        await vm.ConnectActiveWorkspaceAsync(CancellationToken.None);
+        await vm.TrustHostKeyAndConnectAsync(CancellationToken.None);
+
+        var entry = vm.ActiveWorkspace!.Files[0];
+        vm.DownloadRemoteEntry(entry);
+
+        Assert.Single(vm.Transfers);
+        var downloadTask = vm.Transfers[0];
+        Assert.True(downloadTask.IsDownload);
+        Assert.Equal("生产 API 01", downloadTask.SourceHostName);
+        Assert.Equal("/home/ubuntu/app", downloadTask.SourcePath);
+        Assert.Equal("宿主机", downloadTask.DestinationHostName);
+        Assert.EndsWith("app", downloadTask.DestinationPath, StringComparison.Ordinal);
+        Assert.True(vm.ShowDesktopTransferOverlay);
+
+        // 等待异步下载完成
+        await Task.Delay(120);
+        Assert.True(downloadTask.IsCompleted);
+
+        // 验证已完成上传任务点击「打开目录」后能自动高亮目标文件
+        var uploadItem = new UploadTransferItem(
+            Guid.NewGuid(),
+            vm.ActiveWorkspace.WorkspaceId,
+            vm.ActiveWorkspace.Name,
+            "app",
+            "/home/ubuntu",
+            true,
+            TransferDirection.UploadToServer,
+            "宿主机",
+            "/tmp/app");
+        uploadItem.MarkCompleted(1);
+
+        await vm.OpenTransferTargetAsync(uploadItem);
+        Assert.NotNull(vm.SelectedFile);
+        Assert.Equal("app", vm.SelectedFile!.Name);
+    }
+
+    [Fact]
+    public void FileNameConflictResolver_ShouldPreserveExtensionsAndAvoidOverwriting()
+    {
+        var existing = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "report.pdf",
+            "report (1).pdf",
+            "backup.tar.gz",
+            ".bashrc",
+            ".env.local",
+            "docs"
+        };
+
+        Assert.Equal("report (2).pdf", FileNameConflictResolver.ResolveUniqueName("report.pdf", false, existing.Contains));
+        Assert.Equal("backup (1).tar.gz", FileNameConflictResolver.ResolveUniqueName("backup.tar.gz", false, existing.Contains));
+        Assert.Equal(".bashrc (1)", FileNameConflictResolver.ResolveUniqueName(".bashrc", false, existing.Contains));
+        Assert.Equal(".env (1).local", FileNameConflictResolver.ResolveUniqueName(".env.local", false, existing.Contains));
+        Assert.Equal("docs (1)", FileNameConflictResolver.ResolveUniqueName("docs", true, existing.Contains));
+        Assert.Equal("fresh.txt", FileNameConflictResolver.ResolveUniqueName("fresh.txt", false, existing.Contains));
+    }
+
+    [Fact]
+    public void UploadTransferItem_ApplyProgress_ShouldUpdateResolvedNameAndDestinationPath()
+    {
+        var item = new UploadTransferItem(
+            Guid.NewGuid(),
+            Guid.NewGuid(),
+            "宿主机",
+            "report.pdf",
+            "/Users/test/Downloads/report.pdf",
+            false,
+            TransferDirection.DownloadToLocal,
+            "生产节点",
+            "/var/log/report.pdf");
+
+        item.ApplyProgress(new UploadProgressReport(
+            item.TaskId,
+            "下载中",
+            512,
+            1024,
+            1024,
+            0,
+            1,
+            "report (1).pdf",
+            ResolvedItemName: "report (1).pdf",
+            ResolvedDestinationPath: "/Users/test/Downloads/report (1).pdf"));
+
+        Assert.Equal("report (1).pdf", item.ItemName);
+        Assert.Equal("/Users/test/Downloads/report (1).pdf", item.DestinationPath);
     }
 }

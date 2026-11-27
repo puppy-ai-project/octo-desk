@@ -21,6 +21,7 @@ public sealed partial class WorkspaceTabViewModel : ObservableObject
         Files = [];
         Services = [];
         Breadcrumbs = [];
+        Uploads = [];
     }
 
     public Guid WorkspaceId { get; }
@@ -52,6 +53,11 @@ public sealed partial class WorkspaceTabViewModel : ObservableObject
 
     public ObservableCollection<RemoteServiceEntry> Services { get; }
     public ObservableCollection<PathBreadcrumbSegment> Breadcrumbs { get; }
+    public ObservableCollection<UploadTransferItem> Uploads { get; }
+
+    public bool HasUploads => Uploads.Count > 0;
+
+    public void NotifyUploadsChanged() => OnPropertyChanged(nameof(HasUploads));
 
     [ObservableProperty]
     private string _osSummary;

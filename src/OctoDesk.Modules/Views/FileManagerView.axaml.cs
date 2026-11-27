@@ -5,7 +5,10 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Platform.Storage;
+using Avalonia.VisualTree;
 using OctoDesk.Core.Models;
+using OctoDesk.Modules.Services;
 
 namespace OctoDesk.Modules.Views;
 
@@ -62,16 +65,40 @@ public partial class FileManagerView : UserControl
     public static readonly StyledProperty<ICommand?> SettingsChangedCommandProperty =
         AvaloniaProperty.Register<FileManagerView, ICommand?>(nameof(SettingsChangedCommand));
 
+    public static readonly StyledProperty<ICommand?> UploadLocalPathsCommandProperty =
+        AvaloniaProperty.Register<FileManagerView, ICommand?>(nameof(UploadLocalPathsCommand));
+
+    public static readonly StyledProperty<ICommand?> DownloadRemoteEntryCommandProperty =
+        AvaloniaProperty.Register<FileManagerView, ICommand?>(nameof(DownloadRemoteEntryCommand));
+
+    public static readonly StyledProperty<Func<RemoteFileEntry, string, string?, Task<bool>>?> DownloadToDestinationHandlerProperty =
+        AvaloniaProperty.Register<FileManagerView, Func<RemoteFileEntry, string, string?, Task<bool>>?>(nameof(DownloadToDestinationHandler));
+
+    public static readonly StyledProperty<bool> IsRemoteDragActiveProperty =
+        AvaloniaProperty.Register<FileManagerView, bool>(nameof(IsRemoteDragActive), false);
+
     public static readonly DirectProperty<FileManagerView, IReadOnlyList<RemoteFileEntry>> DisplayFilesProperty =
         AvaloniaProperty.RegisterDirect<FileManagerView, IReadOnlyList<RemoteFileEntry>>(
             nameof(DisplayFiles),
             o => o.DisplayFiles);
 
     private IReadOnlyList<RemoteFileEntry> _displayFiles = [];
+    private RemoteFileEntry? _dragCandidateEntry;
+    private Point _dragStartPoint;
+    private bool _isDraggingRemoteEntry;
 
     public FileManagerView()
     {
         InitializeComponent();
+        DropTargetGrid.AddHandler(DragDrop.DragEnterEvent, OnDragEnter);
+        DropTargetGrid.AddHandler(DragDrop.DragOverEvent, OnDragOver);
+        DropTargetGrid.AddHandler(DragDrop.DragLeaveEvent, OnDragLeave);
+        DropTargetGrid.AddHandler(DragDrop.DropEvent, OnDrop);
+
+        DropTargetGrid.AddHandler(PointerPressedEvent, OnFileAreaPointerPressed, RoutingStrategies.Tunnel);
+        DropTargetGrid.AddHandler(PointerMovedEvent, OnFileAreaPointerMoved, RoutingStrategies.Tunnel);
+        DropTargetGrid.AddHandler(PointerReleasedEvent, OnFileAreaPointerReleased, RoutingStrategies.Tunnel);
+        DropTargetGrid.AddHandler(PointerCaptureLostEvent, OnFileAreaPointerCaptureLost, RoutingStrategies.Tunnel);
     }
 
     public IReadOnlyList<RemoteFileEntry> DisplayFiles
@@ -94,6 +121,10 @@ public partial class FileManagerView : UserControl
     public ICommand? RefreshCommand { get => GetValue(RefreshCommandProperty); set => SetValue(RefreshCommandProperty, value); }
     public ICommand? OpenEntryCommand { get => GetValue(OpenEntryCommandProperty); set => SetValue(OpenEntryCommandProperty, value); }
     public ICommand? SettingsChangedCommand { get => GetValue(SettingsChangedCommandProperty); set => SetValue(SettingsChangedCommandProperty, value); }
+    public ICommand? UploadLocalPathsCommand { get => GetValue(UploadLocalPathsCommandProperty); set => SetValue(UploadLocalPathsCommandProperty, value); }
+    public ICommand? DownloadRemoteEntryCommand { get => GetValue(DownloadRemoteEntryCommandProperty); set => SetValue(DownloadRemoteEntryCommandProperty, value); }
+    public Func<RemoteFileEntry, string, string?, Task<bool>>? DownloadToDestinationHandler { get => GetValue(DownloadToDestinationHandlerProperty); set => SetValue(DownloadToDestinationHandlerProperty, value); }
+    public bool IsRemoteDragActive { get => GetValue(IsRemoteDragActiveProperty); set => SetValue(IsRemoteDragActiveProperty, value); }
 
     public bool ShowHiddenFiles
     {
@@ -136,6 +167,17 @@ public partial class FileManagerView : UserControl
         {
             SetValue(IsListViewProperty, !IsGridView);
             SyncViewModeButtons();
+        }
+        else if (change.Property == SelectedFileProperty && SelectedFile is not null)
+        {
+            if (IsListView)
+            {
+                FileListBox?.ScrollIntoView(SelectedFile);
+            }
+            else
+            {
+                FileGridBox?.ScrollIntoView(SelectedFile);
+            }
         }
     }
 
@@ -194,4 +236,159 @@ public partial class FileManagerView : UserControl
             OpenEntryCommand.Execute(SelectedFile);
         }
     }
+
+    private void OnDownloadSelectedContextClick(object? sender, RoutedEventArgs e)
+    {
+        if (SelectedFile is not null && DownloadRemoteEntryCommand?.CanExecute(SelectedFile) == true)
+        {
+            DownloadRemoteEntryCommand.Execute(SelectedFile);
+        }
+    }
+
+    private void OnFileAreaPointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
+        if (e.ClickCount >= 2) return;
+
+        var listBoxItem = (e.Source as Visual)?.FindAncestorOfType<ListBoxItem>();
+        if (listBoxItem?.DataContext is RemoteFileEntry entry)
+        {
+            _dragCandidateEntry = entry;
+            _dragStartPoint = e.GetPosition(this);
+            _isDraggingRemoteEntry = false;
+        }
+        else
+        {
+            _dragCandidateEntry = null;
+            _isDraggingRemoteEntry = false;
+        }
+    }
+
+    private void OnFileAreaPointerMoved(object? sender, PointerEventArgs e)
+    {
+        if (_dragCandidateEntry is null) return;
+        if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
+        {
+            ResetRemoteDragState(e.Pointer);
+            return;
+        }
+
+        if (!_isDraggingRemoteEntry)
+        {
+            var current = e.GetPosition(this);
+            var dx = current.X - _dragStartPoint.X;
+            var dy = current.Y - _dragStartPoint.Y;
+            if ((dx * dx) + (dy * dy) >= 36)
+            {
+                var entry = _dragCandidateEntry;
+
+                // macOS 优先启动系统原生 NSFilePromiseProvider 拖拽会话：
+                // 鼠标旁实时跟随显示文件/目录图标与名称，松手直接落盘到 Finder/桌面目标目录
+                if (OperatingSystem.IsMacOS() && DownloadToDestinationHandler is { } downloadHandler)
+                {
+                    ResetRemoteDragState(e.Pointer);
+                    var started = MacNativeFileDragService.TryBeginRemoteFileDrag(
+                        this,
+                        entry,
+                        (destDir, destName) => downloadHandler(entry, destDir, destName));
+                    if (started)
+                    {
+                        e.Handled = true;
+                        return;
+                    }
+                }
+
+                _isDraggingRemoteEntry = true;
+                IsRemoteDragActive = true;
+                e.Pointer.Capture(DropTargetGrid);
+                Cursor = new Cursor(StandardCursorType.DragCopy);
+            }
+        }
+    }
+
+    private void OnFileAreaPointerReleased(object? sender, PointerReleasedEventArgs e)
+    {
+        if (_dragCandidateEntry is null) return;
+
+        var entry = _dragCandidateEntry;
+        var wasDragging = _isDraggingRemoteEntry;
+        var releasePos = e.GetPosition(this);
+        ResetRemoteDragState(e.Pointer);
+
+        if (!wasDragging) return;
+
+        // 拖出文件管理器边界（释放到桌面或宿主机区域）即触发下载到宿主机 ~/Downloads
+        var droppedOutsideFileManager =
+            releasePos.X < 0 ||
+            releasePos.Y < 0 ||
+            releasePos.X > Bounds.Width ||
+            releasePos.Y > Bounds.Height;
+
+        if (droppedOutsideFileManager && DownloadRemoteEntryCommand?.CanExecute(entry) == true)
+        {
+            DownloadRemoteEntryCommand.Execute(entry);
+        }
+    }
+
+    private void OnFileAreaPointerCaptureLost(object? sender, PointerCaptureLostEventArgs e)
+    {
+        ResetRemoteDragState(null);
+    }
+
+    private void ResetRemoteDragState(IPointer? pointer)
+    {
+        _dragCandidateEntry = null;
+        _isDraggingRemoteEntry = false;
+        IsRemoteDragActive = false;
+        Cursor = Cursor.Default;
+        if (pointer is not null && ReferenceEquals(pointer.Captured, DropTargetGrid))
+        {
+            pointer.Capture(null);
+        }
+    }
+
+    private void OnDragEnter(object? sender, DragEventArgs e)
+    {
+        if (HasDroppedFiles(e))
+        {
+            e.DragEffects = DragDropEffects.Copy;
+            DropOverlay.IsVisible = true;
+        }
+        else
+        {
+            e.DragEffects = DragDropEffects.None;
+        }
+    }
+
+    private void OnDragOver(object? sender, DragEventArgs e)
+    {
+        e.DragEffects = HasDroppedFiles(e) ? DragDropEffects.Copy : DragDropEffects.None;
+    }
+
+    private void OnDragLeave(object? sender, DragEventArgs e)
+    {
+        DropOverlay.IsVisible = false;
+    }
+
+    private void OnDrop(object? sender, DragEventArgs e)
+    {
+        DropOverlay.IsVisible = false;
+        var items = e.Data.GetFiles();
+        if (items is null) return;
+
+        var paths = items
+            .Select(item => item.TryGetLocalPath())
+            .Where(path => !string.IsNullOrWhiteSpace(path))
+            .Cast<string>()
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+
+        if (paths.Length > 0 && UploadLocalPathsCommand?.CanExecute(paths) == true)
+        {
+            UploadLocalPathsCommand.Execute(paths);
+        }
+    }
+
+    private static bool HasDroppedFiles(DragEventArgs e)
+        => e.Data.Contains(DataFormats.Files);
 }

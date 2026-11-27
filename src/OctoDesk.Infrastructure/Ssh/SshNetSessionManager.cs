@@ -30,6 +30,11 @@ public sealed partial class SshNetSessionManager : ISshSessionManager, IDisposab
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase
     };
     private const int MaxSettingsBytes = 64 * 1024;
+    private const int UploadChunkBytes = 64 * 1024;
+    private static readonly SemaphoreSlim GlobalTransferSlots = new(4, 4);
+    private static readonly object TargetReserveLock = new();
+    private static readonly HashSet<string> ReservedLocalTargets = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly HashSet<string> ReservedRemoteTargets = new(StringComparer.Ordinal);
 
     private readonly IHostRepository _hostRepository;
     private readonly ICredentialStore _credentialStore;
@@ -172,7 +177,7 @@ public sealed partial class SshNetSessionManager : ISshSessionManager, IDisposab
             stopwatch.Stop();
 
             var sessionId = Guid.NewGuid();
-            var session = new ActiveSshSession(sessionId, host, sshClient, sftpClient, osName, kernel);
+            var session = new ActiveSshSession(sessionId, host, sshClient, sftpClient, osName, kernel, secret, presentedFingerprint);
             _sessions[sessionId] = session;
 
             var connectData = new SessionConnectResult(
@@ -649,6 +654,656 @@ public sealed partial class SshNetSessionManager : ISshSessionManager, IDisposab
         return (configDir, settingsPath);
     }
 
+    public async Task<OperationResult<int>> UploadLocalPathAsync(
+        Guid sessionId,
+        Guid taskId,
+        string localPath,
+        string remoteDestinationDirectory,
+        IProgress<UploadProgressReport>? progress,
+        CancellationToken cancellationToken)
+    {
+        var requestId = Guid.NewGuid();
+        var stopwatch = Stopwatch.StartNew();
+
+        if (!_sessions.TryGetValue(sessionId, out var session))
+        {
+            return FailureResult<int>(requestId, OperationStatus.Failed, "会话不存在或已断开。", 0);
+        }
+
+        if (string.IsNullOrWhiteSpace(localPath) || (!File.Exists(localPath) && !Directory.Exists(localPath)))
+        {
+            return FailureResult<int>(requestId, OperationStatus.Failed, "本地源文件或目录不存在。", 0);
+        }
+
+        progress?.Report(new UploadProgressReport(taskId, "等待传输槽位…", 0, 0, 0, 0, 0, Path.GetFileName(localPath)));
+
+        var globalAcquired = false;
+        var hostAcquired = false;
+        string? reservedRemoteKey = null;
+        try
+        {
+            await GlobalTransferSlots.WaitAsync(cancellationToken).ConfigureAwait(false);
+            globalAcquired = true;
+            await session.TransferSlots.WaitAsync(cancellationToken).ConfigureAwait(false);
+            hostAcquired = true;
+
+            progress?.Report(new UploadProgressReport(taskId, "检查目标目录中…", 0, 0, 0, 0, 0, Path.GetFileName(localPath)));
+
+            var normalizedRemoteRoot = NormalizeUnixDirectory(remoteDestinationDirectory);
+            var isSourceDir = Directory.Exists(localPath);
+            var originalName = Path.GetFileName(localPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+            if (string.IsNullOrWhiteSpace(originalName)) originalName = "upload";
+
+            // 为本次传输创建独立 SFTP 连接，不阻塞该主机的目录浏览与其他并行传输
+            var auth = BuildAuthenticationMethod(session.Host.Username, session.Host.AuthType, session.Host.PrivateKeyPath, session.Secret);
+            var info = CreateConnectionInfo(session.Host.Address, session.Host.Port, session.Host.Username, auth);
+            using var transferSftp = new SftpClient(info) { KeepAliveInterval = DefaultKeepAlive };
+            transferSftp.HostKeyReceived += (_, args) =>
+            {
+                var fp = ComputeSha256Fingerprint(args.HostKey);
+                args.CanTrust = string.Equals(fp, session.TrustedFingerprint, StringComparison.Ordinal);
+            };
+
+            await transferSftp.ConnectAsync(cancellationToken).ConfigureAwait(false);
+
+            // 目标目录重名检测与自动防覆盖重命名（兼容并发同名上传）
+            var resolvedRootName = await Task.Run(() =>
+            {
+                lock (TargetReserveLock)
+                {
+                    var unique = FileNameConflictResolver.ResolveUniqueName(
+                        originalName,
+                        isSourceDir,
+                        candidate =>
+                        {
+                            var remoteCandidate = CombineUnixPath(normalizedRemoteRoot, candidate);
+                            var reserveKey = $"{session.SessionId:N}:{remoteCandidate}";
+                            return ReservedRemoteTargets.Contains(reserveKey) || transferSftp.Exists(remoteCandidate);
+                        });
+
+                    var finalRemote = CombineUnixPath(normalizedRemoteRoot, unique);
+                    reservedRemoteKey = $"{session.SessionId:N}:{finalRemote}";
+                    ReservedRemoteTargets.Add(reservedRemoteKey);
+                    return unique;
+                }
+            }, cancellationToken).ConfigureAwait(false);
+
+            progress?.Report(new UploadProgressReport(
+                taskId,
+                "扫描文件中…",
+                0,
+                0,
+                0,
+                0,
+                0,
+                resolvedRootName,
+                ResolvedItemName: resolvedRootName));
+
+            var plan = await Task.Run(() => BuildUploadPlan(localPath, normalizedRemoteRoot, resolvedRootName, cancellationToken), cancellationToken)
+                .ConfigureAwait(false);
+
+            var totalBytes = plan.Files.Sum(f => f.Length);
+            var totalFiles = plan.Files.Count;
+
+            await Task.Run(() =>
+            {
+                foreach (var dir in plan.Directories)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    EnsureRemoteDirectory(transferSftp, dir);
+                }
+            }, cancellationToken).ConfigureAwait(false);
+
+            long bytesDone = 0;
+            var completedFiles = 0;
+            var speedWatch = Stopwatch.StartNew();
+            var lastReportMs = 0L;
+            var lastSpeedSampleMs = 0L;
+            long lastSpeedSampleBytes = 0;
+            double currentSpeed = 0;
+
+            var buffer = new byte[UploadChunkBytes];
+
+            foreach (var item in plan.Files)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var tempPath = $"{item.RemotePath}.octodesk.tmp.{Guid.NewGuid():N}";
+                var committed = false;
+
+                try
+                {
+                    await using var sourceStream = new FileStream(
+                        item.LocalPath,
+                        FileMode.Open,
+                        FileAccess.Read,
+                        FileShare.ReadWrite,
+                        UploadChunkBytes,
+                        useAsync: true);
+
+                    await using var remoteStream = await Task.Run(
+                        () => transferSftp.Create(tempPath, UploadChunkBytes),
+                        cancellationToken).ConfigureAwait(false);
+
+                    long fileWritten = 0;
+                    while (true)
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        var read = await sourceStream.ReadAsync(buffer.AsMemory(0, buffer.Length), cancellationToken)
+                            .ConfigureAwait(false);
+                        if (read <= 0)
+                        {
+                            break;
+                        }
+
+                        await Task.Run(() => remoteStream.Write(buffer, 0, read), cancellationToken).ConfigureAwait(false);
+                        fileWritten += read;
+                        bytesDone += read;
+
+                        var elapsedMs = speedWatch.ElapsedMilliseconds;
+                        if (elapsedMs - lastReportMs >= 150)
+                        {
+                            var dtSec = (elapsedMs - lastSpeedSampleMs) / 1000.0;
+                            if (dtSec >= 0.25)
+                            {
+                                var instant = (bytesDone - lastSpeedSampleBytes) / dtSec;
+                                currentSpeed = currentSpeed <= 0 ? instant : (currentSpeed * 0.4 + instant * 0.6);
+                                lastSpeedSampleMs = elapsedMs;
+                                lastSpeedSampleBytes = bytesDone;
+                            }
+
+                            lastReportMs = elapsedMs;
+                            progress?.Report(new UploadProgressReport(
+                                taskId,
+                                "传输中",
+                                bytesDone,
+                                totalBytes,
+                                currentSpeed,
+                                completedFiles,
+                                totalFiles,
+                                item.DisplayName));
+                        }
+                    }
+
+                    await Task.Run(() => remoteStream.Flush(), cancellationToken).ConfigureAwait(false);
+                    await remoteStream.DisposeAsync().ConfigureAwait(false);
+
+                    // 校验已写入字节数后提交替换目标文件
+                    await Task.Run(() =>
+                    {
+                        var attrs = transferSftp.GetAttributes(tempPath);
+                        if (attrs.Size != fileWritten)
+                        {
+                            throw new IOException($"文件大小校验不一致：预期 {fileWritten} 字节，远端 {attrs.Size} 字节。");
+                        }
+
+                        if (transferSftp.Exists(item.RemotePath))
+                        {
+                            transferSftp.DeleteFile(item.RemotePath);
+                        }
+
+                        transferSftp.RenameFile(tempPath, item.RemotePath);
+                    }, cancellationToken).ConfigureAwait(false);
+
+                    committed = true;
+                    completedFiles++;
+                    progress?.Report(new UploadProgressReport(
+                        taskId,
+                        completedFiles == totalFiles ? "已完成" : "传输中",
+                        bytesDone,
+                        totalBytes,
+                        currentSpeed,
+                        completedFiles,
+                        totalFiles,
+                        item.DisplayName));
+                }
+                finally
+                {
+                    if (!committed)
+                    {
+                        // 取消或失败时清理本任务临时文件
+                        try
+                        {
+                            if (transferSftp.IsConnected && transferSftp.Exists(tempPath))
+                            {
+                                transferSftp.DeleteFile(tempPath);
+                            }
+                        }
+                        catch
+                        {
+                        }
+                    }
+                }
+            }
+
+            if (totalFiles == 0)
+            {
+                progress?.Report(new UploadProgressReport(taskId, "已完成（空目录）", 0, 0, 0, 0, 0, Path.GetFileName(localPath)));
+            }
+
+            stopwatch.Stop();
+            return new OperationResult<int>(requestId, OperationStatus.Ok, 0, completedFiles, null, stopwatch.ElapsedMilliseconds);
+        }
+        catch (OperationCanceledException)
+        {
+            stopwatch.Stop();
+            progress?.Report(new UploadProgressReport(taskId, "已取消", 0, 0, 0, 0, 0, Path.GetFileName(localPath)));
+            return FailureResult<int>(requestId, OperationStatus.Cancelled, "传输已取消（已清理临时文件）。", stopwatch.ElapsedMilliseconds);
+        }
+        catch (Exception ex)
+        {
+            stopwatch.Stop();
+            return FailureResult<int>(requestId, OperationStatus.Failed, $"上传失败：{ex.Message}", stopwatch.ElapsedMilliseconds);
+        }
+        finally
+        {
+            if (reservedRemoteKey is not null)
+            {
+                lock (TargetReserveLock)
+                {
+                    ReservedRemoteTargets.Remove(reservedRemoteKey);
+                }
+            }
+
+            if (hostAcquired) session.TransferSlots.Release();
+            if (globalAcquired) GlobalTransferSlots.Release();
+        }
+    }
+
+    private static (List<string> Directories, List<UploadFilePlan> Files) BuildUploadPlan(
+        string localPath,
+        string remoteRoot,
+        string resolvedRootName,
+        CancellationToken cancellationToken)
+    {
+        var dirs = new List<string>();
+        var files = new List<UploadFilePlan>();
+
+        var attr = File.GetAttributes(localPath);
+        if ((attr & FileAttributes.ReparsePoint) != 0)
+        {
+            return (dirs, files);
+        }
+
+        if (File.Exists(localPath))
+        {
+            var fi = new FileInfo(localPath);
+            var remoteFile = CombineUnixPath(remoteRoot, resolvedRootName);
+            files.Add(new UploadFilePlan(fi.FullName, remoteFile, resolvedRootName, fi.Length));
+            return (dirs, files);
+        }
+
+        var rootDirInfo = new DirectoryInfo(localPath);
+        var remoteBaseDir = CombineUnixPath(remoteRoot, resolvedRootName);
+        dirs.Add(remoteBaseDir);
+
+        var stack = new Stack<(DirectoryInfo LocalDir, string RemoteDir)>();
+        stack.Push((rootDirInfo, remoteBaseDir));
+
+        while (stack.Count > 0)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var (currentLocal, currentRemote) = stack.Pop();
+
+            foreach (var subDir in currentLocal.EnumerateDirectories())
+            {
+                if ((subDir.Attributes & FileAttributes.ReparsePoint) != 0)
+                {
+                    continue;
+                }
+
+                var subRemote = CombineUnixPath(currentRemote, subDir.Name);
+                dirs.Add(subRemote);
+                stack.Push((subDir, subRemote));
+            }
+
+            foreach (var file in currentLocal.EnumerateFiles())
+            {
+                if ((file.Attributes & FileAttributes.ReparsePoint) != 0)
+                {
+                    continue;
+                }
+
+                var remoteFile = CombineUnixPath(currentRemote, file.Name);
+                files.Add(new UploadFilePlan(file.FullName, remoteFile, file.Name, file.Length));
+            }
+        }
+
+        return (dirs, files);
+    }
+
+    private static void EnsureRemoteDirectory(SftpClient sftp, string remoteDir)
+    {
+        if (string.IsNullOrWhiteSpace(remoteDir) || remoteDir == "/") return;
+        if (sftp.Exists(remoteDir)) return;
+
+        var segments = remoteDir.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        var current = string.Empty;
+        foreach (var seg in segments)
+        {
+            current += "/" + seg;
+            if (!sftp.Exists(current))
+            {
+                sftp.CreateDirectory(current);
+            }
+        }
+    }
+
+    private static string NormalizeUnixDirectory(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return "/";
+        var normalized = path.Trim();
+        if (!normalized.StartsWith('/')) normalized = "/" + normalized;
+        return normalized.Length > 1 ? normalized.TrimEnd('/') : normalized;
+    }
+
+    private static string CombineUnixPath(string baseDir, string name)
+    {
+        var cleanName = name.Replace('\\', '/').Trim('/');
+        return baseDir == "/" ? $"/{cleanName}" : $"{baseDir}/{cleanName}";
+    }
+
+    private sealed record UploadFilePlan(string LocalPath, string RemotePath, string DisplayName, long Length);
+
+    public async Task<OperationResult<int>> DownloadRemotePathAsync(
+        Guid sessionId,
+        Guid taskId,
+        string remoteSourcePath,
+        bool isDirectory,
+        string localDestinationDirectory,
+        IProgress<UploadProgressReport>? progress,
+        CancellationToken cancellationToken,
+        string? preferredLocalName = null)
+    {
+        var requestId = Guid.NewGuid();
+        var stopwatch = Stopwatch.StartNew();
+
+        if (!_sessions.TryGetValue(sessionId, out var session))
+        {
+            return FailureResult<int>(requestId, OperationStatus.Failed, "会话不存在或已断开。", 0);
+        }
+
+        if (string.IsNullOrWhiteSpace(remoteSourcePath) || string.IsNullOrWhiteSpace(localDestinationDirectory))
+        {
+            return FailureResult<int>(requestId, OperationStatus.Failed, "下载源路径或目标目录无效。", 0);
+        }
+
+        var itemName = !string.IsNullOrWhiteSpace(preferredLocalName)
+            ? preferredLocalName
+            : (remoteSourcePath.TrimEnd('/').Split('/', StringSplitOptions.RemoveEmptyEntries).LastOrDefault() ?? "download");
+        progress?.Report(new UploadProgressReport(taskId, "等待传输槽位…", 0, 0, 0, 0, 0, itemName));
+
+        var globalAcquired = false;
+        var hostAcquired = false;
+        string? reservedLocalPath = null;
+        try
+        {
+            await GlobalTransferSlots.WaitAsync(cancellationToken).ConfigureAwait(false);
+            globalAcquired = true;
+            await session.TransferSlots.WaitAsync(cancellationToken).ConfigureAwait(false);
+            hostAcquired = true;
+
+            Directory.CreateDirectory(localDestinationDirectory);
+
+            // 目标目录重名检测与自动防覆盖重命名（兼容并发同名下载）
+            string resolvedRootName;
+            string resolvedLocalTargetPath;
+            lock (TargetReserveLock)
+            {
+                resolvedRootName = FileNameConflictResolver.ResolveUniqueName(
+                    itemName,
+                    isDirectory,
+                    candidate =>
+                    {
+                        var candidatePath = Path.Combine(localDestinationDirectory, candidate);
+                        return ReservedLocalTargets.Contains(candidatePath)
+                               || File.Exists(candidatePath)
+                               || Directory.Exists(candidatePath);
+                    });
+
+                resolvedLocalTargetPath = Path.Combine(localDestinationDirectory, resolvedRootName);
+                reservedLocalPath = resolvedLocalTargetPath;
+                ReservedLocalTargets.Add(reservedLocalPath);
+            }
+
+            progress?.Report(new UploadProgressReport(
+                taskId,
+                "扫描远端文件中…",
+                0,
+                0,
+                0,
+                0,
+                0,
+                resolvedRootName,
+                ResolvedItemName: resolvedRootName,
+                ResolvedDestinationPath: resolvedLocalTargetPath));
+
+            var auth = BuildAuthenticationMethod(session.Host.Username, session.Host.AuthType, session.Host.PrivateKeyPath, session.Secret);
+            var info = CreateConnectionInfo(session.Host.Address, session.Host.Port, session.Host.Username, auth);
+            using var transferSftp = new SftpClient(info) { KeepAliveInterval = DefaultKeepAlive };
+            transferSftp.HostKeyReceived += (_, args) =>
+            {
+                var fp = ComputeSha256Fingerprint(args.HostKey);
+                args.CanTrust = string.Equals(fp, session.TrustedFingerprint, StringComparison.Ordinal);
+            };
+
+            await transferSftp.ConnectAsync(cancellationToken).ConfigureAwait(false);
+
+            var plan = await Task.Run(
+                () => BuildDownloadPlan(transferSftp, remoteSourcePath, isDirectory, localDestinationDirectory, resolvedRootName, cancellationToken),
+                cancellationToken).ConfigureAwait(false);
+
+            foreach (var dir in plan.Directories)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                Directory.CreateDirectory(dir);
+            }
+
+            var totalBytes = plan.Files.Sum(f => f.Length);
+            var totalFiles = plan.Files.Count;
+            long bytesDone = 0;
+            var completedFiles = 0;
+            var speedWatch = Stopwatch.StartNew();
+            var lastReportMs = 0L;
+            var lastSpeedSampleMs = 0L;
+            long lastSpeedSampleBytes = 0;
+            double currentSpeed = 0;
+            var buffer = new byte[UploadChunkBytes];
+
+            foreach (var item in plan.Files)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var parentDir = Path.GetDirectoryName(item.LocalPath);
+                if (!string.IsNullOrEmpty(parentDir))
+                {
+                    Directory.CreateDirectory(parentDir);
+                }
+
+                var tempLocalPath = $"{item.LocalPath}.octodesk.tmp.{Guid.NewGuid():N}";
+                var committed = false;
+
+                try
+                {
+                    await using var remoteStream = await Task.Run(
+                        () => transferSftp.OpenRead(item.RemotePath),
+                        cancellationToken).ConfigureAwait(false);
+
+                    await using var localStream = new FileStream(
+                        tempLocalPath,
+                        FileMode.Create,
+                        FileAccess.Write,
+                        FileShare.None,
+                        UploadChunkBytes,
+                        useAsync: true);
+
+                    long fileWritten = 0;
+                    while (true)
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        var read = await Task.Run(
+                            () => remoteStream.Read(buffer, 0, buffer.Length),
+                            cancellationToken).ConfigureAwait(false);
+                        if (read <= 0)
+                        {
+                            break;
+                        }
+
+                        await localStream.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
+                        fileWritten += read;
+                        bytesDone += read;
+
+                        var elapsedMs = speedWatch.ElapsedMilliseconds;
+                        if (elapsedMs - lastReportMs >= 150)
+                        {
+                            var dtSec = (elapsedMs - lastSpeedSampleMs) / 1000.0;
+                            if (dtSec >= 0.25)
+                            {
+                                var instant = (bytesDone - lastSpeedSampleBytes) / dtSec;
+                                currentSpeed = currentSpeed <= 0 ? instant : (currentSpeed * 0.4 + instant * 0.6);
+                                lastSpeedSampleMs = elapsedMs;
+                                lastSpeedSampleBytes = bytesDone;
+                            }
+
+                            lastReportMs = elapsedMs;
+                            progress?.Report(new UploadProgressReport(
+                                taskId,
+                                "下载中",
+                                bytesDone,
+                                totalBytes,
+                                currentSpeed,
+                                completedFiles,
+                                totalFiles,
+                                item.DisplayName));
+                        }
+                    }
+
+                    await localStream.FlushAsync(cancellationToken).ConfigureAwait(false);
+                    await localStream.DisposeAsync().ConfigureAwait(false);
+
+                    var writtenInfo = new FileInfo(tempLocalPath);
+                    if (writtenInfo.Length != fileWritten)
+                    {
+                        throw new IOException($"本地写入校验不一致：预期 {fileWritten} 字节，实际 {writtenInfo.Length} 字节。");
+                    }
+
+                    File.Move(tempLocalPath, item.LocalPath, overwrite: true);
+                    committed = true;
+                    completedFiles++;
+
+                    progress?.Report(new UploadProgressReport(
+                        taskId,
+                        completedFiles == totalFiles ? "已完成" : "下载中",
+                        bytesDone,
+                        totalBytes,
+                        currentSpeed,
+                        completedFiles,
+                        totalFiles,
+                        item.DisplayName));
+                }
+                finally
+                {
+                    if (!committed)
+                    {
+                        try
+                        {
+                            if (File.Exists(tempLocalPath))
+                            {
+                                File.Delete(tempLocalPath);
+                            }
+                        }
+                        catch
+                        {
+                        }
+                    }
+                }
+            }
+
+            if (totalFiles == 0)
+            {
+                progress?.Report(new UploadProgressReport(taskId, "已完成（空目录）", 0, 0, 0, 0, 0, itemName));
+            }
+
+            stopwatch.Stop();
+            return new OperationResult<int>(requestId, OperationStatus.Ok, 0, completedFiles, null, stopwatch.ElapsedMilliseconds);
+        }
+        catch (OperationCanceledException)
+        {
+            stopwatch.Stop();
+            progress?.Report(new UploadProgressReport(taskId, "已取消", 0, 0, 0, 0, 0, itemName));
+            return FailureResult<int>(requestId, OperationStatus.Cancelled, "下载已取消（已清理临时文件）。", stopwatch.ElapsedMilliseconds);
+        }
+        catch (Exception ex)
+        {
+            stopwatch.Stop();
+            return FailureResult<int>(requestId, OperationStatus.Failed, $"下载失败：{ex.Message}", stopwatch.ElapsedMilliseconds);
+        }
+        finally
+        {
+            if (reservedLocalPath is not null)
+            {
+                lock (TargetReserveLock)
+                {
+                    ReservedLocalTargets.Remove(reservedLocalPath);
+                }
+            }
+
+            if (hostAcquired) session.TransferSlots.Release();
+            if (globalAcquired) GlobalTransferSlots.Release();
+        }
+    }
+
+    private static (List<string> Directories, List<UploadFilePlan> Files) BuildDownloadPlan(
+        SftpClient sftp,
+        string remoteSourcePath,
+        bool isDirectory,
+        string localDestinationDirectory,
+        string resolvedRootName,
+        CancellationToken cancellationToken)
+    {
+        var dirs = new List<string>();
+        var files = new List<UploadFilePlan>();
+
+        var normalizedSource = NormalizeUnixDirectory(remoteSourcePath);
+
+        if (!isDirectory)
+        {
+            var attrs = sftp.GetAttributes(normalizedSource);
+            var localFile = Path.Combine(localDestinationDirectory, resolvedRootName);
+            files.Add(new UploadFilePlan(localFile, normalizedSource, resolvedRootName, attrs.Size));
+            return (dirs, files);
+        }
+
+        var localRootDir = Path.Combine(localDestinationDirectory, resolvedRootName);
+        dirs.Add(localRootDir);
+
+        var stack = new Stack<(string RemoteDir, string LocalDir)>();
+        stack.Push((normalizedSource, localRootDir));
+
+        while (stack.Count > 0)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var (currentRemote, currentLocal) = stack.Pop();
+
+            foreach (var entry in sftp.ListDirectory(currentRemote))
+            {
+                if (entry.Name is "." or "..") continue;
+                if (entry.IsSymbolicLink) continue;
+
+                var childLocal = Path.Combine(currentLocal, entry.Name);
+                if (entry.IsDirectory)
+                {
+                    dirs.Add(childLocal);
+                    stack.Push((entry.FullName, childLocal));
+                }
+                else if (entry.IsRegularFile)
+                {
+                    files.Add(new UploadFilePlan(childLocal, entry.FullName, entry.Name, entry.Length));
+                }
+            }
+        }
+
+        return (dirs, files);
+    }
+
     public Task DisconnectAsync(Guid sessionId, CancellationToken cancellationToken)
     {
         if (_sessions.TryRemove(sessionId, out var session))
@@ -985,7 +1640,9 @@ public sealed partial class SshNetSessionManager : ISshSessionManager, IDisposab
             SshClient sshClient,
             SftpClient? sftpClient,
             string osPrettyName,
-            string kernelRelease)
+            string kernelRelease,
+            string? secret,
+            string? trustedFingerprint)
         {
             SessionId = sessionId;
             Host = host;
@@ -993,6 +1650,8 @@ public sealed partial class SshNetSessionManager : ISshSessionManager, IDisposab
             SftpClient = sftpClient;
             OsPrettyName = osPrettyName;
             KernelRelease = kernelRelease;
+            Secret = secret;
+            TrustedFingerprint = trustedFingerprint;
         }
 
         public Guid SessionId { get; }
@@ -1001,8 +1660,11 @@ public sealed partial class SshNetSessionManager : ISshSessionManager, IDisposab
         public SftpClient? SftpClient { get; }
         public string OsPrettyName { get; }
         public string KernelRelease { get; }
+        public string? Secret { get; }
+        public string? TrustedFingerprint { get; }
         public SemaphoreSlim ExecLock { get; } = new(1, 1);
         public SemaphoreSlim SftpLock { get; } = new(1, 1);
+        public SemaphoreSlim TransferSlots { get; } = new(2, 2);
         public bool HasPreviousCpuSample { get; set; }
         public ulong PrevCpuTotal { get; set; }
         public ulong PrevCpuIdle { get; set; }
@@ -1013,6 +1675,7 @@ public sealed partial class SshNetSessionManager : ISshSessionManager, IDisposab
             try { SshClient.Dispose(); } catch { }
             ExecLock.Dispose();
             SftpLock.Dispose();
+            TransferSlots.Dispose();
         }
     }
 }

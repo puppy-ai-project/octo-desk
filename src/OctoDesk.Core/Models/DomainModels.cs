@@ -284,7 +284,7 @@ public sealed record RemoteServiceEntry(
     string MemoryDisplay);
 
 /// <summary>
-/// 跨服务器传输任务模型（对齐技术方案 v2.1 第 14 节）。
+/// 跨服务器/本地上传传输任务模型（对齐技术方案 v2.1 第 14 节）。
 /// </summary>
 public sealed record TransferTaskItem(
     Guid TaskId,
@@ -296,3 +296,18 @@ public sealed record TransferTaskItem(
     string StatusText,
     string DetailText,
     bool IsCompleted);
+
+/// <summary>
+/// 实时上传进度回调快照（节流推送，严禁包含敏感信息）。
+/// </summary>
+public sealed record UploadProgressReport(
+    Guid TaskId,
+    string StateText,
+    long BytesTransferred,
+    long TotalBytes,
+    double BytesPerSecond,
+    int CompletedFiles,
+    int TotalFiles,
+    string? CurrentItemName,
+    string? ResolvedItemName = null,
+    string? ResolvedDestinationPath = null);

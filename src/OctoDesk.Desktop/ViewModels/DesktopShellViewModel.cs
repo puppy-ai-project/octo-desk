@@ -1,4 +1,7 @@
+using System.Collections.Concurrent;
 using System.Collections.ObjectModel;
+using System.Diagnostics;
+using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using OctoDesk.Application.Services;
@@ -15,6 +18,7 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
     private readonly ISshSessionManager _sshSessionManager;
     private readonly HostManagementService _hostManagementService;
     private readonly Dictionary<Guid, ObservableCollection<VirtualWindowViewModel>> _windowsByWorkspace = [];
+    private readonly ConcurrentDictionary<Guid, CancellationTokenSource> _uploadCtsMap = new();
     private CancellationTokenSource? _testConnectionCts;
     private CancellationTokenSource? _metricsLoopCts;
     private int _topZIndex = 30;
@@ -41,7 +45,7 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
     public ObservableCollection<WorkspaceTabViewModel> Workspaces { get; }
     public ObservableCollection<HostProfile> SavedHosts { get; }
     public ObservableCollection<VirtualWindowViewModel> ActiveWindows { get; private set; }
-    public ObservableCollection<TransferTaskItem> Transfers { get; }
+    public ObservableCollection<UploadTransferItem> Transfers { get; }
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasActiveWorkspace))]
@@ -55,6 +59,13 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
 
     [ObservableProperty]
     private bool _isTaskCenterOpen;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowDesktopTransferOverlay))]
+    private bool _isDesktopTransferDismissed;
+
+    [ObservableProperty]
+    private bool _isRemoteDragToHostActive;
 
     [ObservableProperty]
     private bool _isServerManagerOpen;
@@ -160,7 +171,9 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
     public string TestConnectionButtonText => IsTestingConnection ? "取消测试" : "测试连接";
     public bool IsPrivateKeyAuth => SelectedAuthTypeIndex == 1;
     public string SecretFieldLabel => IsPrivateKeyAuth ? "私钥口令（可选，默认隐藏）" : "登录密码（默认隐藏）";
-    public int ActiveTransferCount => Transfers.Count;
+    public int ActiveTransferCount => Transfers.Count(t => t.IsActive);
+    public bool HasNoTransfers => Transfers.Count == 0;
+    public bool ShowDesktopTransferOverlay => Transfers.Count > 0 && !IsDesktopTransferDismissed;
     public int SavedHostCount => SavedHosts.Count;
     public bool HasNoSavedHosts => SavedHosts.Count == 0;
 
@@ -559,6 +572,417 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
         await _sshSessionManager.SaveRemoteSettingsAsync(tab.SessionId, settings, cancellationToken);
     }
 
+    /// <summary>
+    /// 接收宿主机拖拽到本地的多个文件或目录路径，为每一条创建独立并发上传任务并绑定到目标服务器工作区。
+    /// </summary>
+    [RelayCommand]
+    public void UploadLocalPaths(IReadOnlyList<string>? localPaths)
+    {
+        if (ActiveWorkspace is null || !ActiveWorkspace.IsConnected || ActiveWorkspace.SessionId == Guid.Empty)
+        {
+            ShowDialog("无法上传", "请先建立 SSH 连接后再拖拽上传文件或目录。");
+            return;
+        }
+
+        if (localPaths is null || localPaths.Count == 0)
+        {
+            return;
+        }
+
+        var targetTab = ActiveWorkspace;
+        var targetSessionId = targetTab.SessionId;
+        var targetRemoteDir = targetTab.CurrentPath;
+
+        foreach (var rawPath in localPaths)
+        {
+            if (string.IsNullOrWhiteSpace(rawPath)) continue;
+            var isDir = Directory.Exists(rawPath);
+            if (!isDir && !File.Exists(rawPath)) continue;
+
+            var taskId = Guid.NewGuid();
+            var itemName = Path.GetFileName(rawPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+            if (string.IsNullOrEmpty(itemName)) itemName = rawPath;
+
+            var transferItem = new UploadTransferItem(
+                taskId,
+                targetTab.WorkspaceId,
+                targetTab.Name,
+                itemName,
+                targetRemoteDir,
+                isDir,
+                TransferDirection.UploadToServer,
+                sourceHostName: "宿主机",
+                sourcePath: rawPath);
+
+            var cts = new CancellationTokenSource();
+            _uploadCtsMap[taskId] = cts;
+
+            targetTab.Uploads.Insert(0, transferItem);
+            targetTab.NotifyUploadsChanged();
+            Transfers.Insert(0, transferItem);
+            IsDesktopTransferDismissed = false;
+            OnPropertyChanged(nameof(ActiveTransferCount));
+            OnPropertyChanged(nameof(HasNoTransfers));
+            OnPropertyChanged(nameof(ShowDesktopTransferOverlay));
+
+            _ = ExecuteUploadTaskAsync(targetTab, targetSessionId, transferItem, rawPath, targetRemoteDir, cts);
+        }
+    }
+
+    /// <summary>
+    /// 供文件管理器原生拖拽（如 macOS NSFilePromiseProvider）直接把远端文件/目录下载到宿主机指定目录。
+    /// </summary>
+    public Func<RemoteFileEntry, string, string?, Task<bool>> DownloadToDestinationHandler
+        => DownloadRemoteEntryToLocalAsync;
+
+    /// <summary>
+    /// 将当前服务器中的文件或目录下载到宿主机（默认 ~/Downloads），支持多条并发、进度/速率与取消。
+    /// </summary>
+    [RelayCommand]
+    public void DownloadRemoteEntry(RemoteFileEntry? entry)
+    {
+        if (entry is null) return;
+        var userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        var downloadsDir = Path.Combine(userProfile, "Downloads");
+        var localBaseDir = Directory.Exists(downloadsDir) ? downloadsDir : userProfile;
+        _ = DownloadRemoteEntryToLocalAsync(entry, localBaseDir, preferredLocalName: null);
+    }
+
+    /// <summary>
+    /// 将当前服务器中的文件或目录流式下载到指定宿主机目录，实时在主窗口桌面显示进度并在完成后返回结果。
+    /// </summary>
+    public async Task<bool> DownloadRemoteEntryToLocalAsync(
+        RemoteFileEntry entry,
+        string localDestinationDirectory,
+        string? preferredLocalName = null)
+    {
+        if (string.IsNullOrWhiteSpace(localDestinationDirectory))
+        {
+            return false;
+        }
+
+        var targetTab = ActiveWorkspace;
+        if (targetTab is null || !targetTab.IsConnected || targetTab.SessionId == Guid.Empty)
+        {
+            PostToUi(() => ShowDialog("无法下载", "请先建立 SSH 连接后再下载文件或目录。"));
+            return false;
+        }
+
+        var targetSessionId = targetTab.SessionId;
+        var targetWorkspaceId = targetTab.WorkspaceId;
+        var sourceHostName = targetTab.Name;
+        var remoteSourcePath = targetTab.CurrentPath == "/"
+            ? "/" + entry.Name
+            : $"{targetTab.CurrentPath}/{entry.Name}";
+
+        var effectiveName = string.IsNullOrWhiteSpace(preferredLocalName) ? entry.Name : preferredLocalName;
+        var localTargetPath = Path.Combine(localDestinationDirectory, effectiveName);
+
+        var taskId = Guid.NewGuid();
+        var transferItem = new UploadTransferItem(
+            taskId,
+            targetWorkspaceId,
+            destinationHostName: "宿主机",
+            itemName: effectiveName,
+            destinationPath: localTargetPath,
+            isDirectory: entry.IsDirectory,
+            direction: TransferDirection.DownloadToLocal,
+            sourceHostName: sourceHostName,
+            sourcePath: remoteSourcePath);
+
+        var cts = new CancellationTokenSource();
+        _uploadCtsMap[taskId] = cts;
+
+        PostToUi(() =>
+        {
+            Transfers.Insert(0, transferItem);
+            IsDesktopTransferDismissed = false;
+            OnPropertyChanged(nameof(ActiveTransferCount));
+            OnPropertyChanged(nameof(HasNoTransfers));
+            OnPropertyChanged(nameof(ShowDesktopTransferOverlay));
+        });
+
+        return await ExecuteDownloadTaskAsync(
+            targetSessionId,
+            transferItem,
+            remoteSourcePath,
+            entry.IsDirectory,
+            localDestinationDirectory,
+            effectiveName,
+            cts).ConfigureAwait(false);
+    }
+
+    [RelayCommand]
+    public async Task OpenTransferTargetAsync(UploadTransferItem? item)
+    {
+        if (item is null || !item.IsCompleted) return;
+
+        if (item.IsUpload)
+        {
+            var tab = Workspaces.FirstOrDefault(w => w.WorkspaceId == item.WorkspaceId);
+            if (tab is null) return;
+
+            SelectWorkspace(tab);
+            OpenOrFocusWindow("files");
+
+            if (tab.IsConnected)
+            {
+                if (!string.Equals(tab.CurrentPath, item.DestinationPath, StringComparison.Ordinal))
+                {
+                    await LoadDirectoryInternalAsync(tab, item.DestinationPath, pushHistory: true, CancellationToken.None);
+                }
+                else
+                {
+                    await LoadDirectoryInternalAsync(tab, tab.CurrentPath, pushHistory: false, CancellationToken.None);
+                }
+
+                // 自动高亮选中刚上传的目标文件或目录
+                var matched = tab.Files.FirstOrDefault(f => string.Equals(f.Name, item.ItemName, StringComparison.Ordinal));
+                if (matched is not null)
+                {
+                    SelectedFile = matched;
+                }
+            }
+
+            return;
+        }
+
+        // 下载到宿主机的任务：在系统文件管理器中打开目标目录并高亮选中
+        RevealLocalPath(item.DestinationPath);
+    }
+
+    [RelayCommand]
+    public void DismissDesktopTransferOverlay()
+    {
+        IsDesktopTransferDismissed = true;
+    }
+
+    [RelayCommand]
+    public void CancelUploadTask(Guid taskId)
+    {
+        if (_uploadCtsMap.TryGetValue(taskId, out var cts))
+        {
+            try
+            {
+                cts.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+        }
+    }
+
+    [RelayCommand]
+    public void ClearCompletedUploads()
+    {
+        if (ActiveWorkspace is not null)
+        {
+            for (var i = ActiveWorkspace.Uploads.Count - 1; i >= 0; i--)
+            {
+                if (!ActiveWorkspace.Uploads[i].IsActive)
+                {
+                    ActiveWorkspace.Uploads.RemoveAt(i);
+                }
+            }
+
+            ActiveWorkspace.NotifyUploadsChanged();
+        }
+
+        for (var i = Transfers.Count - 1; i >= 0; i--)
+        {
+            if (!Transfers[i].IsActive)
+            {
+                Transfers.RemoveAt(i);
+            }
+        }
+
+        OnPropertyChanged(nameof(ActiveTransferCount));
+        OnPropertyChanged(nameof(HasNoTransfers));
+        OnPropertyChanged(nameof(ShowDesktopTransferOverlay));
+    }
+
+    private async Task<bool> ExecuteDownloadTaskAsync(
+        Guid sourceSessionId,
+        UploadTransferItem item,
+        string remoteSourcePath,
+        bool isDirectory,
+        string localBaseDir,
+        string? preferredLocalName,
+        CancellationTokenSource cts)
+    {
+        var progress = new Progress<UploadProgressReport>(report =>
+        {
+            PostToUi(() => item.ApplyProgress(report));
+        });
+
+        try
+        {
+            var result = await _sshSessionManager.DownloadRemotePathAsync(
+                sourceSessionId,
+                item.TaskId,
+                remoteSourcePath,
+                isDirectory,
+                localBaseDir,
+                progress,
+                cts.Token,
+                preferredLocalName).ConfigureAwait(false);
+
+            PostToUi(() =>
+            {
+                if (result.Status == OperationStatus.Ok)
+                {
+                    item.MarkCompleted(result.Data);
+                }
+                else if (result.Status == OperationStatus.Cancelled)
+                {
+                    item.MarkCancelled();
+                }
+                else
+                {
+                    item.MarkFailed(result.Error ?? "下载失败");
+                }
+
+                OnPropertyChanged(nameof(ActiveTransferCount));
+            });
+
+            return result.Status == OperationStatus.Ok;
+        }
+        catch (Exception ex)
+        {
+            PostToUi(() =>
+            {
+                item.MarkFailed($"下载异常：{ex.Message}");
+                OnPropertyChanged(nameof(ActiveTransferCount));
+            });
+            return false;
+        }
+        finally
+        {
+            if (_uploadCtsMap.TryRemove(item.TaskId, out var removed))
+            {
+                removed.Dispose();
+            }
+        }
+    }
+
+    private static void RevealLocalPath(string localPath)
+    {
+        try
+        {
+            if (OperatingSystem.IsMacOS())
+            {
+                var psi = new ProcessStartInfo("/usr/bin/open") { UseShellExecute = false };
+                if (File.Exists(localPath) || Directory.Exists(localPath))
+                {
+                    psi.ArgumentList.Add("-R");
+                    psi.ArgumentList.Add(localPath);
+                }
+                else
+                {
+                    var parent = Path.GetDirectoryName(localPath) ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+                    psi.ArgumentList.Add(parent);
+                }
+
+                Process.Start(psi);
+            }
+            else if (OperatingSystem.IsWindows())
+            {
+                var psi = new ProcessStartInfo("explorer.exe") { UseShellExecute = false };
+                if (File.Exists(localPath) || Directory.Exists(localPath))
+                {
+                    psi.ArgumentList.Add($"/select,{localPath}");
+                }
+                else
+                {
+                    psi.ArgumentList.Add(Path.GetDirectoryName(localPath) ?? localPath);
+                }
+
+                Process.Start(psi);
+            }
+        }
+        catch
+        {
+        }
+    }
+
+    private async Task ExecuteUploadTaskAsync(
+        WorkspaceTabViewModel targetTab,
+        Guid targetSessionId,
+        UploadTransferItem item,
+        string localPath,
+        string remoteDir,
+        CancellationTokenSource cts)
+    {
+        var progress = new Progress<UploadProgressReport>(report =>
+        {
+            PostToUi(() => item.ApplyProgress(report));
+        });
+
+        try
+        {
+            var result = await _sshSessionManager.UploadLocalPathAsync(
+                targetSessionId,
+                item.TaskId,
+                localPath,
+                remoteDir,
+                progress,
+                cts.Token);
+
+            PostToUi(() =>
+            {
+                if (result.Status == OperationStatus.Ok)
+                {
+                    item.MarkCompleted(result.Data);
+                }
+                else if (result.Status == OperationStatus.Cancelled)
+                {
+                    item.MarkCancelled();
+                }
+                else
+                {
+                    item.MarkFailed(result.Error ?? "上传失败");
+                }
+
+                OnPropertyChanged(nameof(ActiveTransferCount));
+            });
+
+            if (result.Status == OperationStatus.Ok &&
+                targetTab.IsConnected &&
+                targetTab.SessionId == targetSessionId &&
+                string.Equals(targetTab.CurrentPath, remoteDir, StringComparison.Ordinal))
+            {
+                await LoadDirectoryInternalAsync(targetTab, targetTab.CurrentPath, pushHistory: false, CancellationToken.None);
+            }
+        }
+        catch (Exception ex)
+        {
+            PostToUi(() =>
+            {
+                item.MarkFailed($"上传异常：{ex.Message}");
+                OnPropertyChanged(nameof(ActiveTransferCount));
+            });
+        }
+        finally
+        {
+            if (_uploadCtsMap.TryRemove(item.TaskId, out var removed))
+            {
+                removed.Dispose();
+            }
+        }
+    }
+
+    private static void PostToUi(Action action)
+    {
+        if (Dispatcher.UIThread.CheckAccess())
+        {
+            action();
+        }
+        else
+        {
+            Dispatcher.UIThread.Post(action);
+        }
+    }
+
     // ===== 真实服务管理器命令 =====
     [RelayCommand]
     public async Task RefreshServicesAsync()
@@ -782,6 +1206,14 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
     {
         CancelPendingTestConnection();
         StopMetricsPolling();
+        foreach (var kv in _uploadCtsMap)
+        {
+            if (_uploadCtsMap.TryRemove(kv.Key, out var cts))
+            {
+                try { cts.Cancel(); } catch { }
+                cts.Dispose();
+            }
+        }
     }
 
     private async Task ConnectWorkspaceInternalAsync(

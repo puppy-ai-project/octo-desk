@@ -47,6 +47,24 @@ public interface ISshSessionManager
         RemoteWorkspaceSettings settings,
         CancellationToken cancellationToken);
 
+    Task<OperationResult<int>> UploadLocalPathAsync(
+        Guid sessionId,
+        Guid taskId,
+        string localPath,
+        string remoteDestinationDirectory,
+        IProgress<UploadProgressReport>? progress,
+        CancellationToken cancellationToken);
+
+    Task<OperationResult<int>> DownloadRemotePathAsync(
+        Guid sessionId,
+        Guid taskId,
+        string remoteSourcePath,
+        bool isDirectory,
+        string localDestinationDirectory,
+        IProgress<UploadProgressReport>? progress,
+        CancellationToken cancellationToken,
+        string? preferredLocalName = null);
+
     Task DisconnectAsync(Guid sessionId, CancellationToken cancellationToken);
 }
 
