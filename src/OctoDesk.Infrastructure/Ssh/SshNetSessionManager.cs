@@ -3,6 +3,8 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Net.Sockets;
 using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using OctoDesk.Core.Abstractions;
 using OctoDesk.Core.Models;
@@ -22,6 +24,12 @@ public sealed partial class SshNetSessionManager : ISshSessionManager, IDisposab
     private static readonly TimeSpan DefaultConnectTimeout = TimeSpan.FromSeconds(15);
     private static readonly TimeSpan DefaultKeepAlive = TimeSpan.FromSeconds(30);
     private static readonly HashSet<string> AllowedServiceActions = ["start", "stop", "restart"];
+    private static readonly JsonSerializerOptions SettingsJsonOptions = new()
+    {
+        WriteIndented = true,
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase
+    };
+    private const int MaxSettingsBytes = 64 * 1024;
 
     private readonly IHostRepository _hostRepository;
     private readonly ICredentialStore _credentialStore;
@@ -498,6 +506,147 @@ public sealed partial class SshNetSessionManager : ISshSessionManager, IDisposab
             stopwatch.Stop();
             return FailureResult<string>(requestId, OperationStatus.Failed, $"执行服务操作失败：{ex.Message}", stopwatch.ElapsedMilliseconds);
         }
+    }
+
+    public async Task<OperationResult<RemoteWorkspaceSettings>> LoadRemoteSettingsAsync(
+        Guid sessionId,
+        CancellationToken cancellationToken)
+    {
+        var requestId = Guid.NewGuid();
+        var stopwatch = Stopwatch.StartNew();
+
+        if (!_sessions.TryGetValue(sessionId, out var session))
+        {
+            return FailureResult<RemoteWorkspaceSettings>(requestId, OperationStatus.Failed, "会话不存在或已断开。", 0);
+        }
+
+        if (session.SftpClient is null || !session.SftpClient.IsConnected)
+        {
+            return new OperationResult<RemoteWorkspaceSettings>(requestId, OperationStatus.Ok, 0, new RemoteWorkspaceSettings(), null, 0);
+        }
+
+        await session.SftpLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var (_, settingsPath) = ResolveRemoteSettingsPaths(session.SftpClient.WorkingDirectory);
+            var exists = await Task.Run(() => session.SftpClient.Exists(settingsPath), cancellationToken).ConfigureAwait(false);
+            if (!exists)
+            {
+                stopwatch.Stop();
+                return new OperationResult<RemoteWorkspaceSettings>(requestId, OperationStatus.Ok, 0, new RemoteWorkspaceSettings(), null, stopwatch.ElapsedMilliseconds);
+            }
+
+            var content = await Task.Run(() =>
+            {
+                using var stream = session.SftpClient.OpenRead(settingsPath);
+                if (stream.Length > MaxSettingsBytes)
+                {
+                    throw new InvalidOperationException("远端 setting.json 超过 64 KB 大小上限，已跳过读取。");
+                }
+
+                using var reader = new StreamReader(stream, Encoding.UTF8);
+                return reader.ReadToEnd();
+            }, cancellationToken).ConfigureAwait(false);
+
+            var parsed = JsonSerializer.Deserialize<RemoteWorkspaceSettings>(content, SettingsJsonOptions)
+                         ?? new RemoteWorkspaceSettings();
+            stopwatch.Stop();
+
+            return new OperationResult<RemoteWorkspaceSettings>(requestId, OperationStatus.Ok, 0, parsed, null, stopwatch.ElapsedMilliseconds);
+        }
+        catch (Exception ex)
+        {
+            stopwatch.Stop();
+            return new OperationResult<RemoteWorkspaceSettings>(
+                requestId,
+                OperationStatus.Ok,
+                0,
+                new RemoteWorkspaceSettings(),
+                $"读取远端配置失败，已回退默认设置：{ex.Message}",
+                stopwatch.ElapsedMilliseconds);
+        }
+        finally
+        {
+            session.SftpLock.Release();
+        }
+    }
+
+    public async Task<OperationResult<string>> SaveRemoteSettingsAsync(
+        Guid sessionId,
+        RemoteWorkspaceSettings settings,
+        CancellationToken cancellationToken)
+    {
+        var requestId = Guid.NewGuid();
+        var stopwatch = Stopwatch.StartNew();
+
+        if (!_sessions.TryGetValue(sessionId, out var session))
+        {
+            return FailureResult<string>(requestId, OperationStatus.Failed, "会话不存在或已断开。", 0);
+        }
+
+        if (session.SftpClient is null || !session.SftpClient.IsConnected)
+        {
+            return FailureResult<string>(requestId, OperationStatus.Failed, "SFTP 不可用，无法保存远端设置。", 0);
+        }
+
+        await session.SftpLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var (configDir, settingsPath) = ResolveRemoteSettingsPaths(session.SftpClient.WorkingDirectory);
+            var payload = settings with { UpdatedAt = DateTimeOffset.UtcNow };
+            var bytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(payload, SettingsJsonOptions));
+            var tempPath = $"{settingsPath}.tmp.{Guid.NewGuid():N}";
+
+            await Task.Run(() =>
+            {
+                if (!session.SftpClient.Exists(configDir))
+                {
+                    session.SftpClient.CreateDirectory(configDir);
+                }
+
+                using (var uploadStream = new MemoryStream(bytes))
+                {
+                    session.SftpClient.UploadFile(uploadStream, tempPath, canOverride: true);
+                }
+
+                try
+                {
+                    if (session.SftpClient.Exists(settingsPath))
+                    {
+                        session.SftpClient.DeleteFile(settingsPath);
+                    }
+
+                    session.SftpClient.RenameFile(tempPath, settingsPath);
+                }
+                catch
+                {
+                    // 清理临时文件并抛出错误
+                    try { if (session.SftpClient.Exists(tempPath)) session.SftpClient.DeleteFile(tempPath); } catch { }
+                    throw;
+                }
+            }, cancellationToken).ConfigureAwait(false);
+
+            stopwatch.Stop();
+            return new OperationResult<string>(requestId, OperationStatus.Ok, 0, settingsPath, null, stopwatch.ElapsedMilliseconds);
+        }
+        catch (Exception ex)
+        {
+            stopwatch.Stop();
+            return FailureResult<string>(requestId, OperationStatus.Failed, $"保存远端设置失败：{ex.Message}", stopwatch.ElapsedMilliseconds);
+        }
+        finally
+        {
+            session.SftpLock.Release();
+        }
+    }
+
+    private static (string ConfigDir, string SettingsPath) ResolveRemoteSettingsPaths(string? workingDirectory)
+    {
+        var baseDir = string.IsNullOrWhiteSpace(workingDirectory) ? "/" : workingDirectory.TrimEnd('/');
+        if (string.IsNullOrEmpty(baseDir)) baseDir = "/";
+        var configDir = baseDir == "/" ? "/.octoDeskSSH" : $"{baseDir}/.octoDeskSSH";
+        var settingsPath = $"{configDir}/setting.json";
+        return (configDir, settingsPath);
     }
 
     public Task DisconnectAsync(Guid sessionId, CancellationToken cancellationToken)

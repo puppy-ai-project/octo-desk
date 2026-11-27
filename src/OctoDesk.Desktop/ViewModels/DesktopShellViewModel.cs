@@ -546,6 +546,19 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
         await LoadDirectoryInternalAsync(ActiveWorkspace, nextPath, pushHistory: true, CancellationToken.None);
     }
 
+    [RelayCommand]
+    public async Task SaveActiveWorkspaceSettingsAsync(CancellationToken cancellationToken)
+    {
+        if (ActiveWorkspace is null || !ActiveWorkspace.IsConnected || ActiveWorkspace.SessionId == Guid.Empty)
+        {
+            return;
+        }
+
+        var tab = ActiveWorkspace;
+        var settings = tab.ToRemoteSettings();
+        await _sshSessionManager.SaveRemoteSettingsAsync(tab.SessionId, settings, cancellationToken);
+    }
+
     // ===== 真实服务管理器命令 =====
     [RelayCommand]
     public async Task RefreshServicesAsync()
@@ -613,6 +626,12 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
     {
         var target = ActiveWindows.FirstOrDefault(w => w.WindowKey == windowKey);
         if (target is null) return;
+
+        // 已经处于打开且置顶聚焦状态时，避免无意义递增 ZIndex 引发整窗重排闪烁
+        if (target.IsOpen && !target.IsMinimized && target.IsFocused)
+        {
+            return;
+        }
 
         foreach (var win in ActiveWindows)
         {
@@ -788,6 +807,7 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
             tab.State = ConnectionState.Ready;
 
             await Task.WhenAll(
+                LoadRemoteSettingsInternalAsync(tab, cancellationToken),
                 LoadDirectoryInternalAsync(tab, tab.HomeDirectory, pushHistory: true, cancellationToken),
                 SampleMetricsOnceAsync(tab, cancellationToken),
                 LoadServicesInternalAsync(tab, cancellationToken));
@@ -820,6 +840,17 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
         }
 
         ShowDialog("连接失败", result.Error ?? "无法建立 SSH 连接。");
+    }
+
+    private async Task LoadRemoteSettingsInternalAsync(
+        WorkspaceTabViewModel tab,
+        CancellationToken cancellationToken)
+    {
+        var result = await _sshSessionManager.LoadRemoteSettingsAsync(tab.SessionId, cancellationToken);
+        if (result.Status == OperationStatus.Ok && result.Data is not null)
+        {
+            tab.ApplyRemoteSettings(result.Data);
+        }
     }
 
     private async Task LoadDirectoryInternalAsync(

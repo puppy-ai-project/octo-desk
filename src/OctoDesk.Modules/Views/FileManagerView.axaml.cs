@@ -38,6 +38,12 @@ public partial class FileManagerView : UserControl
     public static readonly StyledProperty<ICommand?> GoForwardCommandProperty =
         AvaloniaProperty.Register<FileManagerView, ICommand?>(nameof(GoForwardCommand));
 
+    public static readonly StyledProperty<bool> CanGoBackProperty =
+        AvaloniaProperty.Register<FileManagerView, bool>(nameof(CanGoBack), false);
+
+    public static readonly StyledProperty<bool> CanGoForwardProperty =
+        AvaloniaProperty.Register<FileManagerView, bool>(nameof(CanGoForward), false);
+
     public static readonly StyledProperty<ICommand?> RefreshCommandProperty =
         AvaloniaProperty.Register<FileManagerView, ICommand?>(nameof(RefreshCommand));
 
@@ -52,6 +58,9 @@ public partial class FileManagerView : UserControl
 
     public static readonly StyledProperty<bool> ShowHiddenFilesProperty =
         AvaloniaProperty.Register<FileManagerView, bool>(nameof(ShowHiddenFiles), true);
+
+    public static readonly StyledProperty<ICommand?> SettingsChangedCommandProperty =
+        AvaloniaProperty.Register<FileManagerView, ICommand?>(nameof(SettingsChangedCommand));
 
     public static readonly DirectProperty<FileManagerView, IReadOnlyList<RemoteFileEntry>> DisplayFilesProperty =
         AvaloniaProperty.RegisterDirect<FileManagerView, IReadOnlyList<RemoteFileEntry>>(
@@ -80,8 +89,11 @@ public partial class FileManagerView : UserControl
     public ICommand? GoHomeCommand { get => GetValue(GoHomeCommandProperty); set => SetValue(GoHomeCommandProperty, value); }
     public ICommand? GoBackCommand { get => GetValue(GoBackCommandProperty); set => SetValue(GoBackCommandProperty, value); }
     public ICommand? GoForwardCommand { get => GetValue(GoForwardCommandProperty); set => SetValue(GoForwardCommandProperty, value); }
+    public bool CanGoBack { get => GetValue(CanGoBackProperty); set => SetValue(CanGoBackProperty, value); }
+    public bool CanGoForward { get => GetValue(CanGoForwardProperty); set => SetValue(CanGoForwardProperty, value); }
     public ICommand? RefreshCommand { get => GetValue(RefreshCommandProperty); set => SetValue(RefreshCommandProperty, value); }
     public ICommand? OpenEntryCommand { get => GetValue(OpenEntryCommandProperty); set => SetValue(OpenEntryCommandProperty, value); }
+    public ICommand? SettingsChangedCommand { get => GetValue(SettingsChangedCommandProperty); set => SetValue(SettingsChangedCommandProperty, value); }
 
     public bool ShowHiddenFiles
     {
@@ -115,7 +127,23 @@ public partial class FileManagerView : UserControl
         if (change.Property == FilesProperty || change.Property == ShowHiddenFilesProperty)
         {
             RebuildDisplayFiles();
+            if (change.Property == ShowHiddenFilesProperty && ToggleHiddenBtn is not null)
+            {
+                ToggleHiddenBtn.Opacity = ShowHiddenFiles ? 1.0 : 0.45;
+            }
         }
+        else if (change.Property == IsGridViewProperty)
+        {
+            SetValue(IsListViewProperty, !IsGridView);
+            SyncViewModeButtons();
+        }
+    }
+
+    private void SyncViewModeButtons()
+    {
+        if (ListViewBtn is null || GridViewBtn is null) return;
+        ListViewBtn.Classes.Set("active", !IsGridView);
+        GridViewBtn.Classes.Set("active", IsGridView);
     }
 
     private void RebuildDisplayFiles()
@@ -133,22 +161,30 @@ public partial class FileManagerView : UserControl
 
     private void OnSelectListViewClick(object? sender, RoutedEventArgs e)
     {
+        if (!IsGridView) return;
         IsGridView = false;
-        ListViewBtn.Classes.Set("active", true);
-        GridViewBtn.Classes.Set("active", false);
+        NotifySettingsChanged();
     }
 
     private void OnSelectGridViewClick(object? sender, RoutedEventArgs e)
     {
+        if (IsGridView) return;
         IsGridView = true;
-        ListViewBtn.Classes.Set("active", false);
-        GridViewBtn.Classes.Set("active", true);
+        NotifySettingsChanged();
     }
 
     private void OnToggleHiddenFilesClick(object? sender, RoutedEventArgs e)
     {
         ShowHiddenFiles = !ShowHiddenFiles;
-        ToggleHiddenBtn.Opacity = ShowHiddenFiles ? 1.0 : 0.45;
+        NotifySettingsChanged();
+    }
+
+    private void NotifySettingsChanged()
+    {
+        if (SettingsChangedCommand?.CanExecute(null) == true)
+        {
+            SettingsChangedCommand.Execute(null);
+        }
     }
 
     private void OnFileDoubleTapped(object? sender, TappedEventArgs e)

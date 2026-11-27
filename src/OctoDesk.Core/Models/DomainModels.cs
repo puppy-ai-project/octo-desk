@@ -204,6 +204,18 @@ public sealed record PathBreadcrumbSegment(
     bool IsCurrent);
 
 /// <summary>
+/// 保存在远端服务器 ~/.octoDesk/setting.json 的每主机界面偏好配置（不含任何凭据或敏感信息）。
+/// </summary>
+public sealed record RemoteWorkspaceSettings(
+    string SchemaVersion = "1.0",
+    string FileManagerViewMode = "list",
+    bool ShowHiddenFiles = true,
+    DateTimeOffset? UpdatedAt = null)
+{
+    public bool IsGridView => string.Equals(FileManagerViewMode, "grid", StringComparison.OrdinalIgnoreCase);
+}
+
+/// <summary>
 /// 服务器工作区权威模型（绑定明确会话身份与代次，禁止跨主机污染）。
 /// </summary>
 public sealed record WorkspaceModel(

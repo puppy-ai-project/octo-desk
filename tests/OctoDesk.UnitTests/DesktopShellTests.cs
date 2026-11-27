@@ -78,8 +78,21 @@ public sealed class DesktopShellTests
                 null,
                 5));
 
+        public RemoteWorkspaceSettings StoredSettings { get; private set; } = new("1.0", "grid", false);
+        public int SaveSettingsCallCount { get; private set; }
+
         public Task<OperationResult<string>> ExecuteServiceActionAsync(Guid sessionId, string unitName, string action, CancellationToken cancellationToken)
             => Task.FromResult(new OperationResult<string>(Guid.NewGuid(), OperationStatus.Ok, 0, "ok", null, 5));
+
+        public Task<OperationResult<RemoteWorkspaceSettings>> LoadRemoteSettingsAsync(Guid sessionId, CancellationToken cancellationToken)
+            => Task.FromResult(new OperationResult<RemoteWorkspaceSettings>(Guid.NewGuid(), OperationStatus.Ok, 0, StoredSettings, null, 3));
+
+        public Task<OperationResult<string>> SaveRemoteSettingsAsync(Guid sessionId, RemoteWorkspaceSettings settings, CancellationToken cancellationToken)
+        {
+            StoredSettings = settings;
+            SaveSettingsCallCount++;
+            return Task.FromResult(new OperationResult<string>(Guid.NewGuid(), OperationStatus.Ok, 0, "/home/ubuntu/.octoDeskSSH/setting.json", null, 3));
+        }
 
         public Task DisconnectAsync(Guid sessionId, CancellationToken cancellationToken) => Task.CompletedTask;
     }
@@ -165,8 +178,9 @@ public sealed class DesktopShellTests
             AuthType.Password,
             CredentialRef: "host:test");
 
+        var sshStub = new StubSshSessionManager();
         var hostService = new HostManagementService(new InMemoryHostRepository(host), new NoopCredentialStore());
-        using var vm = new DesktopShellViewModel(new StubSshSessionManager(), hostService);
+        using var vm = new DesktopShellViewModel(sshStub, hostService);
         await vm.LoadSavedHostsAsync();
 
         Assert.Single(vm.Workspaces);
@@ -176,7 +190,7 @@ public sealed class DesktopShellTests
         Assert.True(vm.IsHostKeyDialogOpen);
         Assert.Contains("SHA256:FirstSeenKey", vm.PendingHostKeyFingerprint);
 
-        // 用户确认信任后连接成功并加载真实目录、监控与服务
+        // 用户确认信任后连接成功并加载真实目录、监控、服务以及远端 setting.json
         await vm.TrustHostKeyAndConnectAsync(CancellationToken.None);
 
         Assert.True(vm.ActiveWorkspace?.IsConnected);
@@ -184,6 +198,16 @@ public sealed class DesktopShellTests
         Assert.Equal("app", vm.ActiveWorkspace.Files[0].Name);
         Assert.Equal("15.2%", vm.ActiveWorkspace.CpuSummary);
         Assert.Single(vm.ActiveWorkspace.Services);
+        Assert.True(vm.ActiveWorkspace.IsFileGridView);
+        Assert.False(vm.ActiveWorkspace.ShowHiddenFiles);
+
+        // 修改偏好后自动保存回对应服务器
+        vm.ActiveWorkspace.IsFileGridView = false;
+        vm.ActiveWorkspace.ShowHiddenFiles = true;
+        await vm.SaveActiveWorkspaceSettingsAsync(CancellationToken.None);
+        Assert.Equal(1, sshStub.SaveSettingsCallCount);
+        Assert.Equal("list", sshStub.StoredSettings.FileManagerViewMode);
+        Assert.True(sshStub.StoredSettings.ShowHiddenFiles);
     }
 
     [Fact]

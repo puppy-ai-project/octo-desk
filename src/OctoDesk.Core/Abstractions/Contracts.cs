@@ -38,6 +38,15 @@ public interface ISshSessionManager
         string action,
         CancellationToken cancellationToken);
 
+    Task<OperationResult<RemoteWorkspaceSettings>> LoadRemoteSettingsAsync(
+        Guid sessionId,
+        CancellationToken cancellationToken);
+
+    Task<OperationResult<string>> SaveRemoteSettingsAsync(
+        Guid sessionId,
+        RemoteWorkspaceSettings settings,
+        CancellationToken cancellationToken);
+
     Task DisconnectAsync(Guid sessionId, CancellationToken cancellationToken);
 }
 

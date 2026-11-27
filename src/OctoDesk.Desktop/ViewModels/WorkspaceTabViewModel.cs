@@ -94,6 +94,12 @@ public sealed partial class WorkspaceTabViewModel : ObservableObject
     [ObservableProperty]
     private bool _isActive;
 
+    [ObservableProperty]
+    private bool _isFileGridView;
+
+    [ObservableProperty]
+    private bool _showHiddenFiles = true;
+
     public bool IsConnected => State == ConnectionState.Ready;
     public bool IsConnecting => State is ConnectionState.Connecting or ConnectionState.VerifyingHost or ConnectionState.Authenticating or ConnectionState.Probing;
     public bool IsDisconnected => !IsConnected;
@@ -164,6 +170,18 @@ public sealed partial class WorkspaceTabViewModel : ObservableObject
         MemorySummary = snapshot.MemoryPercent.HasValue ? $"{snapshot.MemoryPercent.Value:0.#}%" : "未知";
         DiskSummary = snapshot.DiskRootPercent.HasValue ? $"{snapshot.DiskRootPercent.Value:0.#}%" : "未知";
     }
+
+    public void ApplyRemoteSettings(RemoteWorkspaceSettings settings)
+    {
+        IsFileGridView = settings.IsGridView;
+        ShowHiddenFiles = settings.ShowHiddenFiles;
+    }
+
+    public RemoteWorkspaceSettings ToRemoteSettings() => new(
+        SchemaVersion: "1.0",
+        FileManagerViewMode: IsFileGridView ? "grid" : "list",
+        ShowHiddenFiles: ShowHiddenFiles,
+        UpdatedAt: DateTimeOffset.UtcNow);
 
     private void RebuildBreadcrumbs(string normalizedPath)
     {
