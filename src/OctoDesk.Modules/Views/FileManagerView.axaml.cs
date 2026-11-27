@@ -282,12 +282,12 @@ public partial class FileManagerView : UserControl
             {
                 var entry = _dragCandidateEntry;
 
-                // macOS 优先启动系统原生 NSFilePromiseProvider 拖拽会话：
-                // 鼠标旁实时跟随显示文件/目录图标与名称，松手直接落盘到 Finder/桌面目标目录
-                if (OperatingSystem.IsMacOS() && DownloadToDestinationHandler is { } downloadHandler)
+                // 双平台统一原生拖拽入口（macOS NSFilePromiseProvider / Windows OLE DoDragDrop + IDragSourceHelper）：
+                // 鼠标旁实时跟随显示文件/目录图标与名称，松手直接落盘到宿主机目标目录
+                if (DownloadToDestinationHandler is { } downloadHandler)
                 {
                     ResetRemoteDragState(e.Pointer);
-                    var started = MacNativeFileDragService.TryBeginRemoteFileDrag(
+                    var started = NativeFileDragService.TryBeginRemoteFileDrag(
                         this,
                         entry,
                         (destDir, destName) => downloadHandler(entry, destDir, destName));

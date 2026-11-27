@@ -12,4 +12,7 @@
     <ProjectReference Include="..\OctoDesk.Core\OctoDesk.Core.csproj" />
     <ProjectReference Include="..\OctoDesk.Application\OctoDesk.Application.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="OctoDesk.UnitTests" />
+  </ItemGroup>
 </Project>

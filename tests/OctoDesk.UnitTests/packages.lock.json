@@ -174,6 +174,15 @@
           "SSH.NET": "[2024.2.0, )"
         }
       },
+      "octodesk.modules": {
+        "type": "Project",
+        "dependencies": {
+          "Avalonia": "[11.2.6, )",
+          "CommunityToolkit.Mvvm": "[8.4.0, )",
+          "OctoDesk.Application": "[1.0.0, )",
+          "OctoDesk.Core": "[1.0.0, )"
+        }
+      },
       "Avalonia": {
         "type": "CentralTransitive",
         "requested": "[11.2.6, )",

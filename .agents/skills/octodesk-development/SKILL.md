@@ -20,7 +20,7 @@ description: OctoDesk 项目的强制开发规范。适用于 C#、Avalonia、AX
 - C#、.NET 10 LTS、Avalonia、AXAML、Skia；CommunityToolkit.Mvvm、Microsoft.Extensions.DependencyInjection。
 - SSH.NET 负责 SSH/SFTP；AvaloniaEdit、LiveCharts2、Microsoft.Data.Sqlite 按技术方案使用。
 - MUST NOT 引入 HTML/CSS/JavaScript UI、WebView、Electron、Tauri、浏览器内核、本地 HTTP 服务或额外 Rust 核心进程。
-- macOS arm64/x64、Windows x64 为首期目标。平台 API 封装在适配器内；不得只实现一个平台后宣称跨平台完成。
+- macOS arm64/x64、Windows x64 为首期目标。平台 API 封装在适配器内；不得只实现一个平台后宣称跨平台完成（详见并必须同时遵守 `.agents/skills/octodesk-cross-platform/SKILL.md`）。
 - 服务器仅依赖现有 SSH 和已有系统工具；不安装 Agent、桌面环境、额外守护进程，不开放额外端口，不强制云服务或账号。
 - 所有业务状态来自真实服务器；mock 仅用于测试或明确标记的演示模式。
 

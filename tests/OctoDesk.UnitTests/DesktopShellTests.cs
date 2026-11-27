@@ -1,7 +1,9 @@
+using System.Text;
 using OctoDesk.Application.Services;
 using OctoDesk.Core.Abstractions;
 using OctoDesk.Core.Models;
 using OctoDesk.Desktop.ViewModels;
+using OctoDesk.Modules.Services;
 using Xunit;
 
 namespace OctoDesk.UnitTests;
@@ -384,5 +386,18 @@ public sealed class DesktopShellTests
 
         Assert.Equal("report (1).pdf", item.ItemName);
         Assert.Equal("/Users/test/Downloads/report (1).pdf", item.DestinationPath);
+    }
+
+    [Fact]
+    public void WindowsNativeFileDragService_BuildDropFilesPayload_ShouldEncodeUnicodeDropFilesHeader()
+    {
+        const string samplePath = @"C:\Users\tester\Desktop\report.pdf";
+        var payload = WindowsNativeFileDragService.BuildDropFilesPayload(samplePath);
+
+        Assert.Equal(20, BitConverter.ToInt32(payload, 0)); // pFiles offset
+        Assert.Equal(1, BitConverter.ToInt32(payload, 16)); // fWide = 1 (Unicode)
+
+        var decoded = Encoding.Unicode.GetString(payload, 20, payload.Length - 20);
+        Assert.Equal(samplePath + "\0\0", decoded);
     }
 }

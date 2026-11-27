@@ -15,5 +15,6 @@
     <ProjectReference Include="..\..\src\OctoDesk.Application\OctoDesk.Application.csproj" />
     <ProjectReference Include="..\..\src\OctoDesk.Infrastructure\OctoDesk.Infrastructure.csproj" />
     <ProjectReference Include="..\..\src\OctoDesk.Desktop\OctoDesk.Desktop.csproj" />
+    <ProjectReference Include="..\..\src\OctoDesk.Modules\OctoDesk.Modules.csproj" />
   </ItemGroup>
 </Project>

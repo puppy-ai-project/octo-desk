@@ -402,81 +402,12 @@ internal static class MacNativeFileDragService
     }
 
     /// <summary>
-    /// 使用 Avalonia 离屏渲染 2x Retina 高清「文件/目录图标 + 文件名」拖拽预览胶囊，并转换为 NSImage。
+    /// 复用双平台共享的 DragPreviewRenderer 生成 2x Retina 高清预览胶囊，并转换为 NSImage。
     /// </summary>
     private static (IntPtr NsImage, double LogicalWidth, double LogicalHeight) CreateDragPreviewNSImage(RemoteFileEntry entry)
     {
-        const double scale = 2.0;
-        var displayName = entry.Name.Length > 28 ? entry.Name[..25] + "…" : entry.Name;
-        var logicalWidth = Math.Clamp(64 + (displayName.Length * 7.8), 118, 280);
-        const double logicalHeight = 36.0;
-
-        var iconResourceKey = entry.IsDirectory ? "IconFolderFill" : "IconFileDoc";
-        Geometry? iconGeometry = null;
-        if (Avalonia.Application.Current is { } app &&
-            app.TryFindResource(iconResourceKey, app.ActualThemeVariant, out var res) &&
-            res is Geometry geom)
-        {
-            iconGeometry = geom;
-        }
-
-        var pathControl = new Avalonia.Controls.Shapes.Path
-        {
-            Data = iconGeometry,
-            Fill = entry.IsDirectory ? new SolidColorBrush(Color.Parse("#3B9BFF")) : null,
-            Stroke = entry.IsDirectory ? null : new SolidColorBrush(Color.Parse("#6754D9")),
-            StrokeThickness = 1.9,
-            StrokeLineCap = PenLineCap.Round,
-            StrokeJoin = PenLineJoin.Round
-        };
-
-        var badge = new Border
-        {
-            Width = logicalWidth,
-            Height = logicalHeight,
-            CornerRadius = new CornerRadius(9),
-            Background = new SolidColorBrush(Color.Parse("#EBFFFFFF")),
-            BorderBrush = new SolidColorBrush(Color.Parse("#6754D9")),
-            BorderThickness = new Thickness(1.2),
-            Padding = new Thickness(10, 0),
-            Child = new StackPanel
-            {
-                Orientation = Orientation.Horizontal,
-                Spacing = 8,
-                VerticalAlignment = VerticalAlignment.Center,
-                Children =
-                {
-                    new Viewbox
-                    {
-                        Width = 18,
-                        Height = 18,
-                        VerticalAlignment = VerticalAlignment.Center,
-                        Child = pathControl
-                    },
-                    new TextBlock
-                    {
-                        Text = displayName,
-                        FontSize = 12.5,
-                        FontWeight = FontWeight.SemiBold,
-                        Foreground = new SolidColorBrush(Color.Parse("#111827")),
-                        VerticalAlignment = VerticalAlignment.Center,
-                        TextTrimming = TextTrimming.CharacterEllipsis
-                    }
-                }
-            }
-        };
-
-        badge.Measure(new Size(logicalWidth, logicalHeight));
-        badge.Arrange(new Rect(0, 0, logicalWidth, logicalHeight));
-
-        using var bitmap = new RenderTargetBitmap(
-            new PixelSize((int)(logicalWidth * scale), (int)(logicalHeight * scale)),
-            new Vector(96 * scale, 96 * scale));
-        bitmap.Render(badge);
-
-        using var ms = new MemoryStream();
-        bitmap.Save(ms);
-        var pngBytes = ms.ToArray();
+        var preview = DragPreviewRenderer.Render(entry, scale: 2.0);
+        var pngBytes = preview.PngBytes;
 
         var unmanagedBytes = Marshal.AllocHGlobal(pngBytes.Length);
         try
@@ -497,10 +428,10 @@ internal static class MacNativeFileDragService
                 objc_msgSend_void_CGSize(
                     nsImage,
                     sel_registerName("setSize:"),
-                    new CGSize { Width = logicalWidth, Height = logicalHeight });
+                    new CGSize { Width = preview.LogicalWidth, Height = preview.LogicalHeight });
             }
 
-            return (nsImage, logicalWidth, logicalHeight);
+            return (nsImage, preview.LogicalWidth, preview.LogicalHeight);
         }
         finally
         {
