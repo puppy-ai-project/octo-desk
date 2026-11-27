@@ -363,6 +363,101 @@ public sealed partial class SshNetSessionManager : ISshSessionManager, IDisposab
         }
     }
 
+    /// <summary>
+    /// 远端原子防覆盖重命名：客户端不提前检查重名，直接由目标主机命令原子执行，重名立即返回失败。
+    /// 优先使用 GNU coreutils 9.3+ 的 mv -T --update=none-fail（内核 renameat2 RENAME_NOREPLACE）；
+    /// 不支持时：文件使用 POSIX 原子 ln + rm，目录优先通过系统调用 RENAME_NOREPLACE/RENAME_EXCL 原子执行。
+    /// </summary>
+    public async Task<OperationResult<string>> RenameEntryAsync(
+        Guid sessionId,
+        string directoryPath,
+        string oldName,
+        string newName,
+        bool isDirectory,
+        CancellationToken cancellationToken)
+    {
+        var requestId = Guid.NewGuid();
+        var stopwatch = Stopwatch.StartNew();
+
+        if (!_sessions.TryGetValue(sessionId, out var session) || !session.SshClient.IsConnected)
+        {
+            return FailureResult<string>(requestId, OperationStatus.Failed, "SSH 会话未连接。", 0);
+        }
+
+        if (!IsValidSinglePathSegment(oldName) || !IsValidSinglePathSegment(newName))
+        {
+            return FailureResult<string>(requestId, OperationStatus.Failed, "文件名无效：不能为空、不能为 . 或 ..，且不能包含斜杠或控制字符。", 0);
+        }
+
+        var normalizedDir = NormalizeUnixDirectory(directoryPath);
+        var oldPath = CombineUnixPath(normalizedDir, oldName);
+        var newPath = CombineUnixPath(normalizedDir, newName);
+        var command = BuildAtomicNoReplaceRenameCommand(oldPath, newPath, isDirectory);
+
+        try
+        {
+            var (exitCode, stdout, stderr) = await RunExecDetailedAsync(session, command, cancellationToken).ConfigureAwait(false);
+            stopwatch.Stop();
+
+            if (exitCode != 0)
+            {
+                var detail = string.IsNullOrWhiteSpace(stderr) ? stdout : stderr;
+                var message = string.IsNullOrWhiteSpace(detail)
+                    ? $"重命名失败（退出码 {exitCode}），目标可能已存在或无权限。"
+                    : detail.Trim();
+                return new OperationResult<string>(requestId, OperationStatus.Failed, exitCode, null, message, stopwatch.ElapsedMilliseconds);
+            }
+
+            return new OperationResult<string>(requestId, OperationStatus.Ok, 0, newPath, null, stopwatch.ElapsedMilliseconds);
+        }
+        catch (Exception ex)
+        {
+            stopwatch.Stop();
+            return FailureResult<string>(requestId, OperationStatus.Failed, $"重命名失败：{ex.Message}", stopwatch.ElapsedMilliseconds);
+        }
+    }
+
+    internal static bool IsValidSinglePathSegment(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return false;
+        if (name is "." or "..") return false;
+        return !name.Any(ch => ch is '/' or '\\' or '\0' or '\r' or '\n');
+    }
+
+    internal static string BuildAtomicNoReplaceRenameCommand(string oldPath, string newPath, bool isDirectory)
+    {
+        var oldEscaped = EscapePosixSingleQuoted(oldPath);
+        var newEscaped = EscapePosixSingleQuoted(newPath);
+
+        if (!isDirectory)
+        {
+            // 文件：优先 GNU mv -T --update=none-fail（原子 RENAME_NOREPLACE）；否则使用 POSIX 原子 ln + rm（重名直接 EEXIST 失败）
+            return
+                $"LC_ALL=C sh -c '" +
+                $"if mv --help 2>&1 | grep -q \"none-fail\"; then " +
+                $"mv -T --update=none-fail -- \"$1\" \"$2\"; " +
+                $"else " +
+                $"ln -- \"$1\" \"$2\" && rm -- \"$1\"; " +
+                $"fi' -- {oldEscaped} {newEscaped}";
+        }
+
+        // 目录：优先 GNU mv -T --update=none-fail；否则在 macOS/Linux 上直接调用内核原子 renamex_np(RENAME_EXCL) / renameat2(RENAME_NOREPLACE)
+        return
+            $"LC_ALL=C sh -c '" +
+            $"if mv --help 2>&1 | grep -q \"none-fail\"; then " +
+            $"mv -T --update=none-fail -- \"$1\" \"$2\"; " +
+            $"elif command -v python3 >/dev/null 2>&1; then " +
+            $"python3 -c \"import ctypes, os, sys; " +
+            $"s, d = os.fsencode(sys.argv[1]), os.fsencode(sys.argv[2]); " +
+            $"libc = ctypes.CDLL(None, use_errno=True); " +
+            $"r = libc.renamex_np(s, d, 4) if sys.platform == \\\"darwin\\\" else libc.renameat2(-100, s, -100, d, 1); " +
+            $"e = ctypes.get_errno(); " +
+            $"sys.exit(0) if r == 0 else (sys.stderr.write(os.strerror(e) + chr(10)), sys.exit(1))\" \"$1\" \"$2\"; " +
+            $"else " +
+            $"mv -n -- \"$1\" \"$2\"; " +
+            $"fi' -- {oldEscaped} {newEscaped}";
+    }
+
     public async Task<OperationResult<SystemMetricsSnapshot>> SampleMetricsAsync(
         Guid sessionId,
         CancellationToken cancellationToken)

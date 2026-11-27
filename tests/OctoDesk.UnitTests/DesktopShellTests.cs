@@ -62,6 +62,34 @@ public sealed class DesktopShellTests
                 null,
                 4));
 
+        public Task<OperationResult<string>> RenameEntryAsync(
+            Guid sessionId,
+            string directoryPath,
+            string oldName,
+            string newName,
+            bool isDirectory,
+            CancellationToken cancellationToken)
+        {
+            if (string.Equals(newName, "conflict", StringComparison.Ordinal))
+            {
+                return Task.FromResult(new OperationResult<string>(
+                    Guid.NewGuid(),
+                    OperationStatus.Failed,
+                    1,
+                    null,
+                    "File exists",
+                    5));
+            }
+
+            return Task.FromResult(new OperationResult<string>(
+                Guid.NewGuid(),
+                OperationStatus.Ok,
+                0,
+                $"{directoryPath.TrimEnd('/')}/{newName}",
+                null,
+                5));
+        }
+
         public Task<OperationResult<SystemMetricsSnapshot>> SampleMetricsAsync(Guid sessionId, CancellationToken cancellationToken)
             => Task.FromResult(new OperationResult<SystemMetricsSnapshot>(
                 Guid.NewGuid(),
@@ -424,5 +452,39 @@ public sealed class DesktopShellTests
         Assert.Equal(RemoteFileKind.Audio, Make("track.mp3").FileKind);
         Assert.Equal(RemoteFileKind.Database, Make("octodesk.db").FileKind);
         Assert.Equal(RemoteFileKind.Text, Make("README.md").FileKind);
+    }
+
+    [Fact]
+    public async Task RenameFileEntryAsync_WhenRemoteAtomicCommandReportsConflict_ShouldFailAndShowDialog()
+    {
+        var host = new HostProfile(
+            Guid.NewGuid(),
+            "测试主机",
+            "10.0.0.10",
+            22,
+            "ubuntu",
+            ServerEnvironment.Development,
+            "默认分组",
+            "Ubuntu 24.04",
+            false,
+            AuthType.Password,
+            CredentialRef: "host:rename");
+
+        var sshStub = new StubSshSessionManager();
+        var hostService = new HostManagementService(new InMemoryHostRepository(host), new NoopCredentialStore());
+        using var vm = new DesktopShellViewModel(sshStub, hostService);
+        await vm.LoadSavedHostsAsync();
+        await vm.ConnectActiveWorkspaceAsync(CancellationToken.None);
+        await vm.TrustHostKeyAndConnectAsync(CancellationToken.None);
+
+        var entry = vm.ActiveWorkspace!.Files[0];
+        var ok = await vm.RenameFileEntryAsync(entry, "conflict");
+
+        Assert.False(ok);
+        Assert.True(vm.IsDialogOpen);
+        Assert.Contains("File exists", vm.DialogMessage);
+        // 失败后必须回滚恢复原实际名称
+        Assert.Equal("app", vm.ActiveWorkspace.Files[0].Name);
+        Assert.Equal("app", vm.SelectedFile?.Name);
     }
 }

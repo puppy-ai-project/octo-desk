@@ -278,10 +278,12 @@
                    x:Name="FileListBox"
                    Classes="file-list"
                    DoubleTapped="OnFileDoubleTapped"
+                   KeyDown="OnFileListKeyDown"
                    ItemsSource="{Binding DisplayFiles, RelativeSource={RelativeSource AncestorType=views:FileManagerView}}"
                    SelectedItem="{Binding SelectedFile, RelativeSource={RelativeSource AncestorType=views:FileManagerView}, Mode=TwoWay}">
             <ListBox.ContextMenu>
               <ContextMenu>
+                <MenuItem Header="重命名（Enter）" Click="OnRenameSelectedContextClick" />
                 <MenuItem Header="下载到宿主机（~/Downloads）" Click="OnDownloadSelectedContextClick" />
               </ContextMenu>
             </ListBox.ContextMenu>
@@ -329,14 +331,23 @@
                       </Viewbox>
                     </Grid>
 
-                    <TextBlock Grid.Column="1"
-                               Text="{Binding Name}"
-                               ToolTip.Tip="{Binding Name}"
+                    <Grid Grid.Column="1" VerticalAlignment="Center" Margin="0,0,8,0">
+                      <TextBlock x:Name="FileNameText"
+                                 Tag="FileNameLabel"
+                                 Text="{Binding Name}"
+                                 ToolTip.Tip="{Binding Name}"
+                                 FontWeight="Medium"
+                                 FontSize="12.5"
+                                 VerticalAlignment="Center"
+                                 TextTrimming="CharacterEllipsis" />
+                      <TextBox x:Name="RenameTextBox"
+                               Classes="inline-rename"
+                               IsVisible="False"
                                FontWeight="Medium"
                                FontSize="12.5"
-                               VerticalAlignment="Center"
-                               Margin="0,0,8,0"
-                               TextTrimming="CharacterEllipsis" />
+                               KeyDown="OnRenameTextBoxKeyDown"
+                               LostFocus="OnRenameTextBoxLostFocus" />
+                    </Grid>
 
                     <Border Grid.Column="2"
                             IsVisible="{Binding IsHidden}"
@@ -391,11 +402,13 @@
         <ListBox x:Name="FileGridBox"
                  Classes="file-grid"
                  DoubleTapped="OnFileDoubleTapped"
+                 KeyDown="OnFileListKeyDown"
                  IsVisible="{Binding IsGridView, RelativeSource={RelativeSource AncestorType=views:FileManagerView}}"
                  ItemsSource="{Binding DisplayFiles, RelativeSource={RelativeSource AncestorType=views:FileManagerView}}"
                  SelectedItem="{Binding SelectedFile, RelativeSource={RelativeSource AncestorType=views:FileManagerView}, Mode=TwoWay}">
           <ListBox.ContextMenu>
             <ContextMenu>
+              <MenuItem Header="重命名（Enter）" Click="OnRenameSelectedContextClick" />
               <MenuItem Header="下载到宿主机（~/Downloads）" Click="OnDownloadSelectedContextClick" />
             </ContextMenu>
           </ListBox.ContextMenu>
@@ -460,13 +473,26 @@
                     </Border>
                   </Grid>
                 </Border>
-                <TextBlock Text="{Binding Name}"
-                           FontSize="12"
+                <Grid Width="88">
+                  <TextBlock x:Name="FileNameText"
+                             Tag="FileNameLabel"
+                             Text="{Binding Name}"
+                             ToolTip.Tip="{Binding Name}"
+                             FontSize="12"
+                             FontWeight="Medium"
+                             TextAlignment="Center"
+                             TextTrimming="CharacterEllipsis"
+                             MaxLines="2"
+                             TextWrapping="Wrap" />
+                  <TextBox x:Name="RenameTextBox"
+                           Classes="inline-rename"
+                           IsVisible="False"
                            FontWeight="Medium"
+                           FontSize="12"
                            TextAlignment="Center"
-                           TextTrimming="CharacterEllipsis"
-                           MaxLines="2"
-                           TextWrapping="Wrap" />
+                           KeyDown="OnRenameTextBoxKeyDown"
+                           LostFocus="OnRenameTextBoxLostFocus" />
+                </Grid>
                 <TextBlock Text="{Binding SizeDisplay}"
                            FontSize="10.5"
                            Foreground="{DynamicResource MutedBrush}"

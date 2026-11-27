@@ -6,6 +6,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
+using Avalonia.Threading;
 using Avalonia.VisualTree;
 using OctoDesk.Core.Models;
 using OctoDesk.Modules.Services;
@@ -74,6 +75,9 @@ public partial class FileManagerView : UserControl
     public static readonly StyledProperty<Func<RemoteFileEntry, string, string?, Task<bool>>?> DownloadToDestinationHandlerProperty =
         AvaloniaProperty.Register<FileManagerView, Func<RemoteFileEntry, string, string?, Task<bool>>?>(nameof(DownloadToDestinationHandler));
 
+    public static readonly StyledProperty<Func<RemoteFileEntry, string, Task<bool>>?> RenameEntryHandlerProperty =
+        AvaloniaProperty.Register<FileManagerView, Func<RemoteFileEntry, string, Task<bool>>?>(nameof(RenameEntryHandler));
+
     public static readonly StyledProperty<bool> IsRemoteDragActiveProperty =
         AvaloniaProperty.Register<FileManagerView, bool>(nameof(IsRemoteDragActive), false);
 
@@ -106,6 +110,12 @@ public partial class FileManagerView : UserControl
     private double _columnResizeStartX;
     private double _columnResizeStartWidth;
     private bool _hasManualNameColumnWidth;
+
+    private RemoteFileEntry? _renamingEntry;
+    private TextBlock? _renamingLabel;
+    private TextBox? _renamingTextBox;
+    private bool _isCommittingRename;
+    private CancellationTokenSource? _pendingClickRenameCts;
 
     public FileManagerView()
     {
@@ -145,6 +155,7 @@ public partial class FileManagerView : UserControl
     public ICommand? UploadLocalPathsCommand { get => GetValue(UploadLocalPathsCommandProperty); set => SetValue(UploadLocalPathsCommandProperty, value); }
     public ICommand? DownloadRemoteEntryCommand { get => GetValue(DownloadRemoteEntryCommandProperty); set => SetValue(DownloadRemoteEntryCommandProperty, value); }
     public Func<RemoteFileEntry, string, string?, Task<bool>>? DownloadToDestinationHandler { get => GetValue(DownloadToDestinationHandlerProperty); set => SetValue(DownloadToDestinationHandlerProperty, value); }
+    public Func<RemoteFileEntry, string, Task<bool>>? RenameEntryHandler { get => GetValue(RenameEntryHandlerProperty); set => SetValue(RenameEntryHandlerProperty, value); }
     public bool IsRemoteDragActive { get => GetValue(IsRemoteDragActiveProperty); set => SetValue(IsRemoteDragActiveProperty, value); }
     public double NameColumnWidth { get => GetValue(NameColumnWidthProperty); set => SetValue(NameColumnWidthProperty, value); }
     public double SizeColumnWidth { get => GetValue(SizeColumnWidthProperty); set => SetValue(SizeColumnWidthProperty, value); }
@@ -257,10 +268,190 @@ public partial class FileManagerView : UserControl
 
     private void OnFileDoubleTapped(object? sender, TappedEventArgs e)
     {
+        CancelPendingClickRename();
+        if (_renamingEntry is not null) return;
+
         if (SelectedFile is not null && OpenEntryCommand?.CanExecute(SelectedFile) == true)
         {
             OpenEntryCommand.Execute(SelectedFile);
         }
+    }
+
+    private void OnFileListKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (_renamingEntry is not null) return;
+        if (e.Key is Key.Enter or Key.Return && SelectedFile is not null)
+        {
+            BeginInlineRename(SelectedFile);
+            e.Handled = true;
+        }
+    }
+
+    private void OnRenameSelectedContextClick(object? sender, RoutedEventArgs e)
+    {
+        if (SelectedFile is not null)
+        {
+            BeginInlineRename(SelectedFile);
+        }
+    }
+
+    private void OnRenameTextBoxKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key is Key.Enter or Key.Return)
+        {
+            e.Handled = true;
+            _ = CommitInlineRenameAsync();
+        }
+        else if (e.Key == Key.Escape)
+        {
+            e.Handled = true;
+            CancelInlineRename();
+        }
+    }
+
+    private void OnRenameTextBoxLostFocus(object? sender, RoutedEventArgs e)
+    {
+        if (_renamingEntry is not null && !_isCommittingRename)
+        {
+            _ = CommitInlineRenameAsync();
+        }
+    }
+
+    private void BeginInlineRename(RemoteFileEntry entry)
+    {
+        CancelPendingClickRename();
+        CancelInlineRename();
+
+        var activeListBox = IsListView ? FileListBox : FileGridBox;
+        if (activeListBox is null) return;
+
+        var container = activeListBox.ContainerFromItem(entry) as Visual;
+        if (container is null) return;
+
+        var label = container.GetVisualDescendants()
+            .OfType<TextBlock>()
+            .FirstOrDefault(tb => tb.Tag is string tag && tag == "FileNameLabel");
+        var textBox = container.GetVisualDescendants()
+            .OfType<TextBox>()
+            .FirstOrDefault(tb => tb.Name == "RenameTextBox");
+
+        if (label is null || textBox is null) return;
+
+        _renamingEntry = entry;
+        _renamingLabel = label;
+        _renamingTextBox = textBox;
+        _isCommittingRename = false;
+
+        label.IsVisible = false;
+        textBox.Text = entry.Name;
+        textBox.IsVisible = true;
+
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (_renamingTextBox != textBox) return;
+            textBox.Focus();
+
+            // 选中主文件名（不含扩展名），目录或无扩展名则全选
+            if (!entry.IsDirectory)
+            {
+                var lastDot = entry.Name.LastIndexOf('.');
+                if (lastDot > 0)
+                {
+                    textBox.SelectionStart = 0;
+                    textBox.SelectionEnd = lastDot;
+                    return;
+                }
+            }
+
+            textBox.SelectAll();
+        }, DispatcherPriority.Input);
+    }
+
+    private async Task CommitInlineRenameAsync()
+    {
+        if (_renamingEntry is null || _renamingTextBox is null || _isCommittingRename)
+        {
+            return;
+        }
+
+        _isCommittingRename = true;
+        var entry = _renamingEntry;
+        var newName = (_renamingTextBox.Text ?? string.Empty).Trim();
+
+        RestoreRenameVisuals();
+
+        try
+        {
+            if (!string.IsNullOrEmpty(newName) &&
+                !string.Equals(newName, entry.Name, StringComparison.Ordinal) &&
+                RenameEntryHandler is not null)
+            {
+                await RenameEntryHandler(entry, newName);
+            }
+        }
+        finally
+        {
+            _isCommittingRename = false;
+        }
+    }
+
+    private void CancelInlineRename()
+    {
+        if (_renamingEntry is null) return;
+        RestoreRenameVisuals();
+    }
+
+    private void RestoreRenameVisuals()
+    {
+        if (_renamingTextBox is not null)
+        {
+            _renamingTextBox.IsVisible = false;
+        }
+
+        if (_renamingLabel is not null)
+        {
+            _renamingLabel.IsVisible = true;
+        }
+
+        _renamingEntry = null;
+        _renamingLabel = null;
+        _renamingTextBox = null;
+    }
+
+    private void ScheduleClickRename(RemoteFileEntry entry)
+    {
+        CancelPendingClickRename();
+        var cts = new CancellationTokenSource();
+        _pendingClickRenameCts = cts;
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(320, cts.Token).ConfigureAwait(false);
+                Dispatcher.UIThread.Post(() =>
+                {
+                    if (!cts.IsCancellationRequested &&
+                        ReferenceEquals(SelectedFile, entry) &&
+                        !_isDraggingRemoteEntry &&
+                        _renamingEntry is null)
+                    {
+                        BeginInlineRename(entry);
+                    }
+                });
+            }
+            catch (OperationCanceledException)
+            {
+            }
+        });
+    }
+
+    private void CancelPendingClickRename()
+    {
+        if (_pendingClickRenameCts is null) return;
+        try { _pendingClickRenameCts.Cancel(); } catch (ObjectDisposedException) { }
+        _pendingClickRenameCts.Dispose();
+        _pendingClickRenameCts = null;
     }
 
     private void OnDownloadSelectedContextClick(object? sender, RoutedEventArgs e)
@@ -388,7 +579,20 @@ public partial class FileManagerView : UserControl
     private void OnFileAreaPointerPressed(object? sender, PointerPressedEventArgs e)
     {
         if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
-        if (e.ClickCount >= 2) return;
+
+        // 若正在内联重命名且点在输入框内，保持编辑态不触发拖拽
+        if (_renamingTextBox is not null &&
+            e.Source is Visual src &&
+            (ReferenceEquals(src, _renamingTextBox) || src.FindAncestorOfType<TextBox>() == _renamingTextBox))
+        {
+            return;
+        }
+
+        if (e.ClickCount >= 2)
+        {
+            CancelPendingClickRename();
+            return;
+        }
 
         var listBoxItem = (e.Source as Visual)?.FindAncestorOfType<ListBoxItem>();
         if (listBoxItem?.DataContext is RemoteFileEntry entry)
@@ -396,9 +600,21 @@ public partial class FileManagerView : UserControl
             _dragCandidateEntry = entry;
             _dragStartPoint = e.GetPosition(this);
             _isDraggingRemoteEntry = false;
+
+            // 当目标已被选中后，再次单击文件名标签则进入内联重命名（延迟 320ms 避开双击）
+            var clickedFileNameLabel = e.Source is TextBlock { Tag: string tag } && tag == "FileNameLabel";
+            if (clickedFileNameLabel && ReferenceEquals(SelectedFile, entry))
+            {
+                ScheduleClickRename(entry);
+            }
+            else
+            {
+                CancelPendingClickRename();
+            }
         }
         else
         {
+            CancelPendingClickRename();
             _dragCandidateEntry = null;
             _isDraggingRemoteEntry = false;
         }
@@ -420,6 +636,7 @@ public partial class FileManagerView : UserControl
             var dy = current.Y - _dragStartPoint.Y;
             if ((dx * dx) + (dy * dy) >= 36)
             {
+                CancelPendingClickRename();
                 var entry = _dragCandidateEntry;
 
                 // 双平台统一原生拖拽入口（macOS NSFilePromiseProvider / Windows OLE DoDragDrop + IDragSourceHelper）：

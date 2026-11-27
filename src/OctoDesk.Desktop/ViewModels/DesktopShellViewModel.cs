@@ -630,6 +630,91 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
     }
 
     /// <summary>
+    /// 供文件管理器内联重命名调用：直接由目标服务器原子命令执行（重名即失败），成功后刷新目录并高亮新项。
+    /// </summary>
+    public Func<RemoteFileEntry, string, Task<bool>> RenameEntryHandler => RenameFileEntryAsync;
+
+    public async Task<bool> RenameFileEntryAsync(RemoteFileEntry entry, string newName)
+    {
+        if (ActiveWorkspace is null || !ActiveWorkspace.IsConnected || ActiveWorkspace.SessionId == Guid.Empty)
+        {
+            ShowDialog("无法重命名", "请先建立 SSH 连接后再执行重命名。");
+            return false;
+        }
+
+        var trimmed = newName.Trim();
+        if (string.IsNullOrEmpty(trimmed) || string.Equals(trimmed, entry.Name, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var targetTab = ActiveWorkspace;
+        var originalPath = targetTab.CurrentPath;
+        var originalFiles = targetTab.Files;
+        var optimisticEntry = entry with { Name = trimmed };
+
+        // 确认瞬间先乐观显示最新名称，提升响应手感；若远端原子命令失败再回滚恢复实际名称
+        var replaced = false;
+        var optimisticList = new List<RemoteFileEntry>(originalFiles.Count);
+        foreach (var item in originalFiles)
+        {
+            if (!replaced && ReferenceEquals(item, entry))
+            {
+                optimisticList.Add(optimisticEntry);
+                replaced = true;
+            }
+            else if (!replaced && string.Equals(item.Name, entry.Name, StringComparison.Ordinal) && item.IsDirectory == entry.IsDirectory)
+            {
+                optimisticList.Add(optimisticEntry);
+                replaced = true;
+            }
+            else
+            {
+                optimisticList.Add(item);
+            }
+        }
+
+        if (replaced)
+        {
+            targetTab.Files = optimisticList;
+            SelectedFile = optimisticEntry;
+        }
+
+        var result = await _sshSessionManager.RenameEntryAsync(
+            targetTab.SessionId,
+            originalPath,
+            entry.Name,
+            trimmed,
+            entry.IsDirectory,
+            CancellationToken.None);
+
+        if (result.Status != OperationStatus.Ok)
+        {
+            // 修改失败时变更回实际名称并展示目标主机返回的错误原因
+            if (replaced && string.Equals(targetTab.CurrentPath, originalPath, StringComparison.Ordinal))
+            {
+                targetTab.Files = originalFiles;
+                SelectedFile = entry;
+            }
+
+            ShowDialog("重命名失败", result.Error ?? "目标名称已存在或无权修改。");
+            return false;
+        }
+
+        if (string.Equals(targetTab.CurrentPath, originalPath, StringComparison.Ordinal))
+        {
+            await LoadDirectoryInternalAsync(targetTab, targetTab.CurrentPath, pushHistory: false, CancellationToken.None);
+            var renamed = targetTab.Files.FirstOrDefault(f => string.Equals(f.Name, trimmed, StringComparison.Ordinal));
+            if (renamed is not null)
+            {
+                SelectedFile = renamed;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>
     /// 供文件管理器原生拖拽（如 macOS NSFilePromiseProvider）直接把远端文件/目录下载到宿主机指定目录。
     /// </summary>
     public Func<RemoteFileEntry, string, string?, Task<bool>> DownloadToDestinationHandler

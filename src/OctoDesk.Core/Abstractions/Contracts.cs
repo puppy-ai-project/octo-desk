@@ -24,6 +24,14 @@ public interface ISshSessionManager
         string? path,
         CancellationToken cancellationToken);
 
+    Task<OperationResult<string>> RenameEntryAsync(
+        Guid sessionId,
+        string directoryPath,
+        string oldName,
+        string newName,
+        bool isDirectory,
+        CancellationToken cancellationToken);
+
     Task<OperationResult<SystemMetricsSnapshot>> SampleMetricsAsync(
         Guid sessionId,
         CancellationToken cancellationToken);
