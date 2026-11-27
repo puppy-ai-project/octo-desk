@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblyName>OctoDesk.Desktop</AssemblyName>
+    <RootNamespace>OctoDesk.Desktop</RootNamespace>
+    <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Avalonia" />
+    <PackageReference Include="CommunityToolkit.Mvvm" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\OctoDesk.Core\OctoDesk.Core.csproj" />
+    <ProjectReference Include="..\OctoDesk.Application\OctoDesk.Application.csproj" />
+  </ItemGroup>
+</Project>

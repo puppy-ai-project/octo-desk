@@ -1,0 +1,869 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Globalization;
+using System.Net.Sockets;
+using System.Security.Cryptography;
+using System.Text.RegularExpressions;
+using OctoDesk.Core.Abstractions;
+using OctoDesk.Core.Models;
+using Renci.SshNet;
+using Renci.SshNet.Common;
+using Renci.SshNet.Sftp;
+
+namespace OctoDesk.Infrastructure.Ssh;
+
+/// <summary>
+/// 基于 SSH.NET 的真实会话与数据引擎。
+/// 严格遵守技术方案 v2.1：SshClient 与 SftpClient 独立连接、串行锁保护、主机指纹核验、
+/// 禁止解析 ls 人类可读输出、独立 /proc 采样（不解析 top 屏幕）、参数严格校验防注入。
+/// </summary>
+public sealed partial class SshNetSessionManager : ISshSessionManager, IDisposable
+{
+    private static readonly TimeSpan DefaultConnectTimeout = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan DefaultKeepAlive = TimeSpan.FromSeconds(30);
+    private static readonly HashSet<string> AllowedServiceActions = ["start", "stop", "restart"];
+
+    private readonly IHostRepository _hostRepository;
+    private readonly ICredentialStore _credentialStore;
+    private readonly ConcurrentDictionary<Guid, ActiveSshSession> _sessions = new();
+
+    public SshNetSessionManager(IHostRepository hostRepository, ICredentialStore credentialStore)
+    {
+        _hostRepository = hostRepository;
+        _credentialStore = credentialStore;
+    }
+
+    public bool IsRealBackendAvailable => true;
+
+    public async Task<OperationResult<SessionConnectResult>> ConnectHostAsync(
+        HostProfile host,
+        string? runtimeSecret,
+        bool trustPresentedHostKey,
+        CancellationToken cancellationToken)
+    {
+        var requestId = Guid.NewGuid();
+        var stopwatch = Stopwatch.StartNew();
+
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeoutCts.CancelAfter(DefaultConnectTimeout);
+
+        try
+        {
+            var secret = runtimeSecret;
+            if (string.IsNullOrEmpty(secret) && !string.IsNullOrWhiteSpace(host.CredentialRef))
+            {
+                secret = await _credentialStore.GetSecretAsync(host.CredentialRef, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+
+            var knownKey = await _hostRepository.GetHostKeyAsync(host.HostId, cancellationToken)
+                .ConfigureAwait(false);
+
+            var authMethod = BuildAuthenticationMethod(host.Username, host.AuthType, host.PrivateKeyPath, secret);
+            var sshInfo = CreateConnectionInfo(host.Address, host.Port, host.Username, authMethod);
+
+            string? presentedAlgorithm = null;
+            string? presentedFingerprint = null;
+            var hostKeyMismatch = false;
+            var requiresTrust = false;
+
+            var sshClient = new SshClient(sshInfo) { KeepAliveInterval = DefaultKeepAlive };
+            sshClient.HostKeyReceived += (_, args) =>
+            {
+                presentedAlgorithm = args.HostKeyName;
+                presentedFingerprint = ComputeSha256Fingerprint(args.HostKey);
+
+                if (knownKey is not null)
+                {
+                    if (string.Equals(knownKey.FingerprintSha256, presentedFingerprint, StringComparison.Ordinal))
+                    {
+                        args.CanTrust = true;
+                    }
+                    else
+                    {
+                        hostKeyMismatch = true;
+                        args.CanTrust = false;
+                    }
+                }
+                else if (trustPresentedHostKey)
+                {
+                    args.CanTrust = true;
+                }
+                else
+                {
+                    requiresTrust = true;
+                    args.CanTrust = false;
+                }
+            };
+
+            try
+            {
+                await sshClient.ConnectAsync(timeoutCts.Token).ConfigureAwait(false);
+            }
+            catch (SshConnectionException) when (hostKeyMismatch || requiresTrust)
+            {
+                sshClient.Dispose();
+                stopwatch.Stop();
+                var pendingData = new SessionConnectResult(
+                    Connected: false,
+                    SessionId: Guid.Empty,
+                    Generation: 0,
+                    LatencyMs: null,
+                    HomeDirectory: null,
+                    OsPrettyName: null,
+                    KernelRelease: null,
+                    RequiresHostKeyTrust: requiresTrust,
+                    HostKeyMismatch: hostKeyMismatch,
+                    HostKeyAlgorithm: presentedAlgorithm,
+                    HostKeySha256Fingerprint: presentedFingerprint,
+                    ExpectedFingerprintSha256: knownKey?.FingerprintSha256,
+                    ErrorMessage: hostKeyMismatch
+                        ? "检测到远端主机指纹与历史记录不一致，已自动阻断连接以防范中间人攻击。"
+                        : "首次连接该服务器，请核验主机 SHA-256 指纹后确认是否信任。");
+
+                return new OperationResult<SessionConnectResult>(
+                    requestId,
+                    OperationStatus.Failed,
+                    null,
+                    pendingData,
+                    pendingData.ErrorMessage,
+                    stopwatch.ElapsedMilliseconds);
+            }
+
+            if (knownKey is null && trustPresentedHostKey && presentedAlgorithm is not null && presentedFingerprint is not null)
+            {
+                await _hostRepository.SaveHostKeyAsync(
+                    new TrustedHostKey(host.HostId, presentedAlgorithm, presentedFingerprint, DateTimeOffset.UtcNow),
+                    cancellationToken).ConfigureAwait(false);
+            }
+
+            // 建立独立 SFTP 连接（遵循技术方案第 5 节：SshClient 与 SftpClient 独立连接）
+            var sftpAuth = BuildAuthenticationMethod(host.Username, host.AuthType, host.PrivateKeyPath, secret);
+            var sftpInfo = CreateConnectionInfo(host.Address, host.Port, host.Username, sftpAuth);
+            var sftpClient = new SftpClient(sftpInfo) { KeepAliveInterval = DefaultKeepAlive };
+            sftpClient.HostKeyReceived += (_, args) =>
+            {
+                var fp = ComputeSha256Fingerprint(args.HostKey);
+                args.CanTrust = string.Equals(fp, presentedFingerprint, StringComparison.Ordinal);
+            };
+
+            string? homeDir = null;
+            try
+            {
+                await sftpClient.ConnectAsync(timeoutCts.Token).ConfigureAwait(false);
+                homeDir = sftpClient.WorkingDirectory;
+            }
+            catch
+            {
+                // SFTP 未启用时明确禁用 SFTP 能力，不阻断 SSH 基础能力
+                sftpClient.Dispose();
+                sftpClient = null;
+            }
+
+            var (osName, kernel) = await ProbeBasicSystemInfoAsync(sshClient, timeoutCts.Token).ConfigureAwait(false);
+            stopwatch.Stop();
+
+            var sessionId = Guid.NewGuid();
+            var session = new ActiveSshSession(sessionId, host, sshClient, sftpClient, osName, kernel);
+            _sessions[sessionId] = session;
+
+            var connectData = new SessionConnectResult(
+                Connected: true,
+                SessionId: sessionId,
+                Generation: 1,
+                LatencyMs: (int)Math.Min(int.MaxValue, stopwatch.ElapsedMilliseconds),
+                HomeDirectory: string.IsNullOrWhiteSpace(homeDir) ? "/" : homeDir,
+                OsPrettyName: osName,
+                KernelRelease: kernel,
+                RequiresHostKeyTrust: false,
+                HostKeyMismatch: false,
+                HostKeyAlgorithm: presentedAlgorithm,
+                HostKeySha256Fingerprint: presentedFingerprint,
+                ExpectedFingerprintSha256: knownKey?.FingerprintSha256,
+                ErrorMessage: null);
+
+            return new OperationResult<SessionConnectResult>(
+                requestId,
+                OperationStatus.Ok,
+                0,
+                connectData,
+                null,
+                stopwatch.ElapsedMilliseconds);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            stopwatch.Stop();
+            return FailureResult<SessionConnectResult>(requestId, OperationStatus.Cancelled, "已取消连接。", stopwatch.ElapsedMilliseconds);
+        }
+        catch (OperationCanceledException)
+        {
+            stopwatch.Stop();
+            return FailureResult<SessionConnectResult>(requestId, OperationStatus.Timeout, "连接超时（15 秒），请检查主机地址、端口或网络。", stopwatch.ElapsedMilliseconds);
+        }
+        catch (SshAuthenticationException)
+        {
+            stopwatch.Stop();
+            return FailureResult<SessionConnectResult>(requestId, OperationStatus.Failed, "SSH 认证失败：请检查用户名、密码或私钥及口令。", stopwatch.ElapsedMilliseconds);
+        }
+        catch (SocketException ex)
+        {
+            stopwatch.Stop();
+            return FailureResult<SessionConnectResult>(requestId, OperationStatus.Failed, $"网络连接失败（{ex.SocketErrorCode}），请检查主机地址与端口。", stopwatch.ElapsedMilliseconds);
+        }
+        catch (Exception ex)
+        {
+            stopwatch.Stop();
+            return FailureResult<SessionConnectResult>(requestId, OperationStatus.Failed, $"连接失败：{ex.Message}", stopwatch.ElapsedMilliseconds);
+        }
+    }
+
+    public async Task<OperationResult<ConnectionTestResult>> TestConnectionAsync(
+        CreateHostRequest request,
+        CancellationToken cancellationToken)
+    {
+        var requestId = Guid.NewGuid();
+        var stopwatch = Stopwatch.StartNew();
+
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeoutCts.CancelAfter(DefaultConnectTimeout);
+
+        try
+        {
+            var authMethod = BuildAuthenticationMethod(request.Username, request.AuthType, request.PrivateKeyPath, request.Secret);
+            var connectionInfo = CreateConnectionInfo(request.Address, request.Port, request.Username, authMethod);
+
+            string? hostKeyAlgorithm = null;
+            string? hostKeySha256 = null;
+
+            using var client = new SshClient(connectionInfo);
+            client.HostKeyReceived += (_, args) =>
+            {
+                hostKeyAlgorithm = args.HostKeyName;
+                hostKeySha256 = ComputeSha256Fingerprint(args.HostKey);
+                args.CanTrust = true;
+            };
+
+            await client.ConnectAsync(timeoutCts.Token).ConfigureAwait(false);
+            client.Disconnect();
+            stopwatch.Stop();
+
+            var data = new ConnectionTestResult(
+                Succeeded: true,
+                Message: $"连接与认证成功（耗时 {stopwatch.ElapsedMilliseconds} ms）",
+                HostKeyAlgorithm: hostKeyAlgorithm,
+                HostKeySha256Fingerprint: hostKeySha256,
+                DurationMs: stopwatch.ElapsedMilliseconds);
+
+            return new OperationResult<ConnectionTestResult>(requestId, OperationStatus.Ok, 0, data, null, stopwatch.ElapsedMilliseconds);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            stopwatch.Stop();
+            return FailureResult<ConnectionTestResult>(requestId, OperationStatus.Cancelled, "已取消连接测试。", stopwatch.ElapsedMilliseconds);
+        }
+        catch (OperationCanceledException)
+        {
+            stopwatch.Stop();
+            return FailureResult<ConnectionTestResult>(requestId, OperationStatus.Timeout, "连接超时（15 秒），请检查主机地址、端口或防火墙策略。", stopwatch.ElapsedMilliseconds);
+        }
+        catch (SshAuthenticationException)
+        {
+            stopwatch.Stop();
+            return FailureResult<ConnectionTestResult>(requestId, OperationStatus.Failed, "SSH 认证失败：请检查用户名、密码或私钥及口令是否正确。", stopwatch.ElapsedMilliseconds);
+        }
+        catch (SocketException ex)
+        {
+            stopwatch.Stop();
+            return FailureResult<ConnectionTestResult>(requestId, OperationStatus.Failed, $"网络不可达或端口拒绝连接（{ex.SocketErrorCode}）。", stopwatch.ElapsedMilliseconds);
+        }
+        catch (Exception ex)
+        {
+            stopwatch.Stop();
+            return FailureResult<ConnectionTestResult>(requestId, OperationStatus.Failed, $"连接测试失败：{ex.Message}", stopwatch.ElapsedMilliseconds);
+        }
+    }
+
+    public async Task<OperationResult<RemoteDirectoryListing>> ListDirectoryAsync(
+        Guid sessionId,
+        string? path,
+        CancellationToken cancellationToken)
+    {
+        var requestId = Guid.NewGuid();
+        var stopwatch = Stopwatch.StartNew();
+
+        if (!_sessions.TryGetValue(sessionId, out var session))
+        {
+            return FailureResult<RemoteDirectoryListing>(requestId, OperationStatus.Failed, "会话不存在或已断开。", 0);
+        }
+
+        if (session.SftpClient is null || !session.SftpClient.IsConnected)
+        {
+            return FailureResult<RemoteDirectoryListing>(requestId, OperationStatus.Failed, "远端 SFTP 子系统不可用或已断开。", 0);
+        }
+
+        await session.SftpLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var targetPath = string.IsNullOrWhiteSpace(path)
+                ? session.SftpClient.WorkingDirectory
+                : path;
+
+            var entries = new List<RemoteFileEntry>();
+            await foreach (var item in session.SftpClient.ListDirectoryAsync(targetPath, cancellationToken).ConfigureAwait(false))
+            {
+                if (item.Name is "." or "..")
+                {
+                    continue;
+                }
+
+                entries.Add(new RemoteFileEntry(
+                    Name: item.Name,
+                    IsDirectory: item.IsDirectory,
+                    SizeDisplay: item.IsDirectory ? "—" : FormatFileSize(item.Length),
+                    ModifiedDisplay: item.LastWriteTime.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture),
+                    Permissions: FormatPermissions(item),
+                    Owner: item.UserId.ToString(CultureInfo.InvariantCulture)));
+            }
+
+            var ordered = entries
+                .OrderByDescending(e => e.IsDirectory)
+                .ThenBy(e => e.Name, StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+
+            stopwatch.Stop();
+            return new OperationResult<RemoteDirectoryListing>(
+                requestId,
+                OperationStatus.Ok,
+                0,
+                new RemoteDirectoryListing(targetPath, ordered),
+                null,
+                stopwatch.ElapsedMilliseconds);
+        }
+        catch (Exception ex)
+        {
+            stopwatch.Stop();
+            return FailureResult<RemoteDirectoryListing>(requestId, OperationStatus.Failed, $"读取目录失败：{ex.Message}", stopwatch.ElapsedMilliseconds);
+        }
+        finally
+        {
+            session.SftpLock.Release();
+        }
+    }
+
+    public async Task<OperationResult<SystemMetricsSnapshot>> SampleMetricsAsync(
+        Guid sessionId,
+        CancellationToken cancellationToken)
+    {
+        var requestId = Guid.NewGuid();
+        var stopwatch = Stopwatch.StartNew();
+
+        if (!_sessions.TryGetValue(sessionId, out var session) || !session.SshClient.IsConnected)
+        {
+            return FailureResult<SystemMetricsSnapshot>(requestId, OperationStatus.Failed, "SSH 会话未连接。", 0);
+        }
+
+        const string probeScript =
+            "LC_ALL=C sh -c '" +
+            "echo \"===CPU===\"; head -n 1 /proc/stat 2>/dev/null; " +
+            "echo \"===CORES===\"; nproc 2>/dev/null || echo 0; " +
+            "echo \"===MEM===\"; grep -E \"^(MemTotal|MemAvailable):\" /proc/meminfo 2>/dev/null; " +
+            "echo \"===UPTIME===\"; cat /proc/uptime 2>/dev/null; " +
+            "echo \"===DISK===\"; df -P -B1 / 2>/dev/null | tail -n 1" +
+            "'";
+
+        try
+        {
+            var output = await RunExecAsync(session, probeScript, cancellationToken).ConfigureAwait(false);
+            var snapshot = ParseMetricsOutput(session, output);
+            stopwatch.Stop();
+
+            return new OperationResult<SystemMetricsSnapshot>(
+                requestId,
+                OperationStatus.Ok,
+                0,
+                snapshot,
+                null,
+                stopwatch.ElapsedMilliseconds);
+        }
+        catch (Exception ex)
+        {
+            stopwatch.Stop();
+            return FailureResult<SystemMetricsSnapshot>(requestId, OperationStatus.Failed, $"采样系统监控失败：{ex.Message}", stopwatch.ElapsedMilliseconds);
+        }
+    }
+
+    public async Task<OperationResult<IReadOnlyList<RemoteServiceEntry>>> ListServicesAsync(
+        Guid sessionId,
+        CancellationToken cancellationToken)
+    {
+        var requestId = Guid.NewGuid();
+        var stopwatch = Stopwatch.StartNew();
+
+        if (!_sessions.TryGetValue(sessionId, out var session) || !session.SshClient.IsConnected)
+        {
+            return FailureResult<IReadOnlyList<RemoteServiceEntry>>(requestId, OperationStatus.Failed, "SSH 会话未连接。", 0);
+        }
+
+        try
+        {
+            var check = await RunExecAsync(session, "command -v systemctl >/dev/null 2>&1 && echo OK || echo NO_SYSTEMD", cancellationToken)
+                .ConfigureAwait(false);
+            if (!check.Trim().Equals("OK", StringComparison.Ordinal))
+            {
+                stopwatch.Stop();
+                return FailureResult<IReadOnlyList<RemoteServiceEntry>>(
+                    requestId,
+                    OperationStatus.Failed,
+                    "当前服务器未检测到 systemd（systemctl 不可用）。",
+                    stopwatch.ElapsedMilliseconds);
+            }
+
+            var output = await RunExecAsync(
+                session,
+                "LC_ALL=C systemctl list-units --type=service --all --no-pager --no-legend",
+                cancellationToken).ConfigureAwait(false);
+
+            var services = ParseSystemdServices(output);
+            stopwatch.Stop();
+
+            return new OperationResult<IReadOnlyList<RemoteServiceEntry>>(
+                requestId,
+                OperationStatus.Ok,
+                0,
+                services,
+                null,
+                stopwatch.ElapsedMilliseconds);
+        }
+        catch (Exception ex)
+        {
+            stopwatch.Stop();
+            return FailureResult<IReadOnlyList<RemoteServiceEntry>>(requestId, OperationStatus.Failed, $"获取服务列表失败：{ex.Message}", stopwatch.ElapsedMilliseconds);
+        }
+    }
+
+    public async Task<OperationResult<string>> ExecuteServiceActionAsync(
+        Guid sessionId,
+        string unitName,
+        string action,
+        CancellationToken cancellationToken)
+    {
+        var requestId = Guid.NewGuid();
+        var stopwatch = Stopwatch.StartNew();
+
+        if (!AllowedServiceActions.Contains(action))
+        {
+            return FailureResult<string>(requestId, OperationStatus.Failed, $"不支持的服务操作：{action}", 0);
+        }
+
+        if (string.IsNullOrWhiteSpace(unitName) || unitName.StartsWith('-') || !SafeUnitNameRegex().IsMatch(unitName))
+        {
+            return FailureResult<string>(requestId, OperationStatus.Failed, "服务名称包含非法字符，已拒绝执行。", 0);
+        }
+
+        if (!_sessions.TryGetValue(sessionId, out var session) || !session.SshClient.IsConnected)
+        {
+            return FailureResult<string>(requestId, OperationStatus.Failed, "SSH 会话未连接。", 0);
+        }
+
+        var escapedUnit = EscapePosixSingleQuoted(unitName);
+        var command = $"LC_ALL=C sudo -n systemctl {action} -- {escapedUnit} 2>&1 || LC_ALL=C systemctl {action} -- {escapedUnit} 2>&1";
+
+        try
+        {
+            var (exitCode, stdout, stderr) = await RunExecDetailedAsync(session, command, cancellationToken).ConfigureAwait(false);
+            stopwatch.Stop();
+
+            if (exitCode != 0)
+            {
+                var err = string.IsNullOrWhiteSpace(stderr) ? stdout : stderr;
+                return new OperationResult<string>(
+                    requestId,
+                    OperationStatus.Failed,
+                    exitCode,
+                    null,
+                    string.IsNullOrWhiteSpace(err) ? $"systemctl {action} 执行失败（退出码 {exitCode}），可能需要 sudo 权限。" : err.Trim(),
+                    stopwatch.ElapsedMilliseconds);
+            }
+
+            return new OperationResult<string>(
+                requestId,
+                OperationStatus.Ok,
+                exitCode,
+                $"已执行 systemctl {action} {unitName}",
+                null,
+                stopwatch.ElapsedMilliseconds);
+        }
+        catch (Exception ex)
+        {
+            stopwatch.Stop();
+            return FailureResult<string>(requestId, OperationStatus.Failed, $"执行服务操作失败：{ex.Message}", stopwatch.ElapsedMilliseconds);
+        }
+    }
+
+    public Task DisconnectAsync(Guid sessionId, CancellationToken cancellationToken)
+    {
+        if (_sessions.TryRemove(sessionId, out var session))
+        {
+            session.Dispose();
+        }
+
+        return Task.CompletedTask;
+    }
+
+    public void Dispose()
+    {
+        foreach (var kv in _sessions)
+        {
+            if (_sessions.TryRemove(kv.Key, out var session))
+            {
+                session.Dispose();
+            }
+        }
+    }
+
+    private static async Task<(string OsName, string Kernel)> ProbeBasicSystemInfoAsync(
+        SshClient sshClient,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            using var cmd = sshClient.CreateCommand(
+                "LC_ALL=C sh -c 'grep -E \"^PRETTY_NAME=\" /etc/os-release 2>/dev/null | head -n 1 | cut -d= -f2- | tr -d \"\\\"\"; echo \"---\"; uname -r 2>/dev/null'");
+            cmd.CommandTimeout = TimeSpan.FromSeconds(8);
+            var result = await Task.Run(() => cmd.Execute(), cancellationToken).ConfigureAwait(false);
+            var parts = result.Split("---", StringSplitOptions.TrimEntries);
+            var os = parts.Length > 0 && !string.IsNullOrWhiteSpace(parts[0]) ? parts[0] : "Linux";
+            var kernel = parts.Length > 1 && !string.IsNullOrWhiteSpace(parts[1]) ? parts[1] : "未知";
+            return (os, kernel);
+        }
+        catch
+        {
+            return ("Linux", "未知");
+        }
+    }
+
+    private static async Task<string> RunExecAsync(
+        ActiveSshSession session,
+        string commandText,
+        CancellationToken cancellationToken)
+    {
+        var (_, stdout, _) = await RunExecDetailedAsync(session, commandText, cancellationToken).ConfigureAwait(false);
+        return stdout;
+    }
+
+    private static async Task<(int ExitCode, string Stdout, string Stderr)> RunExecDetailedAsync(
+        ActiveSshSession session,
+        string commandText,
+        CancellationToken cancellationToken)
+    {
+        await session.ExecLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            using var cmd = session.SshClient.CreateCommand(commandText);
+            cmd.CommandTimeout = TimeSpan.FromSeconds(12);
+            var stdout = await Task.Run(() => cmd.Execute(), cancellationToken).ConfigureAwait(false);
+            return (cmd.ExitStatus ?? -1, stdout, cmd.Error);
+        }
+        finally
+        {
+            session.ExecLock.Release();
+        }
+    }
+
+    private static SystemMetricsSnapshot ParseMetricsOutput(ActiveSshSession session, string output)
+    {
+        var sections = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        string? current = null;
+        foreach (var rawLine in output.Split('\n'))
+        {
+            var line = rawLine.Trim();
+            if (line.StartsWith("===", StringComparison.Ordinal) && line.EndsWith("===", StringComparison.Ordinal))
+            {
+                current = line.Trim('=');
+                sections[current] = [];
+            }
+            else if (current is not null && !string.IsNullOrWhiteSpace(line))
+            {
+                sections[current].Add(line);
+            }
+        }
+
+        double? cpuPercent = null;
+        if (sections.TryGetValue("CPU", out var cpuLines) && cpuLines.Count > 0)
+        {
+            var tokens = cpuLines[0].Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (tokens.Length >= 5 && tokens[0] == "cpu")
+            {
+                ulong total = 0;
+                for (var i = 1; i < tokens.Length; i++)
+                {
+                    if (ulong.TryParse(tokens[i], out var v))
+                    {
+                        total += v;
+                    }
+                }
+
+                var idle = ulong.TryParse(tokens[4], out var idleVal) ? idleVal : 0UL;
+                if (tokens.Length > 5 && ulong.TryParse(tokens[5], out var iowait))
+                {
+                    idle += iowait;
+                }
+
+                if (session.HasPreviousCpuSample && total > session.PrevCpuTotal)
+                {
+                    var deltaTotal = total - session.PrevCpuTotal;
+                    var deltaIdle = idle >= session.PrevCpuIdle ? idle - session.PrevCpuIdle : 0UL;
+                    cpuPercent = Math.Clamp((1.0 - (double)deltaIdle / deltaTotal) * 100.0, 0, 100);
+                }
+
+                session.PrevCpuTotal = total;
+                session.PrevCpuIdle = idle;
+                session.HasPreviousCpuSample = true;
+            }
+        }
+
+        var cores = 0;
+        if (sections.TryGetValue("CORES", out var coreLines) && coreLines.Count > 0)
+        {
+            _ = int.TryParse(coreLines[0], out cores);
+        }
+
+        double? memPercent = null;
+        var memDetail = "未知";
+        if (sections.TryGetValue("MEM", out var memLines))
+        {
+            long totalKb = 0;
+            long availKb = 0;
+            foreach (var line in memLines)
+            {
+                var parts = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length >= 2 && long.TryParse(parts[1], out var kb))
+                {
+                    if (parts[0].StartsWith("MemTotal", StringComparison.Ordinal)) totalKb = kb;
+                    else if (parts[0].StartsWith("MemAvailable", StringComparison.Ordinal)) availKb = kb;
+                }
+            }
+
+            if (totalKb > 0)
+            {
+                var usedKb = Math.Max(0, totalKb - availKb);
+                memPercent = Math.Clamp((double)usedKb / totalKb * 100.0, 0, 100);
+                memDetail = $"{FormatFileSize(usedKb * 1024)} / {FormatFileSize(totalKb * 1024)}";
+            }
+        }
+
+        var uptimeDisplay = "未知";
+        if (sections.TryGetValue("UPTIME", out var upLines) && upLines.Count > 0)
+        {
+            var first = upLines[0].Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault();
+            if (double.TryParse(first, CultureInfo.InvariantCulture, out var seconds))
+            {
+                var span = TimeSpan.FromSeconds(seconds);
+                uptimeDisplay = span.Days > 0
+                    ? $"{span.Days} 天 {span.Hours} 小时"
+                    : $"{span.Hours} 小时 {span.Minutes} 分钟";
+            }
+        }
+
+        double? diskPercent = null;
+        var diskDetail = "未知";
+        if (sections.TryGetValue("DISK", out var diskLines) && diskLines.Count > 0)
+        {
+            var parts = diskLines[0].Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length >= 5 && long.TryParse(parts[1], out var totalBytes) && long.TryParse(parts[2], out var usedBytes))
+            {
+                var pctText = parts[4].TrimEnd('%');
+                if (double.TryParse(pctText, CultureInfo.InvariantCulture, out var pct))
+                {
+                    diskPercent = pct;
+                }
+
+                diskDetail = $"{FormatFileSize(usedBytes)} / {FormatFileSize(totalBytes)}";
+            }
+        }
+
+        return new SystemMetricsSnapshot(
+            OsPrettyName: session.OsPrettyName,
+            KernelRelease: session.KernelRelease,
+            UptimeDisplay: uptimeDisplay,
+            CpuCores: cores,
+            CpuPercent: cpuPercent,
+            MemoryPercent: memPercent,
+            MemoryDetail: memDetail,
+            DiskRootPercent: diskPercent,
+            DiskRootDetail: diskDetail,
+            SampledAt: DateTimeOffset.Now);
+    }
+
+    private static IReadOnlyList<RemoteServiceEntry> ParseSystemdServices(string output)
+    {
+        var list = new List<RemoteServiceEntry>();
+        foreach (var raw in output.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var line = raw.Trim();
+            if (string.IsNullOrEmpty(line))
+            {
+                continue;
+            }
+
+            if (line.StartsWith("●", StringComparison.Ordinal))
+            {
+                line = line[1..].TrimStart();
+            }
+
+            var parts = line.Split(' ', 5, StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length < 4)
+            {
+                continue;
+            }
+
+            var unit = parts[0];
+            var active = parts[2];
+            var sub = parts[3];
+            var desc = parts.Length >= 5 ? parts[4] : string.Empty;
+            var isRunning = string.Equals(active, "active", StringComparison.OrdinalIgnoreCase);
+
+            list.Add(new RemoteServiceEntry(
+                UnitName: unit,
+                ActiveState: $"{active} ({sub})",
+                IsRunning: isRunning,
+                AutoStartState: parts[1],
+                Description: desc,
+                MainPidDisplay: "—",
+                MemoryDisplay: "—"));
+        }
+
+        return list;
+    }
+
+    private static ConnectionInfo CreateConnectionInfo(
+        string address,
+        int port,
+        string username,
+        AuthenticationMethod authMethod)
+    {
+        return new ConnectionInfo(address.Trim(), port, username.Trim(), authMethod)
+        {
+            Timeout = DefaultConnectTimeout
+        };
+    }
+
+    private static AuthenticationMethod BuildAuthenticationMethod(
+        string username,
+        AuthType authType,
+        string? privateKeyPath,
+        string? secret)
+    {
+        var cleanUser = username.Trim();
+        if (authType == AuthType.PrivateKey)
+        {
+            var rawPath = privateKeyPath?.Trim() ?? string.Empty;
+            var expandedPath = ExpandHomePath(rawPath);
+            if (!File.Exists(expandedPath))
+            {
+                throw new FileNotFoundException($"找不到私钥文件：{rawPath}");
+            }
+
+            var keyFile = string.IsNullOrEmpty(secret)
+                ? new PrivateKeyFile(expandedPath)
+                : new PrivateKeyFile(expandedPath, secret);
+            return new PrivateKeyAuthenticationMethod(cleanUser, keyFile);
+        }
+
+        if (string.IsNullOrEmpty(secret))
+        {
+            throw new InvalidOperationException("未保存登录密码，请输入 SSH 密码后再连接。");
+        }
+
+        return new PasswordAuthenticationMethod(cleanUser, secret);
+    }
+
+    private static string ExpandHomePath(string path)
+    {
+        if (path.StartsWith("~/", StringComparison.Ordinal) || path == "~")
+        {
+            var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            return path.Length == 1 ? home : Path.Combine(home, path[2..]);
+        }
+
+        return path;
+    }
+
+    private static string ComputeSha256Fingerprint(byte[] hostKey)
+    {
+        var hash = SHA256.HashData(hostKey);
+        return $"SHA256:{Convert.ToBase64String(hash).TrimEnd('=')}";
+    }
+
+    private static string FormatFileSize(long bytes)
+    {
+        if (bytes < 1024) return $"{bytes} B";
+        double value = bytes;
+        string[] units = ["B", "KB", "MB", "GB", "TB"];
+        var idx = 0;
+        while (value >= 1024 && idx < units.Length - 1)
+        {
+            value /= 1024;
+            idx++;
+        }
+
+        return $"{value:0.#} {units[idx]}";
+    }
+
+    private static string FormatPermissions(ISftpFile item)
+    {
+        var prefix = item.IsDirectory ? 'd' : item.IsSymbolicLink ? 'l' : '-';
+        return $"{prefix}" +
+               $"{(item.OwnerCanRead ? 'r' : '-')}{(item.OwnerCanWrite ? 'w' : '-')}{(item.OwnerCanExecute ? 'x' : '-')}" +
+               $"{(item.GroupCanRead ? 'r' : '-')}{(item.GroupCanWrite ? 'w' : '-')}{(item.GroupCanExecute ? 'x' : '-')}" +
+               $"{(item.OthersCanRead ? 'r' : '-')}{(item.OthersCanWrite ? 'w' : '-')}{(item.OthersCanExecute ? 'x' : '-')}";
+    }
+
+    private static string EscapePosixSingleQuoted(string value)
+        => "'" + value.Replace("'", "'\"'\"'", StringComparison.Ordinal) + "'";
+
+    private static OperationResult<T> FailureResult<T>(Guid requestId, OperationStatus status, string error, long durationMs)
+        => new(requestId, status, null, default, error, durationMs);
+
+    [GeneratedRegex("^[A-Za-z0-9@._:-]+$")]
+    private static partial Regex SafeUnitNameRegex();
+
+    private sealed class ActiveSshSession : IDisposable
+    {
+        public ActiveSshSession(
+            Guid sessionId,
+            HostProfile host,
+            SshClient sshClient,
+            SftpClient? sftpClient,
+            string osPrettyName,
+            string kernelRelease)
+        {
+            SessionId = sessionId;
+            Host = host;
+            SshClient = sshClient;
+            SftpClient = sftpClient;
+            OsPrettyName = osPrettyName;
+            KernelRelease = kernelRelease;
+        }
+
+        public Guid SessionId { get; }
+        public HostProfile Host { get; }
+        public SshClient SshClient { get; }
+        public SftpClient? SftpClient { get; }
+        public string OsPrettyName { get; }
+        public string KernelRelease { get; }
+        public SemaphoreSlim ExecLock { get; } = new(1, 1);
+        public SemaphoreSlim SftpLock { get; } = new(1, 1);
+        public bool HasPreviousCpuSample { get; set; }
+        public ulong PrevCpuTotal { get; set; }
+        public ulong PrevCpuIdle { get; set; }
+
+        public void Dispose()
+        {
+            try { SftpClient?.Dispose(); } catch { }
+            try { SshClient.Dispose(); } catch { }
+            ExecLock.Dispose();
+            SftpLock.Dispose();
+        }
+    }
+}

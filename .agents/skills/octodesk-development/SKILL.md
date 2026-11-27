@@ -7,7 +7,7 @@ description: OctoDesk 项目的强制开发规范。适用于 C#、Avalonia、AX
 
 ## 1. 执行规则
 
-本 Skill 面向 Codex。使用 MUST（必须）、MUST NOT（禁止）、SHOULD（建议）区分约束。开始前读取 AGENTS.md、相关技术/UI 文档、现有代码和测试。当前方案文档位于 `doc/SSH-Desktop-技术方案-v1.1.md`，涉及 UI 时还须读取 `doc/SSH-Desktop-UI方案-v1.1.md`。技术方案 v1.1 描述了 Tauri/Rust/Vue 技术栈，与仓库 `AGENTS.md` 规定的 C#/.NET/Avalonia 技术栈冲突；不得仅凭旧方案推翻 AGENTS.md。若任务需要依据该冲突作架构决策，先说明冲突并请求用户确认。
+本 Skill 面向 Codex。使用 MUST（必须）、MUST NOT（禁止）、SHOULD（建议）区分约束。项目技术方案以 OctoDesk v2.1 或仓库内更新且经所有者批准的版本为准。开始前读取 AGENTS.md、相关技术/UI 文档、现有代码和测试。若需求与架构或安全约束冲突，说明冲突并请求决策，不自行更换技术栈。
 
 - MUST 先定位调用链、现有接口、状态所有者及影响范围，再修改代码。
 - MUST 优先复用现有组件；仅修改与任务相关的文件，不顺手重构、不覆盖用户未提交修改。
@@ -76,9 +76,28 @@ description: OctoDesk 项目的强制开发规范。适用于 C#、Avalonia、AX
 - 默认时长：悬浮 100ms、菜单 150ms、打开 220ms、关闭 180ms、最小化 280ms、Tab 切换 180ms。不得为动画阻塞业务或输入。
 - 避免全屏实时模糊、每帧重建控件树和大量布局计算。60 FPS 是验收目标，不是未经测试的性能保证；平台毛玻璃允许合理降级。
 
+### 6.1 自定义窗口与弹层（强制）
+
+- MUST 所有应用可见窗口使用 OctoDesk 自定义窗口外观，包括主窗口、新建独立窗口、设置、关于、登录、文件选择、确认、错误提示、模态及非模态弹窗。
+- MUST NOT 使用系统默认标题栏、边框、窗口控制按钮、MessageBox、系统文件选择器或系统默认对话框作为业务 UI。不得因开发方便回退到系统样式。
+- 顶层窗口允许使用 Avalonia Window 作为必要的操作系统承载容器；关闭系统窗口装饰（如 SystemDecorations=None，以锁定版本 API 为准），使用统一自定义窗口模板。虚拟应用窗口及普通弹层使用应用内部控件，不额外创建系统窗口。
+- MUST 自行实现标题栏、关闭/最小化/最大化/还原按钮、拖动区域、缩放边缘、双击标题栏、焦点状态、阴影、圆角、主题及进出场动画。顶层移动、缩放和窗口状态变化可调用 Avalonia 或平台窗口 API，禁止重复模拟操作系统窗口管理。
+- MUST 建立共享 CustomWindow、WindowChrome、DialogHost、DialogService 等组件（名称可遵循现有架构），统一视觉 Token、交互、键盘导航、焦点恢复、模态遮罩、Esc 取消及无障碍语义；禁止各模块重复实现窗口外壳。
+- MUST 保留系统任务栏/Dock、Alt+Tab/Cmd+Tab、窗口层级、多显示器、高 DPI、最大化工作区及系统快捷键等必要集成；macOS/Windows 分别实测窗口拖动、缩放、全屏、焦点和关闭行为。
+- MUST 自定义文件选择器区分本地与远程路径，遵循文件访问权限；不得绕过操作系统安全限制。操作系统强制的权限授权、安全认证、系统菜单等非应用可控界面属于例外，不得仿冒或绕过。
+- MUST NOT 使用 WebView 或 HTML 实现自定义窗口。动画优先使用 Avalonia Composition，支持中断及减少动态效果。
+- 验收：两个平台均无应用主动调用的默认系统窗口装饰或业务对话框；主窗口、独立窗口、虚拟窗口、设置及文件选择器外观一致；多窗口 Tab 迁移、拖动缩放、键盘操作、焦点恢复及系统窗口集成通过测试。平台限制必须明确报告，不得静默降级为默认系统 UI。
+
+### 6.2 统一图标与控件样式管理（强制）
+
+- MUST 将全项目所有图标集中在 `src/OctoDesk.App/Themes/OctoDeskIcons.axaml` 统一管理（统一现代矢量 `StreamGeometry` 与语义画刷），通过 `{DynamicResource Icon*}` 引用；同类对象（尤其是目录/文件夹、文件类型、工具栏、侧边栏、路径栏、桌面图标与 Dock）必须使用完全一致的图标资源。
+- MUST NOT 在各业务视图 AXAML 中散落硬编码 `Path Data`，MUST NOT 使用系统 Emoji（如 `📁`、`⚙️`、`💾`）或杂乱字符替代正式 UI 图标。
+- MUST 将所有按钮、输入框、列表/网格视图等通用控件样式集中在 `src/OctoDesk.App/Themes/OctoDeskStyles.axaml` 统一管理，在 `App.axaml` 全局加载；任何新增页面或模块创建按钮时必须复用已定义样式类（默认次级按钮、`primary`、`danger`、`toolbar-icon`、`segment-btn`、`menubar-chip`、`path-crumb`、`flat` 等），禁止在各页面重复手写按钮底色、圆角、内边距及悬停态。
+- SHOULD 每次 UI 变更构建验证通过后，自动重启运行 `OctoDesk.App` 以便直观验收。
+
 ## 7. 多窗口、Tab 与会话隔离
 
-- 单进程、多原生 Window、每 Window 多服务器 Tab、每 Tab 多虚拟窗口。
+- 单进程、多顶层自定义窗口（Avalonia Window 仅作系统承载容器）、每窗口多服务器 Tab、每 Tab 多虚拟窗口；所有窗口遵守 6.1 自定义窗口规范。
 - WorkspaceManager、SessionManager 是全局权威；使用 windowId/workspaceId/hostId/sessionId/authContextId/generation/requestId/revision/sequence 明确作用域。
 - 禁止以当前选中 Tab、主机名称或全局 CurrentHost 推断异步请求目标；捕获明确会话身份，拒绝过期代次和越权请求。
 - 一个工作区只能归属一个原生窗口；Tab 切换不关闭 SSH、PTY 或传输任务。
@@ -117,9 +136,22 @@ description: OctoDesk 项目的强制开发规范。适用于 C#、Avalonia、AX
 
 - 不使用 xterm.js/WebView；M0 验证原生控件及 SSH.NET PTY resize 能力，未通过不得宣称完成。
 - 终端状态机与渲染分离；处理 UTF-8 分片、宽字符、组合字符、ANSI/VT、备用屏幕、滚动缓冲、选区、光标、中文 IME 和键盘映射。
-- 输出有界缓冲、批量渲染；隐藏 Tab 保持 PTY，恢复时按序列同步，丢失明确标记。
+- 输出有界缓冲、批量渲染；隐藏 Tab 保持 PTY，恢复时按权威状态快照与序列同步，失步明确标记。
 - OSC 剪贴板及危险控制序列默认禁用或确认；不得记录密码或默认持久化完整终端输出。
 - Vim/top、窗口 resize、断线、重连、粘贴及多终端隔离必须测试；断线后不保证恢复原 PTY。
+
+### 10.1 实时命令强制约束
+
+- 普通短命令使用 SSH Exec，分别收集 stdout/stderr、退出码；长日志可用非 PTY 流式通道；交互命令使用 SSH.NET ShellStream + PTY。不得通过命令名称猜测执行模式，用户在终端输入的命令直接交给远端 shell。
+- 每个终端拥有独立 terminalId、会话租约、PTY、输入队列和 VT 状态；请求绑定 sessionId/generation。持续双向传输字节，增量 UTF-8 解码和 ANSI/VT 解析，不能用 TextBox 追加文本模拟终端。按序处理光标、清屏、滚动区域、备用屏幕、宽字符、组合字符、颜色及鼠标报告；按协商能力设置 TERM。
+- 支持 top、htop、vim、watch、tail -f、less、tmux（远端已有时），Ctrl+C、Ctrl+D、方向键、中文 IME、选区、复制粘贴。Ctrl+C 在终端焦点下发送控制字节，复制使用独立快捷键；多行粘贴确认。不得自动安装远端程序。
+- 根据可用区域和字符尺寸计算行列，合并 resize 请求，向远端发送 SSH window-change；必须验证锁定 SSH.NET 版本的 API，未通过时记录阻断并提交替代方案审批，不得假装已同步。
+- 后台终端持续读取并按序解析，隐藏时暂停绘制而非暂停协议处理；使用有界队列、背压、有限滚动历史和合并 UI 更新，不任意丢弃控制序列。若无法维持正确状态，明确标记失步并提供重新连接/新建终端，不伪造恢复。Tab 迁移只重绑视图；断线不保证恢复原 PTY。关闭终端释放其专属资源，不误断其他任务。
+- OSC 剪贴板及危险本地动作默认禁止或确认；不默认持久化终端输入输出。原生终端组件、PTY resize、IME、双平台渲染均为 M0 阻断验证项，禁止 WebView/xterm.js。
+
+### 10.2 图形化监控
+
+图形化任务管理器独立于交互式终端，不解析 top 的 ANSI 屏幕。通过 SSH Exec 采集 /proc/stat、/proc/meminfo、/proc/loadavg、/proc/uptime、/proc/net/dev、/proc/diskstats、ps 指定字段及 df -P（按能力启用）。CPU、网络、磁盘 IO 使用两次采样差值及实际间隔，首次或计数器重置显示未知；默认 3 秒可调，同一认证会话共享采样，禁止重叠轮询。隐藏视图停止非必要订阅，恢复立即刷新；断线标记过期。进程列表虚拟化、稳定选中 PID 与启动时间，结束前复核身份，默认 TERM，KILL 二次确认。
 
 ## 11. 数据、依赖与发布
 

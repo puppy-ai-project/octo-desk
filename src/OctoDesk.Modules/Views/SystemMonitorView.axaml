@@ -1,0 +1,56 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:views="using:OctoDesk.Modules.Views"
+             x:Class="OctoDesk.Modules.Views.SystemMonitorView"
+             x:DataType="views:SystemMonitorView">
+  <ScrollViewer Background="{DynamicResource SurfaceBrush}" Padding="16">
+    <StackPanel Spacing="14">
+      <!-- 真实主机摘要 -->
+      <Border Background="{DynamicResource SurfaceSecondaryBrush}"
+              BorderBrush="{DynamicResource BorderBrushToken}"
+              BorderThickness="1"
+              CornerRadius="8"
+              Padding="12,10">
+        <WrapPanel Orientation="Horizontal" ItemHeight="20">
+          <TextBlock Text="{Binding Metrics.OsPrettyName, RelativeSource={RelativeSource AncestorType=views:SystemMonitorView}, StringFormat=发行版：{0}, FallbackValue=发行版：未知}" FontSize="12" Margin="0,0,18,0" />
+          <TextBlock Text="{Binding Metrics.KernelRelease, RelativeSource={RelativeSource AncestorType=views:SystemMonitorView}, StringFormat=内核：{0}, FallbackValue=内核：未知}" FontSize="12" Margin="0,0,18,0" />
+          <TextBlock Text="{Binding Metrics.UptimeDisplay, RelativeSource={RelativeSource AncestorType=views:SystemMonitorView}, StringFormat=运行时间：{0}, FallbackValue=运行时间：未知}" FontSize="12" Margin="0,0,18,0" />
+          <TextBlock Text="{Binding Metrics.CpuCores, RelativeSource={RelativeSource AncestorType=views:SystemMonitorView}, StringFormat=CPU：{0} 核, FallbackValue=CPU：未知}" FontSize="12" Foreground="{DynamicResource MutedBrush}" />
+        </WrapPanel>
+      </Border>
+
+      <!-- 真实 3 核心指标卡片 -->
+      <UniformGrid Columns="3" Rows="1">
+        <Border Background="{DynamicResource SurfaceSecondaryBrush}" BorderBrush="{DynamicResource BorderBrushToken}" BorderThickness="1" CornerRadius="10" Padding="14" Margin="0,0,8,0">
+          <StackPanel Spacing="6">
+            <TextBlock Text="CPU 使用率（/proc/stat 差值）" FontSize="11.5" Foreground="{DynamicResource MutedBrush}" />
+            <TextBlock Text="{Binding CpuSummary, RelativeSource={RelativeSource AncestorType=views:SystemMonitorView}}" FontSize="22" FontWeight="SemiBold" FontFamily="SF Mono, Menlo, Consolas, monospace" />
+            <ProgressBar Value="{Binding Metrics.CpuPercent, RelativeSource={RelativeSource AncestorType=views:SystemMonitorView}, FallbackValue=0, TargetNullValue=0}" Minimum="0" Maximum="100" Height="5" Foreground="{DynamicResource AccentBrush}" />
+          </StackPanel>
+        </Border>
+
+        <Border Background="{DynamicResource SurfaceSecondaryBrush}" BorderBrush="{DynamicResource BorderBrushToken}" BorderThickness="1" CornerRadius="10" Padding="14" Margin="4,0">
+          <StackPanel Spacing="6">
+            <TextBlock Text="内存使用（/proc/meminfo）" FontSize="11.5" Foreground="{DynamicResource MutedBrush}" />
+            <TextBlock Text="{Binding MemorySummary, RelativeSource={RelativeSource AncestorType=views:SystemMonitorView}}" FontSize="22" FontWeight="SemiBold" FontFamily="SF Mono, Menlo, Consolas, monospace" />
+            <TextBlock Text="{Binding Metrics.MemoryDetail, RelativeSource={RelativeSource AncestorType=views:SystemMonitorView}, FallbackValue=未知}" FontSize="11" Foreground="{DynamicResource MutedBrush}" />
+            <ProgressBar Value="{Binding Metrics.MemoryPercent, RelativeSource={RelativeSource AncestorType=views:SystemMonitorView}, FallbackValue=0, TargetNullValue=0}" Minimum="0" Maximum="100" Height="5" Foreground="{DynamicResource SuccessBrush}" />
+          </StackPanel>
+        </Border>
+
+        <Border Background="{DynamicResource SurfaceSecondaryBrush}" BorderBrush="{DynamicResource BorderBrushToken}" BorderThickness="1" CornerRadius="10" Padding="14" Margin="8,0,0,0">
+          <StackPanel Spacing="6">
+            <TextBlock Text="根分区磁盘（df -P /）" FontSize="11.5" Foreground="{DynamicResource MutedBrush}" />
+            <TextBlock Text="{Binding DiskSummary, RelativeSource={RelativeSource AncestorType=views:SystemMonitorView}}" FontSize="22" FontWeight="SemiBold" FontFamily="SF Mono, Menlo, Consolas, monospace" />
+            <TextBlock Text="{Binding Metrics.DiskRootDetail, RelativeSource={RelativeSource AncestorType=views:SystemMonitorView}, FallbackValue=未知}" FontSize="11" Foreground="{DynamicResource MutedBrush}" />
+            <ProgressBar Value="{Binding Metrics.DiskRootPercent, RelativeSource={RelativeSource AncestorType=views:SystemMonitorView}, FallbackValue=0, TargetNullValue=0}" Minimum="0" Maximum="100" Height="5" Foreground="{DynamicResource WarningBrush}" />
+          </StackPanel>
+        </Border>
+      </UniformGrid>
+
+      <TextBlock Text="{Binding Metrics.SampledAt, RelativeSource={RelativeSource AncestorType=views:SystemMonitorView}, StringFormat=最后采样时间：{0:HH:mm:ss}（每 3 秒自动刷新，切换 Tab 或断线自动停止）}"
+                 FontSize="11.5"
+                 Foreground="{DynamicResource MutedBrush}" />
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>

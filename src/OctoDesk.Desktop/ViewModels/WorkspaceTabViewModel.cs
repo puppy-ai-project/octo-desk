@@ -1,0 +1,193 @@
+using System.Collections.ObjectModel;
+using CommunityToolkit.Mvvm.ComponentModel;
+using OctoDesk.Core.Models;
+
+namespace OctoDesk.Desktop.ViewModels;
+
+/// <summary>
+/// 单个真实服务器工作区 Tab 的视图模型，严格隔离会话身份、目录状态、监控与服务数据。
+/// </summary>
+public sealed partial class WorkspaceTabViewModel : ObservableObject
+{
+    private readonly List<string> _pathHistory = [];
+    private int _historyIndex = -1;
+
+    public WorkspaceTabViewModel(HostProfile host, Guid ownerWindowId)
+    {
+        WorkspaceId = Guid.NewGuid();
+        OwnerWindowId = ownerWindowId;
+        Host = host;
+        OsSummary = host.OsSummary;
+        Files = [];
+        Services = [];
+        Breadcrumbs = [];
+    }
+
+    public Guid WorkspaceId { get; }
+    public Guid OwnerWindowId { get; }
+    public HostProfile Host { get; private set; }
+
+    public void UpdateHost(HostProfile updated) => Host = updated;
+
+    public Guid SessionId { get; set; }
+    public long Generation { get; set; }
+    public string HomeDirectory { get; set; } = "/";
+
+    public string Name => Host.Name;
+    public string AddressDisplay => $"{Host.Username}@{Host.Address}:{Host.Port}";
+    public ServerEnvironment Environment => Host.Environment;
+    public bool IsProduction => Environment == ServerEnvironment.Production;
+    public bool IsStaging => Environment == ServerEnvironment.Staging;
+
+    public string EnvironmentBadgeText => Environment switch
+    {
+        ServerEnvironment.Production => "生产",
+        ServerEnvironment.Staging => "测试",
+        ServerEnvironment.Database => "数据库",
+        _ => "开发"
+    };
+
+    [ObservableProperty]
+    private IReadOnlyList<RemoteFileEntry> _files;
+
+    public ObservableCollection<RemoteServiceEntry> Services { get; }
+    public ObservableCollection<PathBreadcrumbSegment> Breadcrumbs { get; }
+
+    [ObservableProperty]
+    private string _osSummary;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsConnected))]
+    [NotifyPropertyChangedFor(nameof(IsConnecting))]
+    [NotifyPropertyChangedFor(nameof(IsDisconnected))]
+    [NotifyPropertyChangedFor(nameof(ConnectionStatusText))]
+    private ConnectionState _state = ConnectionState.Disconnected;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ConnectionStatusText))]
+    private int? _latencyMs;
+
+    [ObservableProperty]
+    private string _cpuSummary = "未知";
+
+    [ObservableProperty]
+    private string _memorySummary = "未知";
+
+    [ObservableProperty]
+    private string _diskSummary = "未知";
+
+    [ObservableProperty]
+    private SystemMetricsSnapshot? _metrics;
+
+    [ObservableProperty]
+    private string _currentPath = "/";
+
+    [ObservableProperty]
+    private string _currentDirectoryName = "/";
+
+    [ObservableProperty]
+    private string? _fileManagerMessage;
+
+    [ObservableProperty]
+    private string? _servicesMessage;
+
+    [ObservableProperty]
+    private bool _isActive;
+
+    public bool IsConnected => State == ConnectionState.Ready;
+    public bool IsConnecting => State is ConnectionState.Connecting or ConnectionState.VerifyingHost or ConnectionState.Authenticating or ConnectionState.Probing;
+    public bool IsDisconnected => !IsConnected;
+
+    public bool CanGoBack => _historyIndex > 0;
+    public bool CanGoForward => _historyIndex >= 0 && _historyIndex < _pathHistory.Count - 1;
+
+    public string ConnectionStatusText => State switch
+    {
+        ConnectionState.Ready => $"已连接 · {LatencyMs ?? 0}ms",
+        ConnectionState.Connecting => "连接中…",
+        ConnectionState.VerifyingHost => "校验主机指纹…",
+        ConnectionState.Authenticating => "身份认证中…",
+        ConnectionState.Probing => "探测系统能力…",
+        _ => "未连接"
+    };
+
+    public void RecordPathVisit(string path, bool pushHistory = true)
+    {
+        var normalized = NormalizePath(path);
+        CurrentPath = normalized;
+        CurrentDirectoryName = normalized == "/"
+            ? Host.Name
+            : normalized.Split('/', StringSplitOptions.RemoveEmptyEntries).LastOrDefault() ?? "/";
+
+        if (pushHistory)
+        {
+            if (_historyIndex < _pathHistory.Count - 1)
+            {
+                _pathHistory.RemoveRange(_historyIndex + 1, _pathHistory.Count - _historyIndex - 1);
+            }
+
+            if (_pathHistory.Count == 0 || !string.Equals(_pathHistory[^1], normalized, StringComparison.Ordinal))
+            {
+                _pathHistory.Add(normalized);
+                _historyIndex = _pathHistory.Count - 1;
+            }
+        }
+
+        OnPropertyChanged(nameof(CanGoBack));
+        OnPropertyChanged(nameof(CanGoForward));
+        RebuildBreadcrumbs(normalized);
+    }
+
+    public string? TryMoveBack()
+    {
+        if (!CanGoBack) return null;
+        _historyIndex--;
+        OnPropertyChanged(nameof(CanGoBack));
+        OnPropertyChanged(nameof(CanGoForward));
+        return _pathHistory[_historyIndex];
+    }
+
+    public string? TryMoveForward()
+    {
+        if (!CanGoForward) return null;
+        _historyIndex++;
+        OnPropertyChanged(nameof(CanGoBack));
+        OnPropertyChanged(nameof(CanGoForward));
+        return _pathHistory[_historyIndex];
+    }
+
+    public void ApplyMetrics(SystemMetricsSnapshot snapshot)
+    {
+        Metrics = snapshot;
+        OsSummary = snapshot.OsPrettyName;
+        CpuSummary = snapshot.CpuPercent.HasValue ? $"{snapshot.CpuPercent.Value:0.#}%" : "采样中";
+        MemorySummary = snapshot.MemoryPercent.HasValue ? $"{snapshot.MemoryPercent.Value:0.#}%" : "未知";
+        DiskSummary = snapshot.DiskRootPercent.HasValue ? $"{snapshot.DiskRootPercent.Value:0.#}%" : "未知";
+    }
+
+    private void RebuildBreadcrumbs(string normalizedPath)
+    {
+        Breadcrumbs.Clear();
+        var segments = normalizedPath.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        Breadcrumbs.Add(new PathBreadcrumbSegment(Host.Name, "/", IsHostRoot: true, IsCurrent: segments.Length == 0));
+
+        var acc = string.Empty;
+        for (var i = 0; i < segments.Length; i++)
+        {
+            acc += "/" + segments[i];
+            Breadcrumbs.Add(new PathBreadcrumbSegment(
+                segments[i],
+                acc,
+                IsHostRoot: false,
+                IsCurrent: i == segments.Length - 1));
+        }
+    }
+
+    private static string NormalizePath(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return "/";
+        var trimmed = path.Trim();
+        if (!trimmed.StartsWith('/')) trimmed = "/" + trimmed;
+        return trimmed.Length > 1 ? trimmed.TrimEnd('/') : trimmed;
+    }
+}

@@ -1,0 +1,328 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:models="using:OctoDesk.Core.Models"
+             xmlns:views="using:OctoDesk.Modules.Views"
+             x:Class="OctoDesk.Modules.Views.FileManagerView"
+             x:DataType="views:FileManagerView">
+  <Grid ColumnDefinitions="184,*">
+    <!-- Finder 风格左侧边栏（全部使用统一矢量图标并绑定真实导航命令） -->
+    <Border Grid.Column="0"
+            Background="{DynamicResource SurfaceSidebarBrush}"
+            BorderBrush="{DynamicResource BorderBrushToken}"
+            BorderThickness="0,0,1,0"
+            Padding="10,10">
+      <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <StackPanel Spacing="3">
+          <TextBlock Text="常用位置"
+                     FontSize="11"
+                     FontWeight="SemiBold"
+                     Foreground="{DynamicResource MutedBrush}"
+                     Margin="8,4,8,4" />
+
+          <Button Classes="sidebar-nav"
+                  Command="{Binding GoHomeCommand, RelativeSource={RelativeSource AncestorType=views:FileManagerView}}">
+            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+              <Viewbox Width="15" Height="15" VerticalAlignment="Center">
+                <Path Data="{DynamicResource IconHome}" Stroke="{DynamicResource AccentBrush}" StrokeThickness="1.8" StrokeLineCap="Round" StrokeJoin="Round" />
+              </Viewbox>
+              <TextBlock Text="主目录" FontSize="12.5" Foreground="{DynamicResource TextBrush}" VerticalAlignment="Center" />
+            </StackPanel>
+          </Button>
+
+          <Button Classes="sidebar-nav"
+                  Command="{Binding NavigateCommand, RelativeSource={RelativeSource AncestorType=views:FileManagerView}}"
+                  CommandParameter="/">
+            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+              <Viewbox Width="15" Height="15" VerticalAlignment="Center">
+                <Path Data="{DynamicResource IconHardDrive}" Stroke="{DynamicResource MutedBrush}" StrokeThickness="1.8" StrokeLineCap="Round" StrokeJoin="Round" />
+              </Viewbox>
+              <TextBlock Text="根目录 /" FontSize="12.5" Foreground="{DynamicResource TextBrush}" VerticalAlignment="Center" />
+            </StackPanel>
+          </Button>
+
+          <TextBlock Text="系统目录"
+                     FontSize="11"
+                     FontWeight="SemiBold"
+                     Foreground="{DynamicResource MutedBrush}"
+                     Margin="8,14,8,4" />
+
+          <Button Classes="sidebar-nav"
+                  Command="{Binding NavigateCommand, RelativeSource={RelativeSource AncestorType=views:FileManagerView}}"
+                  CommandParameter="/etc">
+            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+              <Viewbox Width="15" Height="15" VerticalAlignment="Center">
+                <Path Data="{DynamicResource IconSliders}" Stroke="{DynamicResource MutedBrush}" StrokeThickness="1.8" StrokeLineCap="Round" StrokeJoin="Round" />
+              </Viewbox>
+              <TextBlock Text="/etc" FontSize="12.5" Foreground="{DynamicResource TextBrush}" VerticalAlignment="Center" />
+            </StackPanel>
+          </Button>
+
+          <Button Classes="sidebar-nav"
+                  Command="{Binding NavigateCommand, RelativeSource={RelativeSource AncestorType=views:FileManagerView}}"
+                  CommandParameter="/var/log">
+            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+              <Viewbox Width="15" Height="15" VerticalAlignment="Center">
+                <Path Data="{DynamicResource IconFileDoc}" Stroke="{DynamicResource MutedBrush}" StrokeThickness="1.8" StrokeLineCap="Round" StrokeJoin="Round" />
+              </Viewbox>
+              <TextBlock Text="/var/log" FontSize="12.5" Foreground="{DynamicResource TextBrush}" VerticalAlignment="Center" />
+            </StackPanel>
+          </Button>
+
+          <Button Classes="sidebar-nav"
+                  Command="{Binding NavigateCommand, RelativeSource={RelativeSource AncestorType=views:FileManagerView}}"
+                  CommandParameter="/tmp">
+            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+              <Viewbox Width="15" Height="15" VerticalAlignment="Center">
+                <Path Data="{DynamicResource IconFolderFill}" Fill="{DynamicResource FolderBlueBrush}" />
+              </Viewbox>
+              <TextBlock Text="/tmp" FontSize="12.5" Foreground="{DynamicResource TextBrush}" VerticalAlignment="Center" />
+            </StackPanel>
+          </Button>
+        </StackPanel>
+      </ScrollViewer>
+    </Border>
+
+    <!-- 右侧内容区：极简 Finder 工具栏 + 列表/网格双视图 + 真实底部路径栏 -->
+    <Grid Grid.Column="1" RowDefinitions="40,*,28" Background="{DynamicResource SurfaceBrush}">
+      <!-- 顶部工具栏 -->
+      <Border Grid.Row="0"
+              BorderBrush="{DynamicResource BorderBrushToken}"
+              BorderThickness="0,0,0,1"
+              Padding="10,0">
+        <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto,Auto">
+          <!-- 前进/后退 -->
+          <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+            <Button Classes="toolbar-icon"
+                    Command="{Binding GoBackCommand, RelativeSource={RelativeSource AncestorType=views:FileManagerView}}"
+                    ToolTip.Tip="后退">
+              <Viewbox Width="14" Height="14">
+                <Path Data="{DynamicResource IconChevronLeft}" Stroke="{DynamicResource MutedBrush}" StrokeThickness="2" StrokeLineCap="Round" StrokeJoin="Round" />
+              </Viewbox>
+            </Button>
+            <Button Classes="toolbar-icon"
+                    Command="{Binding GoForwardCommand, RelativeSource={RelativeSource AncestorType=views:FileManagerView}}"
+                    ToolTip.Tip="前进">
+              <Viewbox Width="14" Height="14">
+                <Path Data="{DynamicResource IconChevronRight}" Stroke="{DynamicResource MutedBrush}" StrokeThickness="2" StrokeLineCap="Round" StrokeJoin="Round" />
+              </Viewbox>
+            </Button>
+          </StackPanel>
+
+          <!-- 当前目录名 -->
+          <TextBlock Grid.Column="1"
+                     Text="{Binding CurrentDirectoryName, RelativeSource={RelativeSource AncestorType=views:FileManagerView}}"
+                     FontSize="13.5"
+                     FontWeight="SemiBold"
+                     Foreground="{DynamicResource TextBrush}"
+                     VerticalAlignment="Center"
+                     Margin="10,0,0,0" />
+
+          <!-- 列表 / 网格 视图分段切换 -->
+          <Border Grid.Column="3"
+                  Background="{DynamicResource SurfaceSecondaryBrush}"
+                  BorderBrush="{DynamicResource BorderBrushToken}"
+                  BorderThickness="1"
+                  CornerRadius="7"
+                  Padding="2"
+                  Margin="0,0,6,0"
+                  VerticalAlignment="Center">
+            <StackPanel Orientation="Horizontal" Spacing="2">
+              <Button x:Name="ListViewBtn"
+                      Classes="segment-btn active"
+                      Click="OnSelectListViewClick"
+                      ToolTip.Tip="列表视图">
+                <Viewbox Width="13" Height="13">
+                  <Path Data="{DynamicResource IconViewList}" Stroke="{DynamicResource TextBrush}" StrokeThickness="2" StrokeLineCap="Round" />
+                </Viewbox>
+              </Button>
+              <Button x:Name="GridViewBtn"
+                      Classes="segment-btn"
+                      Click="OnSelectGridViewClick"
+                      ToolTip.Tip="网格视图">
+                <Viewbox Width="13" Height="13">
+                  <Path Data="{DynamicResource IconViewGrid}" Stroke="{DynamicResource MutedBrush}" StrokeThickness="1.9" StrokeLineCap="Round" StrokeJoin="Round" />
+                </Viewbox>
+              </Button>
+            </StackPanel>
+          </Border>
+
+          <!-- 显示/隐藏 隐藏文件 -->
+          <Button Grid.Column="4"
+                  x:Name="ToggleHiddenBtn"
+                  Classes="toolbar-icon"
+                  Click="OnToggleHiddenFilesClick"
+                  ToolTip.Tip="显示 / 隐藏隐藏文件（以 . 开头）"
+                  Margin="0,0,4,0"
+                  VerticalAlignment="Center">
+            <Viewbox Width="15" Height="15">
+              <Path Data="{DynamicResource IconEye}" Stroke="{DynamicResource AccentBrush}" StrokeThickness="1.8" StrokeLineCap="Round" StrokeJoin="Round" />
+            </Viewbox>
+          </Button>
+
+          <!-- 刷新 -->
+          <Button Grid.Column="5"
+                  Classes="toolbar-icon"
+                  Command="{Binding RefreshCommand, RelativeSource={RelativeSource AncestorType=views:FileManagerView}}"
+                  ToolTip.Tip="刷新目录"
+                  VerticalAlignment="Center">
+            <Viewbox Width="14" Height="14">
+              <Path Data="{DynamicResource IconRefresh}" Stroke="{DynamicResource MutedBrush}" StrokeThickness="1.9" StrokeLineCap="Round" StrokeJoin="Round" />
+            </Viewbox>
+          </Button>
+        </Grid>
+      </Border>
+
+      <!-- 视图区域：列表视图 / 网格视图 + 空态/状态提示 -->
+      <Grid Grid.Row="1">
+        <!-- 1. 列表视图 -->
+        <Grid RowDefinitions="30,*"
+              IsVisible="{Binding IsListView, RelativeSource={RelativeSource AncestorType=views:FileManagerView}}">
+          <Border Grid.Row="0"
+                  Background="{DynamicResource SurfaceSecondaryBrush}"
+                  BorderBrush="{DynamicResource BorderBrushToken}"
+                  BorderThickness="0,0,0,1"
+                  Padding="14,0">
+            <Grid ColumnDefinitions="*,78,136,96,56">
+              <TextBlock Grid.Column="0" Text="名称" VerticalAlignment="Center" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource MutedBrush}" Margin="0,0,12,0" />
+              <TextBlock Grid.Column="1" Text="大小" VerticalAlignment="Center" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource MutedBrush}" Margin="0,0,12,0" />
+              <TextBlock Grid.Column="2" Text="修改时间" VerticalAlignment="Center" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource MutedBrush}" Margin="0,0,12,0" />
+              <TextBlock Grid.Column="3" Text="权限" VerticalAlignment="Center" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource MutedBrush}" Margin="0,0,12,0" />
+              <TextBlock Grid.Column="4" Text="UID" VerticalAlignment="Center" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource MutedBrush}" />
+            </Grid>
+          </Border>
+
+          <ListBox Grid.Row="1"
+                   Classes="file-list"
+                   DoubleTapped="OnFileDoubleTapped"
+                   ItemsSource="{Binding DisplayFiles, RelativeSource={RelativeSource AncestorType=views:FileManagerView}}"
+                   SelectedItem="{Binding SelectedFile, RelativeSource={RelativeSource AncestorType=views:FileManagerView}, Mode=TwoWay}">
+            <ListBox.ItemTemplate>
+              <DataTemplate x:DataType="models:RemoteFileEntry">
+                <Grid ColumnDefinitions="*,78,136,96,56" Opacity="{Binding ItemOpacity}">
+                  <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="9" VerticalAlignment="Center" Margin="0,0,12,0">
+                    <Viewbox Width="17" Height="17" IsVisible="{Binding IsDirectory}" VerticalAlignment="Center">
+                      <Path Data="{DynamicResource IconFolderFill}" Fill="{DynamicResource FolderBlueBrush}" />
+                    </Viewbox>
+                    <Viewbox Width="16" Height="16" IsVisible="{Binding IsArchive}" VerticalAlignment="Center">
+                      <Path Data="{DynamicResource IconFileArchive}" Stroke="{DynamicResource ArchiveIconBrush}" StrokeThickness="1.9" StrokeLineCap="Round" StrokeJoin="Round" />
+                    </Viewbox>
+                    <Viewbox Width="16" Height="16" IsVisible="{Binding IsDocument}" VerticalAlignment="Center">
+                      <Path Data="{DynamicResource IconFileDoc}" Stroke="{DynamicResource DocIconBrush}" StrokeThickness="1.8" StrokeLineCap="Round" StrokeJoin="Round" />
+                    </Viewbox>
+                    <TextBlock Text="{Binding Name}" FontWeight="Medium" FontSize="12.5" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                    <Border IsVisible="{Binding IsHidden}"
+                            Background="{DynamicResource HoverBrush}"
+                            CornerRadius="4"
+                            Padding="5,1"
+                            VerticalAlignment="Center">
+                      <TextBlock Text="隐藏" FontSize="10" Foreground="{DynamicResource MutedBrush}" />
+                    </Border>
+                  </StackPanel>
+
+                  <TextBlock Grid.Column="1" Text="{Binding SizeDisplay}" FontFamily="SF Mono, Menlo, Consolas, monospace" FontSize="11.5" Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center" Margin="0,0,12,0" TextTrimming="CharacterEllipsis" />
+                  <TextBlock Grid.Column="2" Text="{Binding ModifiedDisplay}" FontFamily="SF Mono, Menlo, Consolas, monospace" FontSize="11.5" Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center" Margin="0,0,12,0" TextTrimming="CharacterEllipsis" />
+                  <TextBlock Grid.Column="3" Text="{Binding Permissions}" FontFamily="SF Mono, Menlo, Consolas, monospace" FontSize="11.5" Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center" Margin="0,0,12,0" TextTrimming="CharacterEllipsis" />
+                  <TextBlock Grid.Column="4" Text="{Binding Owner}" FontFamily="SF Mono, Menlo, Consolas, monospace" FontSize="11.5" Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                </Grid>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+        </Grid>
+
+        <!-- 2. 网格/图标视图 -->
+        <ListBox Classes="file-grid"
+                 DoubleTapped="OnFileDoubleTapped"
+                 IsVisible="{Binding IsGridView, RelativeSource={RelativeSource AncestorType=views:FileManagerView}}"
+                 ItemsSource="{Binding DisplayFiles, RelativeSource={RelativeSource AncestorType=views:FileManagerView}}"
+                 SelectedItem="{Binding SelectedFile, RelativeSource={RelativeSource AncestorType=views:FileManagerView}, Mode=TwoWay}">
+          <ListBox.ItemsPanel>
+            <ItemsPanelTemplate>
+              <WrapPanel Orientation="Horizontal" />
+            </ItemsPanelTemplate>
+          </ListBox.ItemsPanel>
+          <ListBox.ItemTemplate>
+            <DataTemplate x:DataType="models:RemoteFileEntry">
+              <StackPanel Spacing="6" HorizontalAlignment="Center" Width="88" Opacity="{Binding ItemOpacity}">
+                <Border Width="44" Height="44" HorizontalAlignment="Center">
+                  <Grid>
+                    <Viewbox Width="40" Height="40" IsVisible="{Binding IsDirectory}">
+                      <Path Data="{DynamicResource IconFolderFill}" Fill="{DynamicResource FolderBlueBrush}" />
+                    </Viewbox>
+                    <Viewbox Width="34" Height="34" IsVisible="{Binding IsArchive}">
+                      <Path Data="{DynamicResource IconFileArchive}" Stroke="{DynamicResource ArchiveIconBrush}" StrokeThickness="1.7" StrokeLineCap="Round" StrokeJoin="Round" />
+                    </Viewbox>
+                    <Viewbox Width="34" Height="34" IsVisible="{Binding IsDocument}">
+                      <Path Data="{DynamicResource IconFileDoc}" Stroke="{DynamicResource DocIconBrush}" StrokeThickness="1.6" StrokeLineCap="Round" StrokeJoin="Round" />
+                    </Viewbox>
+                  </Grid>
+                </Border>
+                <TextBlock Text="{Binding Name}"
+                           FontSize="12"
+                           FontWeight="Medium"
+                           TextAlignment="Center"
+                           TextTrimming="CharacterEllipsis"
+                           MaxLines="2"
+                           TextWrapping="Wrap" />
+                <TextBlock Text="{Binding SizeDisplay}"
+                           FontSize="10.5"
+                           Foreground="{DynamicResource MutedBrush}"
+                           TextAlignment="Center"
+                           IsVisible="{Binding !IsDirectory}" />
+              </StackPanel>
+            </DataTemplate>
+          </ListBox.ItemTemplate>
+        </ListBox>
+
+        <!-- 空态/加载/错误提示 -->
+        <TextBlock Text="{Binding StatusMessage, RelativeSource={RelativeSource AncestorType=views:FileManagerView}}"
+                   IsVisible="{Binding StatusMessage, RelativeSource={RelativeSource AncestorType=views:FileManagerView}, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                   HorizontalAlignment="Center"
+                   VerticalAlignment="Center"
+                   FontSize="12.5"
+                   Foreground="{DynamicResource MutedBrush}" />
+      </Grid>
+
+      <!-- 真实底部 Finder 路径栏（动态绑定真实目录层级，支持点击跳转） -->
+      <Border Grid.Row="2"
+              Background="{DynamicResource SurfaceSecondaryBrush}"
+              BorderBrush="{DynamicResource BorderBrushToken}"
+              BorderThickness="0,1,0,0"
+              Padding="8,0">
+        <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+          <ItemsControl ItemsSource="{Binding Breadcrumbs, RelativeSource={RelativeSource AncestorType=views:FileManagerView}}">
+            <ItemsControl.ItemsPanel>
+              <ItemsPanelTemplate>
+                <StackPanel Orientation="Horizontal" Spacing="2" VerticalAlignment="Center" />
+              </ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="models:PathBreadcrumbSegment">
+                <StackPanel Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+                  <TextBlock Text="›"
+                             IsVisible="{Binding !IsHostRoot}"
+                             Foreground="{DynamicResource MutedBrush}"
+                             Opacity="0.6"
+                             VerticalAlignment="Center"
+                             Margin="1,0" />
+                  <Button Classes="path-crumb"
+                          Command="{Binding NavigateCommand, RelativeSource={RelativeSource AncestorType=views:FileManagerView}}"
+                          CommandParameter="{Binding FullPath}">
+                    <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                      <Viewbox Width="13" Height="13" IsVisible="{Binding IsHostRoot}" VerticalAlignment="Center">
+                        <Path Data="{DynamicResource IconServer}" Stroke="{DynamicResource MutedBrush}" StrokeThickness="1.9" StrokeLineCap="Round" StrokeJoin="Round" />
+                      </Viewbox>
+                      <Viewbox Width="14" Height="14" IsVisible="{Binding !IsHostRoot}" VerticalAlignment="Center">
+                        <Path Data="{DynamicResource IconFolderFill}" Fill="{DynamicResource FolderBlueBrush}" />
+                      </Viewbox>
+                      <TextBlock Text="{Binding Label}" VerticalAlignment="Center" />
+                    </StackPanel>
+                  </Button>
+                </StackPanel>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </ScrollViewer>
+      </Border>
+    </Grid>
+  </Grid>
+</UserControl>

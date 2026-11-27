@@ -1,0 +1,44 @@
+using OctoDesk.Core.Models;
+
+namespace OctoDesk.Application.Services;
+
+/// <summary>
+/// 应用级工作区与窗口布局协调器，保证窗口坐标约束、焦点层级和工作区归属一致。
+/// </summary>
+public sealed class VirtualWindowCoordinator
+{
+    public const double MinWindowWidth = 420;
+    public const double MinWindowHeight = 300;
+    public const double VisibleHandleMargin = 96;
+
+    /// <summary>
+    /// 约束虚拟窗口位置，防止被拖出不可恢复区域（对齐 UI 方案第 6 节）。
+    /// </summary>
+    public static (double Left, double Top) ClampPosition(
+        double desiredLeft,
+        double desiredTop,
+        double viewportWidth,
+        double viewportHeight)
+    {
+        var maxLeft = Math.Max(0, viewportWidth - VisibleHandleMargin);
+        var maxTop = Math.Max(0, viewportHeight - 48);
+        var clampedLeft = Math.Clamp(desiredLeft, 0, maxLeft);
+        var clampedTop = Math.Clamp(desiredTop, 0, maxTop);
+        return (clampedLeft, clampedTop);
+    }
+
+    /// <summary>
+    /// 将目标窗口置顶聚焦，并自动取消其余窗口的焦点状态。
+    /// </summary>
+    public static IReadOnlyList<VirtualWindowModel> FocusWindow(
+        IReadOnlyList<VirtualWindowModel> windows,
+        string windowKey)
+    {
+        var nextZ = windows.Count == 0 ? 10 : windows.Max(w => w.ZIndex) + 1;
+        return windows
+            .Select(w => w.WindowKey == windowKey
+                ? w with { IsOpen = true, IsMinimized = false, IsFocused = true, ZIndex = nextZ }
+                : w with { IsFocused = false })
+            .ToArray();
+    }
+}

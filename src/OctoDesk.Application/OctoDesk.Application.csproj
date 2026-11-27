@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblyName>OctoDesk.Application</AssemblyName>
+    <RootNamespace>OctoDesk.Application</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\OctoDesk.Core\OctoDesk.Core.csproj" />
+  </ItemGroup>
+</Project>

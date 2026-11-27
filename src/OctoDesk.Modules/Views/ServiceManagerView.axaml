@@ -1,0 +1,78 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:models="using:OctoDesk.Core.Models"
+             xmlns:views="using:OctoDesk.Modules.Views"
+             x:Class="OctoDesk.Modules.Views.ServiceManagerView"
+             x:DataType="views:ServiceManagerView">
+  <Grid RowDefinitions="40,*" Background="{DynamicResource SurfaceBrush}">
+    <Border Grid.Row="0" BorderBrush="{DynamicResource BorderBrushToken}" BorderThickness="0,0,0,1" Padding="12,0">
+      <Grid ColumnDefinitions="*,Auto">
+        <TextBlock Grid.Column="0" Text="systemd 服务列表（实时采集）" FontSize="12.5" FontWeight="SemiBold" VerticalAlignment="Center" />
+        <Button Grid.Column="1"
+                Content="刷新"
+                Command="{Binding RefreshCommand, RelativeSource={RelativeSource AncestorType=views:ServiceManagerView}}"
+                Height="26" Padding="10,0" VerticalAlignment="Center" />
+      </Grid>
+    </Border>
+
+    <Grid Grid.Row="1" ColumnDefinitions="*,236">
+      <Grid Grid.Column="0">
+        <ListBox Classes="file-list"
+                 ItemsSource="{Binding Services, RelativeSource={RelativeSource AncestorType=views:ServiceManagerView}}"
+                 SelectedItem="{Binding SelectedService, RelativeSource={RelativeSource AncestorType=views:ServiceManagerView}, Mode=TwoWay}">
+          <ListBox.ItemTemplate>
+            <DataTemplate x:DataType="models:RemoteServiceEntry">
+              <Grid ColumnDefinitions="1.5*,0.9*,0.7*,1.4*">
+                <TextBlock Grid.Column="0" Text="{Binding UnitName}" FontFamily="SF Mono, Menlo, Consolas, monospace" FontWeight="SemiBold" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                <TextBlock Grid.Column="1" Text="{Binding ActiveState}" FontSize="11.5" Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center" />
+                <TextBlock Grid.Column="2" Text="{Binding AutoStartState}" FontSize="11.5" Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center" />
+                <TextBlock Grid.Column="3" Text="{Binding Description}" FontSize="11.5" Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+              </Grid>
+            </DataTemplate>
+          </ListBox.ItemTemplate>
+        </ListBox>
+
+        <TextBlock Text="{Binding StatusMessage, RelativeSource={RelativeSource AncestorType=views:ServiceManagerView}}"
+                   IsVisible="{Binding StatusMessage, RelativeSource={RelativeSource AncestorType=views:ServiceManagerView}, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                   HorizontalAlignment="Center"
+                   VerticalAlignment="Center"
+                   FontSize="12.5"
+                   Foreground="{DynamicResource MutedBrush}" />
+      </Grid>
+
+      <Border Grid.Column="1"
+              Background="{DynamicResource SurfaceSecondaryBrush}"
+              BorderBrush="{DynamicResource BorderBrushToken}"
+              BorderThickness="1,0,0,0"
+              Padding="14">
+        <StackPanel Spacing="10">
+          <TextBlock Text="{Binding SelectedService.UnitName, RelativeSource={RelativeSource AncestorType=views:ServiceManagerView}, FallbackValue=请选择服务}"
+                     FontSize="13.5"
+                     FontWeight="SemiBold"
+                     FontFamily="SF Mono, Menlo, Consolas, monospace"
+                     TextWrapping="Wrap" />
+          <TextBlock Text="{Binding SelectedService.Description, RelativeSource={RelativeSource AncestorType=views:ServiceManagerView}, FallbackValue=点击左侧服务查看详情与可执行操作}"
+                     FontSize="12"
+                     Foreground="{DynamicResource MutedBrush}"
+                     TextWrapping="Wrap" />
+          <StackPanel Orientation="Horizontal" Spacing="8">
+            <Button Classes="primary"
+                    Content="重启"
+                    Command="{Binding ActionCommand, RelativeSource={RelativeSource AncestorType=views:ServiceManagerView}}"
+                    CommandParameter="restart" />
+            <Button Classes="danger"
+                    Content="停止"
+                    Command="{Binding ActionCommand, RelativeSource={RelativeSource AncestorType=views:ServiceManagerView}}"
+                    CommandParameter="stop" />
+          </StackPanel>
+          <Border BorderBrush="{DynamicResource BorderBrushToken}" BorderThickness="0,1,0,0" Padding="0,10,0,0">
+            <TextBlock Text="危险操作将弹出确认框并显示目标主机、服务名与预计命令。"
+                       FontSize="11.5"
+                       Foreground="{DynamicResource MutedBrush}"
+                       TextWrapping="Wrap" />
+          </Border>
+        </StackPanel>
+      </Border>
+    </Grid>
+  </Grid>
+</UserControl>

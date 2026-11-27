@@ -1,0 +1,206 @@
+using OctoDesk.Application.Services;
+using OctoDesk.Core.Abstractions;
+using OctoDesk.Core.Models;
+using OctoDesk.Desktop.ViewModels;
+using Xunit;
+
+namespace OctoDesk.UnitTests;
+
+public sealed class DesktopShellTests
+{
+    private sealed class StubSshSessionManager : ISshSessionManager
+    {
+        public bool IsRealBackendAvailable => true;
+
+        public Task<OperationResult<SessionConnectResult>> ConnectHostAsync(
+            HostProfile host,
+            string? runtimeSecret,
+            bool trustPresentedHostKey,
+            CancellationToken cancellationToken)
+        {
+            if (!trustPresentedHostKey)
+            {
+                return Task.FromResult(new OperationResult<SessionConnectResult>(
+                    Guid.NewGuid(),
+                    OperationStatus.Failed,
+                    null,
+                    new SessionConnectResult(false, Guid.Empty, 0, null, null, null, null, true, false, "ssh-ed25519", "SHA256:FirstSeenKey", null, "请核验指纹"),
+                    "请核验指纹",
+                    5));
+            }
+
+            return Task.FromResult(new OperationResult<SessionConnectResult>(
+                Guid.NewGuid(),
+                OperationStatus.Ok,
+                0,
+                new SessionConnectResult(true, Guid.NewGuid(), 1, 12, "/home/ubuntu", "Ubuntu 24.04", "6.8.0", false, false, "ssh-ed25519", "SHA256:FirstSeenKey", null, null),
+                null,
+                12));
+        }
+
+        public Task<OperationResult<ConnectionTestResult>> TestConnectionAsync(
+            CreateHostRequest request,
+            CancellationToken cancellationToken)
+        {
+            return Task.FromResult(new OperationResult<ConnectionTestResult>(
+                Guid.NewGuid(),
+                OperationStatus.Ok,
+                0,
+                new ConnectionTestResult(true, "连接与认证成功（耗时 12 ms）", "ssh-ed25519", "SHA256:TestFingerprint123", 12),
+                null,
+                12));
+        }
+
+        public Task<OperationResult<RemoteDirectoryListing>> ListDirectoryAsync(Guid sessionId, string? path, CancellationToken cancellationToken)
+            => Task.FromResult(new OperationResult<RemoteDirectoryListing>(
+                Guid.NewGuid(),
+                OperationStatus.Ok,
+                0,
+                new RemoteDirectoryListing(path ?? "/home/ubuntu", [new RemoteFileEntry("app", true, "—", "2026-11-27 15:00", "drwxr-xr-x", "1000")]),
+                null,
+                4));
+
+        public Task<OperationResult<SystemMetricsSnapshot>> SampleMetricsAsync(Guid sessionId, CancellationToken cancellationToken)
+            => Task.FromResult(new OperationResult<SystemMetricsSnapshot>(
+                Guid.NewGuid(),
+                OperationStatus.Ok,
+                0,
+                new SystemMetricsSnapshot("Ubuntu 24.04", "6.8.0", "1 天 2 小时", 4, 15.2, 40.0, "3.2 GB / 8 GB", 52.0, "26 GB / 50 GB", DateTimeOffset.Now),
+                null,
+                6));
+
+        public Task<OperationResult<IReadOnlyList<RemoteServiceEntry>>> ListServicesAsync(Guid sessionId, CancellationToken cancellationToken)
+            => Task.FromResult(new OperationResult<IReadOnlyList<RemoteServiceEntry>>(
+                Guid.NewGuid(),
+                OperationStatus.Ok,
+                0,
+                [new RemoteServiceEntry("nginx.service", "active (running)", true, "loaded", "nginx", "—", "—")],
+                null,
+                5));
+
+        public Task<OperationResult<string>> ExecuteServiceActionAsync(Guid sessionId, string unitName, string action, CancellationToken cancellationToken)
+            => Task.FromResult(new OperationResult<string>(Guid.NewGuid(), OperationStatus.Ok, 0, "ok", null, 5));
+
+        public Task DisconnectAsync(Guid sessionId, CancellationToken cancellationToken) => Task.CompletedTask;
+    }
+
+    private sealed class InMemoryHostRepository : IHostRepository
+    {
+        private readonly List<HostProfile> _hosts;
+        private readonly Dictionary<Guid, TrustedHostKey> _keys = [];
+
+        public InMemoryHostRepository(params HostProfile[] initialHosts)
+        {
+            _hosts = [.. initialHosts];
+        }
+
+        public Task InitializeAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+        public Task<IReadOnlyList<HostProfile>> ListHostsAsync(CancellationToken cancellationToken)
+            => Task.FromResult<IReadOnlyList<HostProfile>>(_hosts.ToArray());
+        public Task SaveHostAsync(HostProfile host, CancellationToken cancellationToken)
+        {
+            _hosts.Add(host);
+            return Task.CompletedTask;
+        }
+        public Task DeleteHostAsync(Guid hostId, CancellationToken cancellationToken)
+        {
+            _hosts.RemoveAll(h => h.HostId == hostId);
+            return Task.CompletedTask;
+        }
+        public Task<TrustedHostKey?> GetHostKeyAsync(Guid hostId, CancellationToken cancellationToken)
+            => Task.FromResult(_keys.TryGetValue(hostId, out var k) ? k : null);
+        public Task SaveHostKeyAsync(TrustedHostKey hostKey, CancellationToken cancellationToken)
+        {
+            _keys[hostKey.HostId] = hostKey;
+            return Task.CompletedTask;
+        }
+    }
+
+    private sealed class NoopCredentialStore : ICredentialStore
+    {
+        public string ProviderName => "Test Store";
+        public Task SaveSecretAsync(string credentialRef, string secret, CancellationToken cancellationToken) => Task.CompletedTask;
+        public Task<string?> GetSecretAsync(string credentialRef, CancellationToken cancellationToken) => Task.FromResult<string?>(null);
+        public Task DeleteSecretAsync(string credentialRef, CancellationToken cancellationToken) => Task.CompletedTask;
+    }
+
+    [Fact]
+    public void ClampPosition_ShouldPreventDraggingOutsideRecoverableViewport()
+    {
+        var (left, top) = VirtualWindowCoordinator.ClampPosition(-120, -40, 1280, 720);
+        Assert.Equal(0, left);
+        Assert.Equal(0, top);
+
+        var (rightClamped, bottomClamped) = VirtualWindowCoordinator.ClampPosition(2000, 1500, 1280, 720);
+        Assert.Equal(1280 - VirtualWindowCoordinator.VisibleHandleMargin, rightClamped);
+        Assert.Equal(720 - 48, bottomClamped);
+    }
+
+    [Fact]
+    public async Task LoadSavedHostsAsync_WhenEmpty_ShouldShowServerManagerWithoutDemoTabs()
+    {
+        var hostService = new HostManagementService(new InMemoryHostRepository(), new NoopCredentialStore());
+        using var vm = new DesktopShellViewModel(new StubSshSessionManager(), hostService);
+
+        await vm.LoadSavedHostsAsync();
+
+        Assert.Empty(vm.Workspaces);
+        Assert.True(vm.IsServerManagerOpen);
+        Assert.True(vm.HasNoSavedHosts);
+    }
+
+    [Fact]
+    public async Task ConnectAndTrustHostKey_ShouldLoadRealFilesMetricsAndServices()
+    {
+        var host = new HostProfile(
+            Guid.NewGuid(),
+            "我的主机",
+            "10.0.0.10",
+            22,
+            "ubuntu",
+            ServerEnvironment.Production,
+            "默认分组",
+            "待探测",
+            false,
+            AuthType.Password,
+            CredentialRef: "host:test");
+
+        var hostService = new HostManagementService(new InMemoryHostRepository(host), new NoopCredentialStore());
+        using var vm = new DesktopShellViewModel(new StubSshSessionManager(), hostService);
+        await vm.LoadSavedHostsAsync();
+
+        Assert.Single(vm.Workspaces);
+        await vm.ConnectActiveWorkspaceAsync(CancellationToken.None);
+
+        // 首次连接应弹出主机指纹确认
+        Assert.True(vm.IsHostKeyDialogOpen);
+        Assert.Contains("SHA256:FirstSeenKey", vm.PendingHostKeyFingerprint);
+
+        // 用户确认信任后连接成功并加载真实目录、监控与服务
+        await vm.TrustHostKeyAndConnectAsync(CancellationToken.None);
+
+        Assert.True(vm.ActiveWorkspace?.IsConnected);
+        Assert.Single(vm.ActiveWorkspace!.Files);
+        Assert.Equal("app", vm.ActiveWorkspace.Files[0].Name);
+        Assert.Equal("15.2%", vm.ActiveWorkspace.CpuSummary);
+        Assert.Single(vm.ActiveWorkspace.Services);
+    }
+
+    [Fact]
+    public async Task TestNewHostConnectionAsync_ShouldDisplaySuccessAndSha256Fingerprint()
+    {
+        var hostService = new HostManagementService(new InMemoryHostRepository(), new NoopCredentialStore());
+        using var vm = new DesktopShellViewModel(new StubSshSessionManager(), hostService);
+
+        vm.OpenAddHostDialog();
+        vm.NewHostAddress = "10.24.0.88";
+        vm.NewHostPortText = "22";
+        vm.NewHostUsername = "ubuntu";
+        vm.NewHostSecret = "secret";
+
+        await vm.TestNewHostConnectionAsync();
+
+        Assert.True(vm.IsTestConnectionSuccess);
+        Assert.Contains("SHA256:TestFingerprint123", vm.TestConnectionFingerprint);
+    }
+}

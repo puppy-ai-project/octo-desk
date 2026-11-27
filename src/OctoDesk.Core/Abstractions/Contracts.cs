@@ -1,0 +1,74 @@
+using OctoDesk.Core.Models;
+
+namespace OctoDesk.Core.Abstractions;
+
+/// <summary>
+/// 真实 SSH/SFTP 会话与远端操作服务（基于 SSH.NET，按 sessionId 严格隔离）。
+/// </summary>
+public interface ISshSessionManager
+{
+    bool IsRealBackendAvailable { get; }
+
+    Task<OperationResult<SessionConnectResult>> ConnectHostAsync(
+        HostProfile host,
+        string? runtimeSecret,
+        bool trustPresentedHostKey,
+        CancellationToken cancellationToken);
+
+    Task<OperationResult<ConnectionTestResult>> TestConnectionAsync(
+        CreateHostRequest request,
+        CancellationToken cancellationToken);
+
+    Task<OperationResult<RemoteDirectoryListing>> ListDirectoryAsync(
+        Guid sessionId,
+        string? path,
+        CancellationToken cancellationToken);
+
+    Task<OperationResult<SystemMetricsSnapshot>> SampleMetricsAsync(
+        Guid sessionId,
+        CancellationToken cancellationToken);
+
+    Task<OperationResult<IReadOnlyList<RemoteServiceEntry>>> ListServicesAsync(
+        Guid sessionId,
+        CancellationToken cancellationToken);
+
+    Task<OperationResult<string>> ExecuteServiceActionAsync(
+        Guid sessionId,
+        string unitName,
+        string action,
+        CancellationToken cancellationToken);
+
+    Task DisconnectAsync(Guid sessionId, CancellationToken cancellationToken);
+}
+
+/// <summary>
+/// 本地服务器配置与主机指纹持久化仓储（基于 SQLite，仅保存配置、凭据引用与受信任指纹）。
+/// </summary>
+public interface IHostRepository
+{
+    Task InitializeAsync(CancellationToken cancellationToken);
+
+    Task<IReadOnlyList<HostProfile>> ListHostsAsync(CancellationToken cancellationToken);
+
+    Task SaveHostAsync(HostProfile host, CancellationToken cancellationToken);
+
+    Task DeleteHostAsync(Guid hostId, CancellationToken cancellationToken);
+
+    Task<TrustedHostKey?> GetHostKeyAsync(Guid hostId, CancellationToken cancellationToken);
+
+    Task SaveHostKeyAsync(TrustedHostKey hostKey, CancellationToken cancellationToken);
+}
+
+/// <summary>
+/// 系统凭据库抽象（macOS Keychain / Windows Credential Manager）。不可用时必须报错，禁止降级明文。
+/// </summary>
+public interface ICredentialStore
+{
+    string ProviderName { get; }
+
+    Task SaveSecretAsync(string credentialRef, string secret, CancellationToken cancellationToken);
+
+    Task<string?> GetSecretAsync(string credentialRef, CancellationToken cancellationToken);
+
+    Task DeleteSecretAsync(string credentialRef, CancellationToken cancellationToken);
+}
