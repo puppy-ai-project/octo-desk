@@ -156,8 +156,8 @@ public partial class FileManagerView : UserControl
     private int[] _marqueeBaseSelection = [];
 
     private readonly Dictionary<Control, (CancellationTokenSource Cts, string EntryKey)> _activeThumbLoads = [];
-    private readonly HashSet<Control> _preparedContainers = [];
     private readonly DispatcherTimer _thumbScanDebounce;
+    private bool _thumbRetryScheduled;
 
     public Func<RemoteFileEntry, string, CancellationToken, Task<Bitmap?>>? ThumbnailLoader
     {
@@ -168,7 +168,7 @@ public partial class FileManagerView : UserControl
     public FileManagerView()
     {
         InitializeComponent();
-        _thumbScanDebounce = new DispatcherTimer(TimeSpan.FromMilliseconds(45), DispatcherPriority.Background, (_, _) =>
+        _thumbScanDebounce = new DispatcherTimer(TimeSpan.FromMilliseconds(70), DispatcherPriority.Background, (_, _) =>
         {
             _thumbScanDebounce.Stop();
             RefreshVisibleThumbnails();
@@ -1660,7 +1660,7 @@ public partial class FileManagerView : UserControl
     private void OnFileContainerPrepared(object? sender, ContainerPreparedEventArgs e)
     {
         if (e.Container is not Control container) return;
-        _preparedContainers.Add(container);
+        CancelThumbLoad(container);
         ResetContainerThumbnail(container);
         ScheduleThumbnailScan();
     }
@@ -1668,13 +1668,14 @@ public partial class FileManagerView : UserControl
     private void OnFileContainerClearing(object? sender, ContainerClearingEventArgs e)
     {
         if (e.Container is not Control container) return;
-        _preparedContainers.Remove(container);
         CancelThumbLoad(container);
         ResetContainerThumbnail(container);
     }
 
     private void OnFileAreaScrollChanged(object? sender, ScrollChangedEventArgs e)
     {
+        // 快速滚动时立刻取消已滚出可视区的旧下载，第一时间释放并发槽位给新可视区
+        CancelOutOfViewportThumbLoads();
         ScheduleThumbnailScan();
     }
 
@@ -1683,6 +1684,37 @@ public partial class FileManagerView : UserControl
         if (ThumbnailLoader is null) return;
         _thumbScanDebounce.Stop();
         _thumbScanDebounce.Start();
+    }
+
+    private static bool IsContainerInViewport(Control container, ListBox activeListBox, double bufferPx)
+    {
+        if (container.Bounds.Height <= 0) return false;
+        var pos = container.TranslatePoint(default, activeListBox);
+        if (!pos.HasValue) return false;
+        var viewportHeight = activeListBox.Bounds.Height;
+        return pos.Value.Y + container.Bounds.Height >= -bufferPx &&
+               pos.Value.Y <= viewportHeight + bufferPx;
+    }
+
+    private void CancelOutOfViewportThumbLoads()
+    {
+        if (_activeThumbLoads.Count == 0) return;
+        var activeListBox = IsGridView ? FileGridBox : FileListBox;
+        if (activeListBox is null || !activeListBox.IsVisible || activeListBox.Bounds.Height <= 1)
+        {
+            CancelAllThumbLoads();
+            return;
+        }
+
+        const double bufferPx = 120;
+        foreach (var container in _activeThumbLoads.Keys.ToArray())
+        {
+            if (container.FindAncestorOfType<ListBox>() != activeListBox ||
+                !IsContainerInViewport(container, activeListBox, bufferPx))
+            {
+                CancelThumbLoad(container);
+            }
+        }
     }
 
     private void RefreshVisibleThumbnails()
@@ -1694,25 +1726,28 @@ public partial class FileManagerView : UserControl
         if (activeListBox is null || !activeListBox.IsVisible || activeListBox.Bounds.Height <= 1) return;
 
         var currentPath = CurrentPath;
-        var viewportHeight = activeListBox.Bounds.Height;
-        const double bufferPx = 80;
+        const double bufferPx = 120;
+        var realizedSet = new HashSet<Control>();
+        var needsLayoutRetry = false;
 
-        foreach (var container in _preparedContainers.ToArray())
+        foreach (var container in activeListBox.GetRealizedContainers())
         {
-            var isInActiveList = container.FindAncestorOfType<ListBox>() == activeListBox;
-            if (!isInActiveList || container.DataContext is not RemoteFileEntry entry || !entry.IsImage || entry.IsDirectory || entry.IsAccessDenied)
+            realizedSet.Add(container);
+
+            if (container.DataContext is not RemoteFileEntry entry || !entry.IsImage || entry.IsDirectory || entry.IsAccessDenied)
             {
                 CancelThumbLoad(container);
                 ResetContainerThumbnail(container);
                 continue;
             }
 
-            var pos = container.TranslatePoint(default, activeListBox);
-            var isVisibleInViewport = pos.HasValue &&
-                                      pos.Value.Y + container.Bounds.Height >= -bufferPx &&
-                                      pos.Value.Y <= viewportHeight + bufferPx;
+            if (container.Bounds.Height <= 0)
+            {
+                needsLayoutRetry = true;
+                continue;
+            }
 
-            if (!isVisibleInViewport)
+            if (!IsContainerInViewport(container, activeListBox, bufferPx))
             {
                 CancelThumbLoad(container);
                 continue;
@@ -1720,7 +1755,12 @@ public partial class FileManagerView : UserControl
 
             var entryKey = $"{currentPath}|{entry.Name}|{entry.ModifiedDisplay}|{entry.SizeDisplay}";
             var (frame, image) = FindThumbnailControls(container);
-            if (frame is null || image is null) continue;
+            if (frame is null || image is null)
+            {
+                // 容器模板尚未完成挂载时安排一次 Loaded 重试，避免快速滚动后永久漏加载
+                needsLayoutRetry = true;
+                continue;
+            }
 
             if (frame.IsVisible && string.Equals(frame.Tag as string, entryKey, StringComparison.Ordinal))
             {
@@ -1741,6 +1781,25 @@ public partial class FileManagerView : UserControl
             _activeThumbLoads[container] = (cts, entryKey);
             _ = LoadContainerThumbnailAsync(container, frame, image, entry, currentPath, entryKey, loader, cts);
         }
+
+        // 清理已脱离当前 realized 集合的悬空任务
+        foreach (var staleContainer in _activeThumbLoads.Keys.ToArray())
+        {
+            if (!realizedSet.Contains(staleContainer))
+            {
+                CancelThumbLoad(staleContainer);
+            }
+        }
+
+        if (needsLayoutRetry && !_thumbRetryScheduled)
+        {
+            _thumbRetryScheduled = true;
+            Dispatcher.UIThread.Post(() =>
+            {
+                _thumbRetryScheduled = false;
+                ScheduleThumbnailScan();
+            }, DispatcherPriority.Loaded);
+        }
     }
 
     private async Task LoadContainerThumbnailAsync(
@@ -1753,14 +1812,15 @@ public partial class FileManagerView : UserControl
         Func<RemoteFileEntry, string, CancellationToken, Task<Bitmap?>> loader,
         CancellationTokenSource cts)
     {
+        var token = cts.Token;
         try
         {
-            var bitmap = await loader(entry, directoryPath, cts.Token).ConfigureAwait(false);
-            if (cts.IsCancellationRequested || bitmap is null) return;
+            var bitmap = await loader(entry, directoryPath, token).ConfigureAwait(false);
+            if (token.IsCancellationRequested || bitmap is null) return;
 
             Dispatcher.UIThread.Post(() =>
             {
-                if (cts.IsCancellationRequested) return;
+                if (token.IsCancellationRequested) return;
                 if (container.DataContext is not RemoteFileEntry current ||
                     !string.Equals(current.Name, entry.Name, StringComparison.Ordinal) ||
                     !string.Equals(CurrentPath, directoryPath, StringComparison.Ordinal))
@@ -1799,8 +1859,8 @@ public partial class FileManagerView : UserControl
     {
         if (_activeThumbLoads.Remove(container, out var item))
         {
+            // 仅取消，不在此处 Dispose；由 LoadContainerThumbnailAsync 的 finally 统一释放，避免跨线程 ObjectDisposedException
             try { item.Cts.Cancel(); } catch { }
-            item.Cts.Dispose();
         }
     }
 
@@ -1810,7 +1870,6 @@ public partial class FileManagerView : UserControl
         foreach (var (_, item) in _activeThumbLoads)
         {
             try { item.Cts.Cancel(); } catch { }
-            item.Cts.Dispose();
         }
 
         _activeThumbLoads.Clear();

@@ -133,9 +133,9 @@ internal sealed class Viewer : IAppInstance
 
         toolbar.Children.Add(CreateTitleSeparator());
 
-        // 组 2：上一张 / 下一张
-        _prevTitleBtn = CreateIconButton("M15 18l-6-6 6-6", "#475569", "上一张 (←)", () => Navigate(-1));
-        _nextTitleBtn = CreateIconButton("M9 18l6-6-6-6", "#475569", "下一张 (→)", () => Navigate(1));
+        // 组 2：上一张 / 下一张（跟随主题前景色，深浅色模式均保持高对比度）
+        _prevTitleBtn = CreateIconButton("M15 18l-6-6 6-6", "TextBrush", "上一张 (←)", () => Navigate(-1));
+        _nextTitleBtn = CreateIconButton("M9 18l6-6-6-6", "TextBrush", "下一张 (→)", () => Navigate(1));
         toolbar.Children.Add(_prevTitleBtn);
         toolbar.Children.Add(_nextTitleBtn);
 
@@ -586,16 +586,23 @@ internal sealed class Viewer : IAppInstance
         }
     }
 
-    private static Button CreateIconButton(string pathData, string strokeHex, string tip, Action onClick)
+    private static Button CreateIconButton(string pathData, string strokeHexOrResource, string tip, Action onClick)
     {
         var path = new Avalonia.Controls.Shapes.Path
         {
             Data = Geometry.Parse(pathData),
-            Stroke = new SolidColorBrush(Color.Parse(strokeHex)),
             StrokeThickness = 1.9,
             StrokeLineCap = PenLineCap.Round,
             StrokeJoin = PenLineJoin.Round
         };
+        if (strokeHexOrResource.StartsWith('#'))
+        {
+            path.Stroke = new SolidColorBrush(Color.Parse(strokeHexOrResource));
+        }
+        else
+        {
+            path.Bind(Avalonia.Controls.Shapes.Shape.StrokeProperty, path.GetResourceObservable(strokeHexOrResource));
+        }
         var btn = new Button
         {
             Classes = { "toolbar-icon" },

@@ -1,6 +1,7 @@
 <controls:CustomWindow xmlns="https://github.com/avaloniaui"
                        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                        xmlns:controls="using:OctoDesk.Desktop.Controls"
+                       xmlns:services="using:OctoDesk.Desktop.Services"
                        xmlns:vm="using:OctoDesk.Desktop.ViewModels"
                        xmlns:models="using:OctoDesk.Core.Models"
                        xmlns:modules="using:OctoDesk.Modules.Views"
@@ -8,12 +9,11 @@
                        x:Class="OctoDesk.App.Views.MainWindow"
                        x:DataType="vm:DesktopShellViewModel"
                        Title="OctoDesk — Your servers. One desktop.">
-  <Border CornerRadius="{DynamicResource RadiusWindow}"
-          BorderBrush="{DynamicResource BorderBrushToken}"
-          BorderThickness="1"
-          ClipToBounds="True"
-          Background="{DynamicResource DesktopWallpaperBrush}">
-    <Grid RowDefinitions="38,34,*">
+  <Grid>
+    <Border CornerRadius="{DynamicResource RadiusWindow}"
+            ClipToBounds="True"
+            Background="{DynamicResource DesktopWallpaperBrush}">
+      <Grid RowDefinitions="38,34,*">
       <!-- ==================== 1. 自定义无边框 Safari 风格多服务器 Tab 栏 ==================== -->
       <Border Grid.Row="0"
               Background="{DynamicResource TabBarBrush}"
@@ -78,6 +78,13 @@
                     ToolTip.Tip="打开服务器管理 / 添加服务器">
               <Viewbox Width="14" Height="14">
                 <Path Data="{DynamicResource IconPlus}" Stroke="{DynamicResource MutedBrush}" StrokeThickness="2" StrokeLineCap="Round" />
+              </Viewbox>
+            </Button>
+            <Button Classes="toolbar-icon"
+                    Command="{Binding TogglePreferencesCommand}"
+                    ToolTip.Tip="偏好设置">
+              <Viewbox Width="15" Height="15">
+                <Path Data="{DynamicResource IconSettings}" Stroke="{DynamicResource MutedBrush}" StrokeThickness="1.75" StrokeLineCap="Round" StrokeJoin="Round" />
               </Viewbox>
             </Button>
           </StackPanel>
@@ -247,11 +254,11 @@
                       PointerReleased="OnVirtualWindowPointerReleased">
                 <Border CornerRadius="{DynamicResource RadiusWindow}"
                         Background="{DynamicResource SurfaceBrush}"
-                        BorderBrush="{DynamicResource BorderBrushToken}"
-                        BorderThickness="1"
-                        BoxShadow="0 16 40 0 #2A000000"
-                        ClipToBounds="True">
-                  <Grid RowDefinitions="38,*">
+                        BoxShadow="0 16 40 0 #2A000000">
+                  <Grid>
+                    <Border CornerRadius="{DynamicResource RadiusWindow}"
+                            ClipToBounds="True">
+                      <Grid RowDefinitions="38,*">
                   <Border Grid.Row="0"
                           Background="{DynamicResource SurfaceSecondaryBrush}"
                           BorderBrush="{DynamicResource BorderBrushToken}"
@@ -340,7 +347,14 @@
                                                 ActionCommand="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).RequestServiceActionCommand}"
                                                 RefreshCommand="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).RefreshServicesCommand}" />
                   </Grid>
-                </Grid>
+                    </Grid>
+                  </Border>
+                  <!-- 顶层圆角描边：确保标题栏/内容区不覆盖四个圆角尖端的 1px 边框 -->
+                  <Border CornerRadius="{DynamicResource RadiusWindow}"
+                          BorderBrush="{DynamicResource BorderBrushToken}"
+                          BorderThickness="1"
+                          IsHitTestVisible="False" />
+                  </Grid>
                 </Border>
               </Border>
             </DataTemplate>
@@ -706,12 +720,11 @@
                   HorizontalAlignment="Center"
                   VerticalAlignment="Center"
                   Background="{DynamicResource SurfaceBrush}"
-                  BorderBrush="{DynamicResource BorderBrushToken}"
-                  BorderThickness="1"
                   CornerRadius="14"
-                  ClipToBounds="True"
                   BoxShadow="0 24 60 0 #42000000">
-            <Grid RowDefinitions="Auto,*,Auto">
+            <Grid>
+              <Border CornerRadius="14" ClipToBounds="True">
+                <Grid RowDefinitions="Auto,*,Auto">
               <Border Grid.Row="0"
                       Background="{DynamicResource SurfaceSecondaryBrush}"
                       BorderBrush="{DynamicResource BorderBrushToken}"
@@ -853,6 +866,12 @@
                   </StackPanel>
                 </Grid>
               </Border>
+            </Grid>
+              </Border>
+              <Border CornerRadius="14"
+                      BorderBrush="{DynamicResource BorderBrushToken}"
+                      BorderThickness="1"
+                      IsHitTestVisible="False" />
             </Grid>
           </Border>
         </Border>
@@ -1051,7 +1070,586 @@
             </StackPanel>
           </Grid>
         </Border>
+
+        <!-- ==================== 5. 偏好设置模态浮层（左菜单 + 右内容，支持 Esc 关闭） ==================== -->
+        <Grid IsVisible="{Binding IsPreferencesOpen}"
+              Background="#660F172A"
+              ZIndex="95">
+          <Border Width="760"
+                  Height="540"
+                  HorizontalAlignment="Center"
+                  VerticalAlignment="Center"
+                  Background="{DynamicResource SurfaceBrush}"
+                  CornerRadius="14"
+                  BoxShadow="0 20 56 0 #44000000">
+            <Grid>
+              <Border CornerRadius="14" ClipToBounds="True">
+                <Grid ColumnDefinitions="212,*">
+              <!-- 左侧导航菜单栏 -->
+              <Border Grid.Column="0"
+                      Background="{DynamicResource SurfaceSidebarBrush}"
+                      BorderBrush="{DynamicResource BorderBrushToken}"
+                      BorderThickness="0,0,1,0"
+                      Padding="14,16">
+                <Grid RowDefinitions="Auto,Auto,*,Auto">
+                  <!-- 顶部标题：设置图标 + 设置 -->
+                  <StackPanel Grid.Row="0" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center" Margin="4,0,0,16">
+                    <Border Width="26" Height="26" CornerRadius="7" Background="{DynamicResource AccentSoftBrush}">
+                      <Viewbox Width="15" Height="15" HorizontalAlignment="Center" VerticalAlignment="Center">
+                        <Path Data="{DynamicResource IconSettings}" Stroke="{DynamicResource AccentBrush}" StrokeThickness="1.9" StrokeLineCap="Round" StrokeJoin="Round" />
+                      </Viewbox>
+                    </Border>
+                    <TextBlock Text="设置" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" VerticalAlignment="Center" />
+                  </StackPanel>
+
+                  <TextBlock Grid.Row="1" Text="偏好配置" FontSize="11.5" Foreground="{DynamicResource MutedBrush}" Margin="6,0,0,8" />
+
+                  <!-- 左侧菜单项 -->
+                  <StackPanel Grid.Row="2" Spacing="4">
+                    <!-- 常规与文件 -->
+                    <Button Classes="sidebar-nav"
+                            HorizontalAlignment="Stretch"
+                            HorizontalContentAlignment="Stretch"
+                            Padding="0"
+                            CornerRadius="8"
+                            Command="{Binding SelectPreferencesSectionCommand}"
+                            CommandParameter="general">
+                      <Grid>
+                        <Border CornerRadius="8"
+                                Background="{DynamicResource SidebarActiveBgBrush}"
+                                BorderBrush="{DynamicResource SidebarActiveBorderBrush}"
+                                BorderThickness="1"
+                                IsVisible="{Binding IsPreferencesGeneralTab}" />
+                        <Border CornerRadius="8" Padding="10,8">
+                          <Grid ColumnDefinitions="Auto,Auto,*">
+                            <Border Grid.Column="0" Width="3" Height="16" CornerRadius="1.5"
+                                    Background="{DynamicResource AccentBrush}"
+                                    IsVisible="{Binding IsPreferencesGeneralTab}"
+                                    Margin="0,0,8,0" />
+                            <Viewbox Grid.Column="1" Width="15" Height="15" Margin="0,0,8,0" VerticalAlignment="Center">
+                              <Path Data="{DynamicResource IconSliders}" Stroke="{DynamicResource AccentBrush}" StrokeThickness="1.8" StrokeLineCap="Round" StrokeJoin="Round" />
+                            </Viewbox>
+                            <TextBlock Grid.Column="2" Text="常规与文件" FontSize="13" FontWeight="Medium" Foreground="{DynamicResource TextBrush}" VerticalAlignment="Center" />
+                          </Grid>
+                        </Border>
+                      </Grid>
+                    </Button>
+
+                    <!-- 主题外观 -->
+                    <Button Classes="sidebar-nav"
+                            HorizontalAlignment="Stretch"
+                            HorizontalContentAlignment="Stretch"
+                            Padding="0"
+                            CornerRadius="8"
+                            Command="{Binding SelectPreferencesSectionCommand}"
+                            CommandParameter="theme">
+                      <Grid>
+                        <Border CornerRadius="8"
+                                Background="{DynamicResource SidebarActiveBgBrush}"
+                                BorderBrush="{DynamicResource SidebarActiveBorderBrush}"
+                                BorderThickness="1"
+                                IsVisible="{Binding IsPreferencesThemeTab}" />
+                        <Border CornerRadius="8" Padding="10,8">
+                          <Grid ColumnDefinitions="Auto,Auto,*">
+                            <Border Grid.Column="0" Width="3" Height="16" CornerRadius="1.5"
+                                    Background="{DynamicResource AccentBrush}"
+                                    IsVisible="{Binding IsPreferencesThemeTab}"
+                                    Margin="0,0,8,0" />
+                            <Viewbox Grid.Column="1" Width="15" Height="15" Margin="0,0,8,0" VerticalAlignment="Center">
+                              <Path Data="{DynamicResource IconSun}" Stroke="{DynamicResource WarningBrush}" StrokeThickness="1.8" StrokeLineCap="Round" StrokeJoin="Round" />
+                            </Viewbox>
+                            <TextBlock Grid.Column="2" Text="主题" FontSize="13" FontWeight="Medium" Foreground="{DynamicResource TextBrush}" VerticalAlignment="Center" />
+                          </Grid>
+                        </Border>
+                      </Grid>
+                    </Button>
+
+                    <!-- 关于 -->
+                    <Button Classes="sidebar-nav"
+                            HorizontalAlignment="Stretch"
+                            HorizontalContentAlignment="Stretch"
+                            Padding="0"
+                            CornerRadius="8"
+                            Command="{Binding SelectPreferencesSectionCommand}"
+                            CommandParameter="about">
+                      <Grid>
+                        <Border CornerRadius="8"
+                                Background="{DynamicResource SidebarActiveBgBrush}"
+                                BorderBrush="{DynamicResource SidebarActiveBorderBrush}"
+                                BorderThickness="1"
+                                IsVisible="{Binding IsPreferencesAboutTab}" />
+                        <Border CornerRadius="8" Padding="10,8">
+                          <Grid ColumnDefinitions="Auto,Auto,*">
+                            <Border Grid.Column="0" Width="3" Height="16" CornerRadius="1.5"
+                                    Background="{DynamicResource AccentBrush}"
+                                    IsVisible="{Binding IsPreferencesAboutTab}"
+                                    Margin="0,0,8,0" />
+                            <Viewbox Grid.Column="1" Width="15" Height="15" Margin="0,0,8,0" VerticalAlignment="Center">
+                              <Path Data="{DynamicResource IconInfo}" Stroke="{DynamicResource AccentBrush}" StrokeThickness="1.8" StrokeLineCap="Round" StrokeJoin="Round" />
+                            </Viewbox>
+                            <TextBlock Grid.Column="2" Text="关于" FontSize="13" FontWeight="Medium" Foreground="{DynamicResource TextBrush}" VerticalAlignment="Center" />
+                          </Grid>
+                        </Border>
+                      </Grid>
+                    </Button>
+                  </StackPanel>
+
+                  <!-- 底部 Esc 提示胶囊 -->
+                  <Border Grid.Row="3"
+                          Background="{DynamicResource SurfaceSecondaryBrush}"
+                          CornerRadius="7"
+                          Padding="10,7">
+                    <TextBlock Text="按 Esc 关闭" FontSize="11.5" Foreground="{DynamicResource MutedBrush}" />
+                  </Border>
+                </Grid>
+              </Border>
+
+              <!-- 右侧内容区 -->
+              <Grid Grid.Column="1" RowDefinitions="68,*">
+                <!-- 页头 + 关闭按钮 -->
+                <Border Grid.Row="0"
+                        BorderBrush="{DynamicResource BorderBrushToken}"
+                        BorderThickness="0,0,0,1"
+                        Padding="22,0">
+                  <Grid ColumnDefinitions="*,Auto">
+                    <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="3">
+                      <TextBlock Text="常规与文件" IsVisible="{Binding IsPreferencesGeneralTab}" FontSize="16" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" />
+                      <TextBlock Text="配置文件管理器缩略图与远端浏览性能策略" IsVisible="{Binding IsPreferencesGeneralTab}" FontSize="12" Foreground="{DynamicResource MutedBrush}" />
+
+                      <TextBlock Text="主题" IsVisible="{Binding IsPreferencesThemeTab}" FontSize="16" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" />
+                      <TextBlock Text="选择浅色或深色主题，即刻应用到全局工作台" IsVisible="{Binding IsPreferencesThemeTab}" FontSize="12" Foreground="{DynamicResource MutedBrush}" />
+
+                      <TextBlock Text="关于 OctoDesk" IsVisible="{Binding IsPreferencesAboutTab}" FontSize="16" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" />
+                      <TextBlock Text="本地渲染的跨平台 Linux 虚拟管理桌面" IsVisible="{Binding IsPreferencesAboutTab}" FontSize="12" Foreground="{DynamicResource MutedBrush}" />
+                    </StackPanel>
+
+                    <Button Grid.Column="1"
+                            Classes="toolbar-icon"
+                            VerticalAlignment="Center"
+                            ToolTip.Tip="关闭偏好设置 (Esc)"
+                            Command="{Binding ClosePreferencesCommand}">
+                      <TextBlock Text="✕" FontSize="13" Foreground="{DynamicResource MutedBrush}" />
+                    </Button>
+                  </Grid>
+                </Border>
+
+                <!-- 页体滚动区 -->
+                <ScrollViewer Grid.Row="1"
+                              HorizontalScrollBarVisibility="Disabled"
+                              VerticalScrollBarVisibility="Auto">
+                  <Grid Margin="22,18">
+                    <!-- 1. 常规与文件设置页 -->
+                    <StackPanel IsVisible="{Binding IsPreferencesGeneralTab}" Spacing="16">
+                      <Border Background="{DynamicResource SurfaceSecondaryBrush}"
+                              BorderBrush="{DynamicResource BorderBrushToken}"
+                              BorderThickness="1"
+                              CornerRadius="10"
+                              Padding="16">
+                        <StackPanel Spacing="14">
+                          <Grid ColumnDefinitions="*,Auto">
+                            <StackPanel Grid.Column="0" Spacing="3" Margin="0,0,14,0">
+                              <TextBlock Text="图片缩略图预览" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" />
+                              <TextBlock Text="在文件管理器列表与网格视图中，仅对滚入可视区的图片按需加载缩略图。" FontSize="12" Foreground="{DynamicResource MutedBrush}" TextWrapping="Wrap" />
+                            </StackPanel>
+                            <CheckBox Grid.Column="1"
+                                      Content="启用"
+                                      IsChecked="{Binding ThumbnailEnabled, Mode=TwoWay}"
+                                      VerticalAlignment="Center" />
+                          </Grid>
+
+                          <Border Height="1" Background="{DynamicResource BorderBrushToken}" Opacity="0.7" />
+
+                          <StackPanel Spacing="8">
+                            <Grid ColumnDefinitions="*,Auto">
+                              <TextBlock Grid.Column="0" Text="单张图片缩略图加载上限" FontSize="13" FontWeight="Medium" Foreground="{DynamicResource TextBrush}" VerticalAlignment="Center" />
+                              <TextBlock Grid.Column="1" Text="{Binding ThumbnailMaxSizeMb, StringFormat=当前：{0} MB}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center" />
+                            </Grid>
+                            <TextBlock Text="超过此大小的图片将跳过自动下载并直接显示默认图标，避免大文件占满 SFTP 带宽（默认 5 MB，范围 1～100 MB）。"
+                                       FontSize="11.5"
+                                       Foreground="{DynamicResource MutedBrush}"
+                                       TextWrapping="Wrap" />
+
+                            <!-- 快捷预设芯片 -->
+                            <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,4,0,2">
+                              <Button Content="2 MB" Padding="10,4" FontSize="11.5" Command="{Binding SetThumbnailMaxSizePresetCommand}" CommandParameter="2" />
+                              <Button Content="5 MB（默认）" Padding="10,4" FontSize="11.5" Command="{Binding SetThumbnailMaxSizePresetCommand}" CommandParameter="5" />
+                              <Button Content="10 MB" Padding="10,4" FontSize="11.5" Command="{Binding SetThumbnailMaxSizePresetCommand}" CommandParameter="10" />
+                              <Button Content="20 MB" Padding="10,4" FontSize="11.5" Command="{Binding SetThumbnailMaxSizePresetCommand}" CommandParameter="20" />
+                              <Button Content="50 MB" Padding="10,4" FontSize="11.5" Command="{Binding SetThumbnailMaxSizePresetCommand}" CommandParameter="50" />
+                            </StackPanel>
+
+                            <!-- 自定义数值输入 -->
+                            <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,4,0,0" VerticalAlignment="Center">
+                              <TextBlock Text="自定义上限：" FontSize="12" Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center" />
+                              <TextBox Classes="mac-input"
+                                       Width="78"
+                                       HorizontalContentAlignment="Center"
+                                       Text="{Binding ThumbnailMaxSizeMbText, Mode=TwoWay}"
+                                       Watermark="5" />
+                              <TextBlock Text="MB" FontSize="12" Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center" />
+                              <Button Classes="primary" Content="应用" Height="32" Padding="14,0" Command="{Binding ApplyThumbnailMaxSizeCommand}" />
+                              <Button Content="清空缩略图缓存" Height="32" Padding="12,0" Command="{Binding ClearThumbnailCacheCommand}" />
+                            </StackPanel>
+                          </StackPanel>
+                        </StackPanel>
+                      </Border>
+
+                      <!-- 默认宿主机终端设置 -->
+                      <Border Background="{DynamicResource SurfaceSecondaryBrush}"
+                              BorderBrush="{DynamicResource BorderBrushToken}"
+                              BorderThickness="1"
+                              CornerRadius="10"
+                              Padding="16">
+                        <StackPanel Spacing="10">
+                          <StackPanel Spacing="3">
+                            <TextBlock Text="默认宿主机终端" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" />
+                            <TextBlock Text="点击「终端」时直接调出本地宿主机终端并自动 SSH 登录当前服务器（未设置时自动使用系统原生终端）。"
+                                       FontSize="12"
+                                       Foreground="{DynamicResource MutedBrush}"
+                                       TextWrapping="Wrap" />
+                          </StackPanel>
+
+                          <ComboBox ItemsSource="{Binding AvailableTerminalOptions}"
+                                    SelectedItem="{Binding SelectedTerminalOption, Mode=TwoWay}"
+                                    HorizontalAlignment="Stretch">
+                            <ComboBox.ItemTemplate>
+                              <DataTemplate x:DataType="services:TerminalOption">
+                                <TextBlock Text="{Binding DisplayName}" />
+                              </DataTemplate>
+                            </ComboBox.ItemTemplate>
+                          </ComboBox>
+
+                          <TextBox Classes="mac-input"
+                                   IsVisible="{Binding IsCustomTerminalSelected}"
+                                   Text="{Binding CustomTerminalPath, Mode=TwoWay}"
+                                   Watermark="{Binding CustomTerminalHint}" />
+                        </StackPanel>
+                      </Border>
+
+                      <!-- 配置备份与迁移（导出 / 导入） -->
+                      <Border Background="{DynamicResource SurfaceSecondaryBrush}"
+                              BorderBrush="{DynamicResource BorderBrushToken}"
+                              BorderThickness="1"
+                              CornerRadius="10"
+                              Padding="16">
+                        <StackPanel Spacing="10">
+                          <Grid ColumnDefinitions="*,Auto">
+                            <StackPanel Grid.Column="0" Spacing="3" Margin="0,0,12,0">
+                              <TextBlock Text="偏好设置导出与导入" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" />
+                              <TextBlock Text="所有设置会自动持久化到本地，也可随时导出为 JSON 备份并在其他设备导入。" FontSize="12" Foreground="{DynamicResource MutedBrush}" TextWrapping="Wrap" />
+                            </StackPanel>
+                            <Button Grid.Column="1"
+                                    Content="导出配置"
+                                    Height="32"
+                                    Padding="12,0"
+                                    VerticalAlignment="Center"
+                                    Command="{Binding ExportPreferencesCommand}" />
+                          </Grid>
+
+                          <Border Height="1" Background="{DynamicResource BorderBrushToken}" Opacity="0.7" />
+
+                          <Grid ColumnDefinitions="*,8,Auto,8,Auto">
+                            <TextBox Grid.Column="0"
+                                     Classes="mac-input"
+                                     Text="{Binding ImportPreferencesPath, Mode=TwoWay}"
+                                     Watermark="输入或选择 .json 配置文件路径（支持 ~/）" />
+                            <Button Grid.Column="2"
+                                    Content="浏览..."
+                                    Height="32"
+                                    Padding="12,0"
+                                    Command="{Binding BrowseImportPreferencesFileCommand}" />
+                            <Button Grid.Column="4"
+                                    Classes="primary"
+                                    Content="导入配置"
+                                    Height="32"
+                                    Padding="14,0"
+                                    Command="{Binding ImportPreferencesCommand}" />
+                          </Grid>
+                        </StackPanel>
+                      </Border>
+
+                      <TextBlock Text="{Binding PreferencesFeedback}"
+                                 IsVisible="{Binding PreferencesFeedback, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                                 FontSize="12"
+                                 Foreground="{DynamicResource AccentBrush}"
+                                 TextWrapping="Wrap" />
+                    </StackPanel>
+
+                    <!-- 2. 主题外观页 -->
+                    <StackPanel IsVisible="{Binding IsPreferencesThemeTab}" Spacing="14">
+                      <Grid ColumnDefinitions="*,14,*">
+                        <Button Grid.Column="0"
+                                Classes="sidebar-nav"
+                                HorizontalAlignment="Stretch"
+                                HorizontalContentAlignment="Stretch"
+                                Padding="0"
+                                CornerRadius="10"
+                                Command="{Binding SetLightThemeCommand}">
+                          <Border Background="#FFFFFF"
+                                  BorderBrush="{DynamicResource BorderBrushToken}"
+                                  BorderThickness="1.5"
+                                  CornerRadius="10"
+                                  Padding="14">
+                            <StackPanel Spacing="10">
+                              <Border Height="86" CornerRadius="7" Background="#E4E9F0" BorderBrush="#D8DFE8" BorderThickness="1" Padding="10">
+                                <StackPanel Spacing="6">
+                                  <StackPanel Orientation="Horizontal" Spacing="5">
+                                    <Ellipse Width="7" Height="7" Fill="#FF5F57" />
+                                    <Ellipse Width="7" Height="7" Fill="#FEBC2E" />
+                                    <Ellipse Width="7" Height="7" Fill="#28C840" />
+                                  </StackPanel>
+                                  <Border Height="12" Width="110" HorizontalAlignment="Left" CornerRadius="4" Background="#FFFFFF" />
+                                  <Border Height="10" Width="150" HorizontalAlignment="Left" CornerRadius="4" Background="#3478F6" Opacity="0.85" />
+                                </StackPanel>
+                              </Border>
+                              <Grid ColumnDefinitions="*,Auto">
+                                <TextBlock Grid.Column="0" Text="默认 · 亮色" FontSize="13" FontWeight="SemiBold" Foreground="#172334" VerticalAlignment="Center" />
+                                <Border Grid.Column="1" IsVisible="{Binding !IsDarkTheme}" Background="#2563EB" CornerRadius="5" Padding="7,2">
+                                  <TextBlock Text="当前使用" FontSize="10.5" FontWeight="SemiBold" Foreground="#FFFFFF" />
+                                </Border>
+                              </Grid>
+                            </StackPanel>
+                          </Border>
+                        </Button>
+
+                        <Button Grid.Column="2"
+                                Classes="sidebar-nav"
+                                HorizontalAlignment="Stretch"
+                                HorizontalContentAlignment="Stretch"
+                                Padding="0"
+                                CornerRadius="10"
+                                Command="{Binding SetDarkThemeCommand}">
+                          <Border Background="#242A35"
+                                  BorderBrush="{DynamicResource BorderBrushToken}"
+                                  BorderThickness="1.5"
+                                  CornerRadius="10"
+                                  Padding="14">
+                            <StackPanel Spacing="10">
+                              <Border Height="86" CornerRadius="7" Background="#171B24" BorderBrush="#414B5B" BorderThickness="1" Padding="10">
+                                <StackPanel Spacing="6">
+                                  <StackPanel Orientation="Horizontal" Spacing="5">
+                                    <Ellipse Width="7" Height="7" Fill="#FF5F57" />
+                                    <Ellipse Width="7" Height="7" Fill="#FEBC2E" />
+                                    <Ellipse Width="7" Height="7" Fill="#28C840" />
+                                  </StackPanel>
+                                  <Border Height="12" Width="110" HorizontalAlignment="Left" CornerRadius="4" Background="#2C3340" />
+                                  <Border Height="10" Width="150" HorizontalAlignment="Left" CornerRadius="4" Background="#83B0FF" Opacity="0.85" />
+                                </StackPanel>
+                              </Border>
+                              <Grid ColumnDefinitions="*,Auto">
+                                <TextBlock Grid.Column="0" Text="默认 · 暗色" FontSize="13" FontWeight="SemiBold" Foreground="#E8EDF5" VerticalAlignment="Center" />
+                                <Border Grid.Column="1" IsVisible="{Binding IsDarkTheme}" Background="#2563EB" CornerRadius="5" Padding="7,2">
+                                  <TextBlock Text="当前使用" FontSize="10.5" FontWeight="SemiBold" Foreground="#FFFFFF" />
+                                </Border>
+                              </Grid>
+                            </StackPanel>
+                          </Border>
+                        </Button>
+                      </Grid>
+                    </StackPanel>
+
+                    <!-- 3. 关于页 -->
+                    <StackPanel IsVisible="{Binding IsPreferencesAboutTab}" Spacing="12">
+                      <Border Background="{DynamicResource SurfaceSecondaryBrush}"
+                              BorderBrush="{DynamicResource BorderBrushToken}"
+                              BorderThickness="1"
+                              CornerRadius="10"
+                              Padding="16">
+                        <StackPanel Spacing="8">
+                          <TextBlock Text="OctoDesk（章鱼桌面）" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" />
+                          <TextBlock Text="Your servers. One desktop." FontSize="12.5" Foreground="{DynamicResource AccentBrush}" />
+                          <TextBlock Text="基于 C# · .NET 10 LTS · Avalonia · Skia · SSH.NET 构建，无需远端安装 Agent 即可在本地桌面高效管理多台 Linux 服务器。"
+                                     FontSize="12"
+                                     Foreground="{DynamicResource MutedBrush}"
+                                     TextWrapping="Wrap" />
+                        </StackPanel>
+                      </Border>
+                    </StackPanel>
+                  </Grid>
+                </ScrollViewer>
+              </Grid>
+                </Grid>
+              </Border>
+              <Border CornerRadius="14"
+                      BorderBrush="{DynamicResource BorderBrushToken}"
+                      BorderThickness="1"
+                      IsHitTestVisible="False" />
+            </Grid>
+          </Border>
+        </Grid>
+
+        <!-- ==================== 6. 自定义本地文件/保存路径选择器（供偏好设置导出与导入使用） ==================== -->
+        <Grid IsVisible="{Binding IsLocalFilePickerOpen}"
+              Background="#700F172A"
+              ZIndex="98">
+          <Border Width="640"
+                  Height="460"
+                  HorizontalAlignment="Center"
+                  VerticalAlignment="Center"
+                  Background="{DynamicResource SurfaceBrush}"
+                  CornerRadius="14"
+                  BoxShadow="0 22 56 0 #48000000">
+            <Grid>
+              <Border CornerRadius="14" ClipToBounds="True">
+                <Grid RowDefinitions="52,*,Auto">
+                  <!-- 顶部标题栏 -->
+                  <Border Grid.Row="0"
+                          Background="{DynamicResource SurfaceSecondaryBrush}"
+                          BorderBrush="{DynamicResource BorderBrushToken}"
+                          BorderThickness="0,0,0,1"
+                          Padding="18,0">
+                    <Grid ColumnDefinitions="*,Auto">
+                      <TextBlock Grid.Column="0"
+                                 Text="{Binding LocalFilePickerTitle}"
+                                 FontSize="14.5"
+                                 FontWeight="SemiBold"
+                                 Foreground="{DynamicResource TextBrush}"
+                                 VerticalAlignment="Center" />
+                      <Button Grid.Column="1"
+                              Classes="toolbar-icon"
+                              Command="{Binding CloseLocalFilePickerCommand}"
+                              ToolTip.Tip="关闭 (Esc)"
+                              VerticalAlignment="Center">
+                        <TextBlock Text="✕" FontSize="13" Foreground="{DynamicResource MutedBrush}" />
+                      </Button>
+                    </Grid>
+                  </Border>
+
+                  <!-- 中部：左侧常用目录 + 右侧目录内容 -->
+                  <Grid Grid.Row="1" ColumnDefinitions="148,*">
+                    <!-- 左侧快捷位置 -->
+                    <Border Grid.Column="0"
+                            Background="{DynamicResource SurfaceSidebarBrush}"
+                            BorderBrush="{DynamicResource BorderBrushToken}"
+                            BorderThickness="0,0,1,0"
+                            Padding="10,12">
+                      <StackPanel Spacing="3">
+                        <TextBlock Text="常用位置" FontSize="11" Foreground="{DynamicResource MutedBrush}" Margin="8,0,0,6" />
+                        <Button Classes="sidebar-nav" Command="{Binding NavigateLocalFilePickerCommand}" CommandParameter="downloads">
+                          <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Viewbox Width="14" Height="14"><Path Data="{DynamicResource IconExport}" Stroke="{DynamicResource AccentBrush}" StrokeThickness="1.8" StrokeLineCap="Round" StrokeJoin="Round" /></Viewbox>
+                            <TextBlock Text="下载" VerticalAlignment="Center" />
+                          </StackPanel>
+                        </Button>
+                        <Button Classes="sidebar-nav" Command="{Binding NavigateLocalFilePickerCommand}" CommandParameter="desktop">
+                          <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Viewbox Width="14" Height="14"><Path Data="{DynamicResource IconFolderFill}" Fill="{DynamicResource FolderBlueBrush}" /></Viewbox>
+                            <TextBlock Text="桌面" VerticalAlignment="Center" />
+                          </StackPanel>
+                        </Button>
+                        <Button Classes="sidebar-nav" Command="{Binding NavigateLocalFilePickerCommand}" CommandParameter="documents">
+                          <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Viewbox Width="14" Height="14"><Path Data="{DynamicResource IconFileDoc}" Stroke="{DynamicResource AccentBrush}" StrokeThickness="1.8" StrokeLineCap="Round" StrokeJoin="Round" /></Viewbox>
+                            <TextBlock Text="文稿" VerticalAlignment="Center" />
+                          </StackPanel>
+                        </Button>
+                        <Button Classes="sidebar-nav" Command="{Binding NavigateLocalFilePickerCommand}" CommandParameter="home">
+                          <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Viewbox Width="14" Height="14"><Path Data="{DynamicResource IconHome}" Stroke="{DynamicResource AccentBrush}" StrokeThickness="1.8" StrokeLineCap="Round" StrokeJoin="Round" /></Viewbox>
+                            <TextBlock Text="主目录" VerticalAlignment="Center" />
+                          </StackPanel>
+                        </Button>
+                      </StackPanel>
+                    </Border>
+
+                    <!-- 右侧路径栏 + 文件/目录列表 -->
+                    <Grid Grid.Column="1" RowDefinitions="42,*">
+                      <Border Grid.Row="0"
+                              BorderBrush="{DynamicResource BorderBrushToken}"
+                              BorderThickness="0,0,0,1"
+                              Padding="10,0">
+                        <Grid ColumnDefinitions="Auto,8,*">
+                          <Button Grid.Column="0"
+                                  Classes="toolbar-icon"
+                                  ToolTip.Tip="返回上一级目录"
+                                  Command="{Binding NavigateLocalFilePickerCommand}"
+                                  CommandParameter="up">
+                            <Viewbox Width="14" Height="14">
+                              <Path Data="{DynamicResource IconChevronLeft}" Stroke="{DynamicResource TextBrush}" StrokeThickness="2" StrokeLineCap="Round" StrokeJoin="Round" />
+                            </Viewbox>
+                          </Button>
+                          <TextBlock Grid.Column="2"
+                                     Text="{Binding LocalFilePickerDirectory}"
+                                     FontFamily="SF Mono, Menlo, Consolas, monospace"
+                                     FontSize="11.5"
+                                     Foreground="{DynamicResource MutedBrush}"
+                                     TextTrimming="CharacterEllipsis"
+                                     VerticalAlignment="Center"
+                                     ToolTip.Tip="{Binding LocalFilePickerDirectory}" />
+                        </Grid>
+                      </Border>
+
+                      <ListBox Grid.Row="1"
+                               Classes="file-list"
+                               ItemsSource="{Binding LocalFilePickerEntries}"
+                               SelectedItem="{Binding SelectedLocalFilePickerEntry, Mode=TwoWay}"
+                               DoubleTapped="OnLocalFilePickerEntryDoubleTapped">
+                        <ListBox.ItemTemplate>
+                          <DataTemplate x:DataType="vm:LocalFsItem">
+                            <Grid ColumnDefinitions="Auto,*,Auto" Margin="2,1">
+                              <Viewbox Grid.Column="0" Width="15" Height="15" Margin="0,0,9,0" IsVisible="{Binding IsDirectory}" VerticalAlignment="Center">
+                                <Path Data="{DynamicResource IconFolderFill}" Fill="{DynamicResource FolderBlueBrush}" />
+                              </Viewbox>
+                              <Viewbox Grid.Column="0" Width="15" Height="15" Margin="0,0,9,0" IsVisible="{Binding !IsDirectory}" VerticalAlignment="Center">
+                                <Path Data="{DynamicResource IconFileConfig}" Stroke="{DynamicResource ConfigIconBrush}" StrokeThickness="1.7" StrokeLineCap="Round" StrokeJoin="Round" />
+                              </Viewbox>
+                              <TextBlock Grid.Column="1" Text="{Binding Name}" FontSize="12.5" Foreground="{DynamicResource TextBrush}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                              <TextBlock Grid.Column="2" Text="{Binding Subtitle}" FontSize="11" Foreground="{DynamicResource MutedBrush}" Margin="10,0,2,0" VerticalAlignment="Center" />
+                            </Grid>
+                          </DataTemplate>
+                        </ListBox.ItemTemplate>
+                      </ListBox>
+                    </Grid>
+                  </Grid>
+
+                  <!-- 底部文件名输入与操作按钮 -->
+                  <Border Grid.Row="2"
+                          Background="{DynamicResource SurfaceSecondaryBrush}"
+                          BorderBrush="{DynamicResource BorderBrushToken}"
+                          BorderThickness="0,1,0,0"
+                          Padding="16,12">
+                    <StackPanel Spacing="8">
+                      <TextBlock Text="{Binding LocalFilePickerError}"
+                                 IsVisible="{Binding LocalFilePickerError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                                 FontSize="11.5"
+                                 Foreground="{DynamicResource DangerBrush}"
+                                 TextWrapping="Wrap" />
+                      <Grid ColumnDefinitions="Auto,8,*,10,Auto,8,Auto">
+                        <TextBlock Grid.Column="0" Text="文件名：" FontSize="12" Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center" />
+                        <TextBox Grid.Column="2"
+                                 Classes="mac-input"
+                                 Text="{Binding LocalFilePickerFileName, Mode=TwoWay}"
+                                 Watermark="octodesk-preferences.json" />
+                        <Button Grid.Column="4"
+                                Content="取消"
+                                Height="32"
+                                Padding="14,0"
+                                Command="{Binding CloseLocalFilePickerCommand}" />
+                        <Button Grid.Column="6"
+                                Classes="primary"
+                                Content="{Binding LocalFilePickerConfirmText}"
+                                Height="32"
+                                Padding="16,0"
+                                Command="{Binding ConfirmLocalFilePickerCommand}" />
+                      </Grid>
+                    </StackPanel>
+                  </Border>
+                </Grid>
+              </Border>
+              <Border CornerRadius="14"
+                      BorderBrush="{DynamicResource BorderBrushToken}"
+                      BorderThickness="1"
+                      IsHitTestVisible="False" />
+            </Grid>
+          </Border>
+        </Grid>
       </Grid>
     </Grid>
-  </Border>
+    </Border>
+    <!-- 主窗口顶层圆角描边：避免标题栏/内容区覆盖四个圆角尖端 -->
+    <Border CornerRadius="{DynamicResource RadiusWindow}"
+            BorderBrush="{DynamicResource BorderBrushToken}"
+            BorderThickness="1"
+            IsHitTestVisible="False" />
+  </Grid>
 </controls:CustomWindow>

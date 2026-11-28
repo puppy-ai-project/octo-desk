@@ -12,6 +12,8 @@ using OctoDesk.Desktop.Services;
 
 namespace OctoDesk.Desktop.ViewModels;
 
+public sealed record LocalFsItem(string Name, string FullPath, bool IsDirectory, string Subtitle);
+
 /// <summary>
 /// 主桌面外壳 ViewModel（纯真实数据模式：从本地 SQLite 加载服务器，所有目录/监控/服务均来自真实 SSH/SFTP 会话）。
 /// </summary>
@@ -20,6 +22,8 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
     private readonly ISshSessionManager _sshSessionManager;
     private readonly HostManagementService _hostManagementService;
     private readonly RemoteThumbnailService _thumbnailService;
+    private readonly NativeTerminalLauncherService _terminalLauncher = new();
+    private readonly ConcurrentDictionary<Guid, string> _sessionSecrets = new();
     private readonly Dictionary<Guid, ObservableCollection<VirtualWindowViewModel>> _windowsByWorkspace = [];
     private readonly ConcurrentDictionary<Guid, CancellationTokenSource> _uploadCtsMap = new();
     private readonly ConcurrentDictionary<string, CancellationTokenSource> _dirProbeCtsMap = new();
@@ -38,6 +42,7 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
         _sshSessionManager = sshSessionManager;
         _hostManagementService = hostManagementService;
         _thumbnailService = new RemoteThumbnailService(sshSessionManager);
+        LoadLocalPreferences();
 
         WindowId = Guid.NewGuid();
         Workspaces = [];
@@ -97,6 +102,499 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
 
     [ObservableProperty]
     private bool _isDarkTheme;
+
+    // ===== 偏好设置（左菜单 + 右内容） =====
+    [ObservableProperty]
+    private bool _isPreferencesOpen;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsPreferencesGeneralTab))]
+    [NotifyPropertyChangedFor(nameof(IsPreferencesThemeTab))]
+    [NotifyPropertyChangedFor(nameof(IsPreferencesAboutTab))]
+    private string _selectedPreferencesSection = "general";
+
+    public bool IsPreferencesGeneralTab => SelectedPreferencesSection == "general";
+    public bool IsPreferencesThemeTab => SelectedPreferencesSection == "theme";
+    public bool IsPreferencesAboutTab => SelectedPreferencesSection == "about";
+
+    [ObservableProperty]
+    private bool _thumbnailEnabled = true;
+
+    [ObservableProperty]
+    private int _thumbnailMaxSizeMb = RemoteThumbnailService.DefaultMaxSourceFileMb;
+
+    [ObservableProperty]
+    private string _thumbnailMaxSizeMbText = RemoteThumbnailService.DefaultMaxSourceFileMb.ToString();
+
+    [ObservableProperty]
+    private string? _preferencesFeedback;
+
+    [ObservableProperty]
+    private string _importPreferencesPath = string.Empty;
+
+    public IReadOnlyList<TerminalOption> AvailableTerminalOptions { get; } = NativeTerminalLauncherService.GetAvailableTerminals();
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SelectedTerminalOption))]
+    [NotifyPropertyChangedFor(nameof(IsCustomTerminalSelected))]
+    private string _preferredTerminalId = NativeTerminalLauncherService.SystemDefaultId;
+
+    [ObservableProperty]
+    private string _customTerminalPath = string.Empty;
+
+    public bool IsCustomTerminalSelected =>
+        string.Equals(PreferredTerminalId, NativeTerminalLauncherService.CustomTerminalId, StringComparison.Ordinal);
+
+    public string CustomTerminalHint => OperatingSystem.IsMacOS()
+        ? "例如：iTerm 或 /Applications/WezTerm.app"
+        : "例如：C:\\Program Files\\WezTerm\\wezterm.exe";
+
+    public TerminalOption SelectedTerminalOption
+    {
+        get => AvailableTerminalOptions.FirstOrDefault(o => string.Equals(o.Id, PreferredTerminalId, StringComparison.Ordinal))
+               ?? AvailableTerminalOptions[0];
+        set
+        {
+            if (value is null || string.Equals(PreferredTerminalId, value.Id, StringComparison.Ordinal)) return;
+            PreferredTerminalId = value.Id;
+        }
+    }
+
+    partial void OnPreferredTerminalIdChanged(string value)
+    {
+        if (!_isLoadingPreferences) SaveLocalPreferences();
+    }
+
+    partial void OnCustomTerminalPathChanged(string value)
+    {
+        if (!_isLoadingPreferences) SaveLocalPreferences();
+    }
+
+    private bool _isLoadingPreferences;
+
+    partial void OnThumbnailEnabledChanged(bool value)
+    {
+        _thumbnailService.IsEnabled = value;
+        if (!_isLoadingPreferences) SaveLocalPreferences();
+    }
+
+    partial void OnThumbnailMaxSizeMbChanged(int value)
+    {
+        var clamped = Math.Clamp(value, 1, 100);
+        if (clamped != value)
+        {
+            ThumbnailMaxSizeMb = clamped;
+            return;
+        }
+
+        _thumbnailService.MaxSourceFileBytes = clamped * 1024L * 1024L;
+        ThumbnailMaxSizeMbText = clamped.ToString();
+        if (!_isLoadingPreferences) SaveLocalPreferences();
+    }
+
+    [RelayCommand]
+    public void TogglePreferences()
+    {
+        IsPreferencesOpen = !IsPreferencesOpen;
+        PreferencesFeedback = null;
+    }
+
+    [RelayCommand]
+    public void ClosePreferences()
+    {
+        IsPreferencesOpen = false;
+        PreferencesFeedback = null;
+    }
+
+    [RelayCommand]
+    public void SelectPreferencesSection(string? section)
+    {
+        if (string.IsNullOrWhiteSpace(section)) return;
+        SelectedPreferencesSection = section;
+        PreferencesFeedback = null;
+    }
+
+    [RelayCommand]
+    public void SetThumbnailMaxSizePreset(string? mbText)
+    {
+        if (int.TryParse(mbText, out var mb))
+        {
+            ThumbnailMaxSizeMb = Math.Clamp(mb, 1, 100);
+            PreferencesFeedback = $"已设置缩略图加载上限为 {ThumbnailMaxSizeMb} MB，刷新目录或滚动即可生效。";
+        }
+    }
+
+    [RelayCommand]
+    public void ApplyThumbnailMaxSize()
+    {
+        if (!int.TryParse(ThumbnailMaxSizeMbText?.Trim(), out var mb) || mb < 1 || mb > 100)
+        {
+            PreferencesFeedback = "请输入 1 到 100 之间的整数（单位：MB）。";
+            return;
+        }
+
+        ThumbnailMaxSizeMb = mb;
+        PreferencesFeedback = $"已保存：单张图片缩略图加载上限为 {ThumbnailMaxSizeMb} MB。";
+    }
+
+    [RelayCommand]
+    public void ClearThumbnailCache()
+    {
+        _thumbnailService.ClearCache();
+        PreferencesFeedback = "已清空图片缩略图缓存。";
+    }
+
+    [RelayCommand]
+    public void SetLightTheme()
+    {
+        if (!IsDarkTheme) return;
+        ToggleTheme();
+    }
+
+    [RelayCommand]
+    public void SetDarkTheme()
+    {
+        if (IsDarkTheme) return;
+        ToggleTheme();
+    }
+
+    // ===== 应用内自定义本地文件/保存路径选择器（供偏好设置导出与导入复用） =====
+    [ObservableProperty]
+    private bool _isLocalFilePickerOpen;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(LocalFilePickerConfirmText))]
+    private bool _isLocalFilePickerSaveMode = true;
+
+    [ObservableProperty]
+    private string _localFilePickerTitle = "选择保存位置";
+
+    [ObservableProperty]
+    private string _localFilePickerDirectory = string.Empty;
+
+    [ObservableProperty]
+    private string _localFilePickerFileName = string.Empty;
+
+    [ObservableProperty]
+    private string? _localFilePickerError;
+
+    [ObservableProperty]
+    private LocalFsItem? _selectedLocalFilePickerEntry;
+
+    public ObservableCollection<LocalFsItem> LocalFilePickerEntries { get; } = new();
+
+    public string LocalFilePickerConfirmText => IsLocalFilePickerSaveMode ? "保存到此处" : "选择并导入";
+
+    partial void OnSelectedLocalFilePickerEntryChanged(LocalFsItem? value)
+    {
+        if (value is not null && !value.IsDirectory)
+        {
+            LocalFilePickerFileName = value.Name;
+        }
+    }
+
+    [RelayCommand]
+    public void ExportPreferences()
+    {
+        IsLocalFilePickerSaveMode = true;
+        LocalFilePickerTitle = "导出偏好设置 — 选择保存位置";
+        LocalFilePickerFileName = $"octodesk-preferences-{DateTime.Now:yyyyMMdd-HHmmss}.json";
+        LocalFilePickerError = null;
+        NavigateLocalFilePicker(GetDefaultLocalPickerDirectory());
+        IsLocalFilePickerOpen = true;
+    }
+
+    [RelayCommand]
+    public void BrowseImportPreferencesFile()
+    {
+        IsLocalFilePickerSaveMode = false;
+        LocalFilePickerTitle = "导入偏好设置 — 选择 JSON 文件";
+        LocalFilePickerFileName = string.Empty;
+        LocalFilePickerError = null;
+        NavigateLocalFilePicker(GetDefaultLocalPickerDirectory());
+        IsLocalFilePickerOpen = true;
+    }
+
+    [RelayCommand]
+    public void CloseLocalFilePicker()
+    {
+        IsLocalFilePickerOpen = false;
+        LocalFilePickerError = null;
+    }
+
+    [RelayCommand]
+    public void NavigateLocalFilePicker(string? target)
+    {
+        LocalFilePickerError = null;
+        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        string resolved = target switch
+        {
+            "home" => home,
+            "desktop" => Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
+            "documents" => Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+            "downloads" => Path.Combine(home, "Downloads"),
+            "up" => Directory.GetParent(LocalFilePickerDirectory)?.FullName ?? LocalFilePickerDirectory,
+            _ when !string.IsNullOrWhiteSpace(target) => target.Trim(),
+            _ => home
+        };
+
+        if (string.IsNullOrWhiteSpace(resolved) || !Directory.Exists(resolved))
+        {
+            resolved = Directory.Exists(home) ? home : Path.GetPathRoot(Environment.CurrentDirectory) ?? "/";
+        }
+
+        try
+        {
+            var dirInfo = new DirectoryInfo(resolved);
+            var items = new List<LocalFsItem>();
+
+            foreach (var sub in dirInfo.EnumerateDirectories().OrderBy(d => d.Name, StringComparer.OrdinalIgnoreCase))
+            {
+                if (sub.Name.StartsWith('.')) continue;
+                items.Add(new LocalFsItem(sub.Name, sub.FullName, true, "文件夹"));
+            }
+
+            foreach (var file in dirInfo.EnumerateFiles("*.json").OrderBy(f => f.Name, StringComparer.OrdinalIgnoreCase))
+            {
+                if (file.Name.StartsWith('.')) continue;
+                var sizeText = file.Length >= 1024 ? $"{file.Length / 1024.0:F1} KB" : $"{file.Length} B";
+                items.Add(new LocalFsItem(file.Name, file.FullName, false, sizeText));
+            }
+
+            LocalFilePickerDirectory = dirInfo.FullName;
+            LocalFilePickerEntries.Clear();
+            foreach (var item in items) LocalFilePickerEntries.Add(item);
+            SelectedLocalFilePickerEntry = null;
+        }
+        catch (Exception ex)
+        {
+            LocalFilePickerError = $"无法读取目录：{ex.Message}";
+        }
+    }
+
+    public void ActivateLocalFilePickerEntry(LocalFsItem? item)
+    {
+        if (item is null) return;
+        if (item.IsDirectory)
+        {
+            NavigateLocalFilePicker(item.FullPath);
+            return;
+        }
+
+        LocalFilePickerFileName = item.Name;
+        if (!IsLocalFilePickerSaveMode)
+        {
+            ConfirmLocalFilePicker();
+        }
+    }
+
+    [RelayCommand]
+    public void ConfirmLocalFilePicker()
+    {
+        LocalFilePickerError = null;
+        var dir = LocalFilePickerDirectory?.Trim() ?? string.Empty;
+        var fileName = LocalFilePickerFileName?.Trim() ?? string.Empty;
+
+        if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir))
+        {
+            LocalFilePickerError = "目标目录不存在，请重新选择。";
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(fileName))
+        {
+            LocalFilePickerError = IsLocalFilePickerSaveMode ? "请输入要保存的文件名。" : "请先选择一个 .json 配置文件。";
+            return;
+        }
+
+        if (fileName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+        {
+            LocalFilePickerError = "文件名包含非法字符，请修改后重试。";
+            return;
+        }
+
+        if (IsLocalFilePickerSaveMode && !fileName.EndsWith(".json", StringComparison.OrdinalIgnoreCase))
+        {
+            fileName += ".json";
+        }
+
+        var fullPath = Path.Combine(dir, fileName);
+
+        if (IsLocalFilePickerSaveMode)
+        {
+            try
+            {
+                File.WriteAllText(fullPath, SerializePreferences());
+                ImportPreferencesPath = fullPath;
+                PreferencesFeedback = $"已导出偏好设置到：{fullPath}";
+                IsLocalFilePickerOpen = false;
+            }
+            catch (Exception ex)
+            {
+                LocalFilePickerError = $"保存失败：{ex.Message}";
+            }
+        }
+        else
+        {
+            if (!File.Exists(fullPath))
+            {
+                LocalFilePickerError = "所选文件不存在，请重新选择。";
+                return;
+            }
+
+            ImportPreferencesPath = fullPath;
+            IsLocalFilePickerOpen = false;
+            ImportPreferences();
+        }
+    }
+
+    private static string GetDefaultLocalPickerDirectory()
+    {
+        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        var downloads = Path.Combine(home, "Downloads");
+        return Directory.Exists(downloads) ? downloads : home;
+    }
+
+    [RelayCommand]
+    public void ImportPreferences()
+    {
+        var rawPath = ImportPreferencesPath?.Trim() ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(rawPath))
+        {
+            PreferencesFeedback = "请先输入或粘贴要导入的 .json 偏好设置文件路径。";
+            return;
+        }
+
+        // 支持 ~/ 简写及拖拽/复制时自带的引号
+        rawPath = rawPath.Trim('"', '\'');
+        if (rawPath.StartsWith("~/", StringComparison.Ordinal) || rawPath.StartsWith("~\\", StringComparison.Ordinal))
+        {
+            rawPath = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+                rawPath[2..]);
+        }
+
+        if (!File.Exists(rawPath))
+        {
+            PreferencesFeedback = $"未找到配置文件：{rawPath}";
+            return;
+        }
+
+        try
+        {
+            var json = File.ReadAllText(rawPath);
+            var doc = System.Text.Json.JsonSerializer.Deserialize<LocalPreferencesDto>(
+                json,
+                new System.Text.Json.JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+            if (doc is null)
+            {
+                PreferencesFeedback = "配置文件内容为空或格式无效。";
+                return;
+            }
+
+            ApplyPreferencesDto(doc, notifyTheme: true);
+            SaveLocalPreferences();
+            PreferencesFeedback = $"已导入偏好设置：{(IsDarkTheme ? "深色" : "浅色")}主题，缩略图{(ThumbnailEnabled ? $"已启用（上限 {ThumbnailMaxSizeMb} MB）" : "已关闭")}。";
+        }
+        catch (Exception ex)
+        {
+            PreferencesFeedback = $"导入偏好设置失败：{ex.Message}";
+        }
+    }
+
+    private static string GetPreferencesFilePath()
+    {
+        var root = OperatingSystem.IsMacOS()
+            ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Library", "Application Support", "OctoDesk")
+            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "OctoDesk");
+        return Path.Combine(root, "preferences.json");
+    }
+
+    private string SerializePreferences()
+    {
+        return System.Text.Json.JsonSerializer.Serialize(
+            new LocalPreferencesDto(
+                1,
+                IsDarkTheme,
+                ThumbnailEnabled,
+                ThumbnailMaxSizeMb,
+                PreferredTerminalId,
+                CustomTerminalPath),
+            new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
+    }
+
+    private void ApplyPreferencesDto(LocalPreferencesDto doc, bool notifyTheme)
+    {
+        _isLoadingPreferences = true;
+        try
+        {
+            var clampedMb = doc.ThumbnailMaxSizeMb <= 0 ? 5 : Math.Clamp(doc.ThumbnailMaxSizeMb, 1, 100);
+            ThumbnailEnabled = doc.ThumbnailEnabled;
+            ThumbnailMaxSizeMb = clampedMb;
+            ThumbnailMaxSizeMbText = clampedMb.ToString();
+            _thumbnailService.IsEnabled = ThumbnailEnabled;
+            _thumbnailService.MaxSourceFileBytes = clampedMb * 1024L * 1024L;
+
+            PreferredTerminalId = string.IsNullOrWhiteSpace(doc.PreferredTerminalId)
+                ? NativeTerminalLauncherService.SystemDefaultId
+                : doc.PreferredTerminalId.Trim();
+            CustomTerminalPath = doc.CustomTerminalPath?.Trim() ?? string.Empty;
+
+            var themeChanged = IsDarkTheme != doc.IsDarkTheme;
+            IsDarkTheme = doc.IsDarkTheme;
+            if (notifyTheme && themeChanged)
+            {
+                ThemeChanged?.Invoke(IsDarkTheme);
+            }
+        }
+        finally
+        {
+            _isLoadingPreferences = false;
+        }
+    }
+
+    private void LoadLocalPreferences()
+    {
+        try
+        {
+            var path = GetPreferencesFilePath();
+            if (!File.Exists(path)) return;
+
+            var json = File.ReadAllText(path);
+            var doc = System.Text.Json.JsonSerializer.Deserialize<LocalPreferencesDto>(
+                json,
+                new System.Text.Json.JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+            if (doc is null) return;
+
+            ApplyPreferencesDto(doc, notifyTheme: false);
+        }
+        catch
+        {
+            // 配置损坏时静默回退默认值（浅色主题、5 MB）
+        }
+    }
+
+    private void SaveLocalPreferences()
+    {
+        try
+        {
+            var path = GetPreferencesFilePath();
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, SerializePreferences());
+        }
+        catch
+        {
+            // 写入失败不阻塞界面
+        }
+    }
+
+    private sealed record LocalPreferencesDto(
+        int SchemaVersion = 1,
+        bool IsDarkTheme = false,
+        bool ThumbnailEnabled = true,
+        int ThumbnailMaxSizeMb = 5,
+        string? PreferredTerminalId = NativeTerminalLauncherService.SystemDefaultId,
+        string? CustomTerminalPath = "");
 
     // ===== 通用消息弹窗（DialogHost） =====
     [ObservableProperty]
@@ -483,6 +981,11 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
             {
                 ActiveWorkspace.UpdateHost(saveCredResult.Data);
             }
+        }
+
+        if (!string.IsNullOrEmpty(secret))
+        {
+            _sessionSecrets[ActiveWorkspace.WorkspaceId] = secret;
         }
 
         await ConnectWorkspaceInternalAsync(ActiveWorkspace, secret, trustHostKey: false, cancellationToken);
@@ -1652,6 +2155,12 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
     [RelayCommand]
     public void OpenOrFocusWindow(string windowKey)
     {
+        if (string.Equals(windowKey, "terminal", StringComparison.OrdinalIgnoreCase))
+        {
+            _ = LaunchHostTerminalForActiveWorkspaceAsync();
+            return;
+        }
+
         var target = ActiveWindows.FirstOrDefault(w => w.WindowKey == windowKey);
         if (target is null) return;
 
@@ -1671,6 +2180,33 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
         if (target.ApplicationInstance != null) _ = target.ApplicationInstance.SetVisualSuspendedAsync(false, CancellationToken.None);
         target.IsFocused = true;
         target.ZIndex = ++_topZIndex;
+    }
+
+    private async Task LaunchHostTerminalForActiveWorkspaceAsync()
+    {
+        var tab = ActiveWorkspace;
+        if (tab is null)
+        {
+            ShowDialog("无法打开终端", "请先选择一台服务器。");
+            return;
+        }
+
+        var host = tab.Host;
+        string? secret = null;
+        if (_sessionSecrets.TryGetValue(tab.WorkspaceId, out var cachedSecret) && !string.IsNullOrEmpty(cachedSecret))
+        {
+            secret = cachedSecret;
+        }
+        else if (!string.IsNullOrWhiteSpace(host.CredentialRef))
+        {
+            secret = await _hostManagementService.GetHostSecretAsync(host, CancellationToken.None);
+        }
+
+        var result = _terminalLauncher.LaunchSshSession(host, secret, PreferredTerminalId, CustomTerminalPath);
+        if (!result.Success)
+        {
+            ShowDialog("打开宿主机终端失败", result.Message);
+        }
     }
 
     [RelayCommand]
@@ -1811,6 +2347,7 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
     public void ToggleTheme()
     {
         IsDarkTheme = !IsDarkTheme;
+        SaveLocalPreferences();
         ThemeChanged?.Invoke(IsDarkTheme);
     }
 

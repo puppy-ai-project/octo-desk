@@ -31,6 +31,7 @@ public partial class App : Avalonia.Application
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
             var viewModel = _serviceProvider.GetRequiredService<DesktopShellViewModel>();
+            RequestedThemeVariant = viewModel.IsDarkTheme ? ThemeVariant.Dark : ThemeVariant.Light;
             viewModel.ThemeChanged += isDark =>
             {
                 RequestedThemeVariant = isDark ? ThemeVariant.Dark : ThemeVariant.Light;

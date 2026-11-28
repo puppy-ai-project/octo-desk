@@ -37,7 +37,24 @@ public partial class MainWindow : CustomWindow
         _viewModel = viewModel;
         DataContext = viewModel;
         InitializeComponent();
+        AddHandler(PointerPressedEvent, OnWindowTunnelPointerPressed, RoutingStrategies.Tunnel, handledEventsToo: true);
         Opened += OnMainWindowOpened;
+    }
+
+    private void OnWindowTunnelPointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (FocusManager?.GetFocusedElement() is not TextBox focusedTextBox)
+        {
+            return;
+        }
+
+        if (e.Source is Visual source &&
+            (ReferenceEquals(source, focusedTextBox) || source.FindAncestorOfType<TextBox>() is not null))
+        {
+            return;
+        }
+
+        FocusManager.ClearFocus();
     }
 
     private async void OnMainWindowOpened(object? sender, EventArgs e)
@@ -61,6 +78,7 @@ public partial class MainWindow : CustomWindow
             ? e.KeyModifiers.HasFlag(KeyModifiers.Meta)
             : e.KeyModifiers.HasFlag(KeyModifiers.Control);
         if (e.Key == Key.N && isNewWindowModifier &&
+            !_viewModel.IsPreferencesOpen &&
             !_viewModel.IsDialogOpen &&
             !_viewModel.IsAddHostDialogOpen &&
             !_viewModel.IsPasswordPromptOpen &&
@@ -75,7 +93,17 @@ public partial class MainWindow : CustomWindow
 
         if (e.Key == Key.Escape)
         {
-            if (_viewModel.IsDialogOpen)
+            if (_viewModel.IsLocalFilePickerOpen)
+            {
+                _viewModel.CloseLocalFilePicker();
+                e.Handled = true;
+            }
+            else if (_viewModel.IsPreferencesOpen)
+            {
+                _viewModel.ClosePreferences();
+                e.Handled = true;
+            }
+            else if (_viewModel.IsDialogOpen)
             {
                 _viewModel.CloseDialog();
                 e.Handled = true;
@@ -121,6 +149,15 @@ public partial class MainWindow : CustomWindow
     private void OnCloseTopWindowClick(object? sender, RoutedEventArgs e) => Close();
     private void OnMinimizeTopWindowClick(object? sender, RoutedEventArgs e) => MinimizeWindow();
     private void OnMaximizeTopWindowClick(object? sender, RoutedEventArgs e) => ToggleMaximizeRestore();
+
+    private void OnLocalFilePickerEntryDoubleTapped(object? sender, TappedEventArgs e)
+    {
+        if (_viewModel.SelectedLocalFilePickerEntry is { } entry)
+        {
+            _viewModel.ActivateLocalFilePickerEntry(entry);
+            e.Handled = true;
+        }
+    }
 
     private void OnVirtualWindowMaximizeClick(object? sender, RoutedEventArgs e)
     {

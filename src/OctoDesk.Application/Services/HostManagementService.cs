@@ -37,6 +37,23 @@ public sealed class HostManagementService
     public Task<IReadOnlyList<HostProfile>> ListSavedHostsAsync(CancellationToken cancellationToken)
         => _hostRepository.ListHostsAsync(cancellationToken);
 
+    public async Task<string?> GetHostSecretAsync(HostProfile host, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(host.CredentialRef))
+        {
+            return null;
+        }
+
+        try
+        {
+            return await _credentialStore.GetSecretAsync(host.CredentialRef, cancellationToken).ConfigureAwait(false);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
     public async Task<OperationResult<HostProfile>> AddHostAsync(
         CreateHostRequest request,
         CancellationToken cancellationToken)

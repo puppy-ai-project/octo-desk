@@ -209,13 +209,35 @@
     <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
   </Style>
 
-  <!-- 纯净透明触发按钮 -->
+  <!-- 纯净触发按钮（保留自身 Background，悬停/按下仅柔和变化透明度，不被全局 Button:pointerover 覆盖底色） -->
   <Style Selector="Button.flat">
     <Setter Property="BorderThickness" Value="0" />
     <Setter Property="Padding" Value="0" />
+    <Setter Property="RenderTransform" Value="none" />
+    <Setter Property="Template">
+      <ControlTemplate>
+        <Border x:Name="FlatBtnBg"
+                Background="{TemplateBinding Background}"
+                BorderBrush="{TemplateBinding BorderBrush}"
+                BorderThickness="{TemplateBinding BorderThickness}"
+                CornerRadius="{TemplateBinding CornerRadius}"
+                Padding="{TemplateBinding Padding}">
+          <ContentPresenter Content="{TemplateBinding Content}"
+                            ContentTemplate="{TemplateBinding ContentTemplate}"
+                            HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                            VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}" />
+        </Border>
+      </ControlTemplate>
+    </Setter>
   </Style>
-  <Style Selector="Button.flat:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-    <Setter Property="Opacity" Value="0.88" />
+  <Style Selector="Button.flat:pointerover /template/ Border#FlatBtnBg">
+    <Setter Property="Opacity" Value="0.80" />
+  </Style>
+  <Style Selector="Button.flat:pressed">
+    <Setter Property="RenderTransform" Value="none" />
+  </Style>
+  <Style Selector="Button.flat:pressed /template/ Border#FlatBtnBg">
+    <Setter Property="Opacity" Value="0.66" />
   </Style>
 
   <!-- macOS Finder 风格侧边栏导航项（自定义纯净模板：无按压缩放抖动、无底色闪烁） -->

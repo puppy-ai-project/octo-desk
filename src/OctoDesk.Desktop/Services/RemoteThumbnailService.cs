@@ -14,7 +14,7 @@ namespace OctoDesk.Desktop.Services;
 /// </summary>
 public sealed class RemoteThumbnailService : IDisposable
 {
-    public const long MaxSourceFileBytes = 5L * 1024 * 1024;
+    public const int DefaultMaxSourceFileMb = 5;
     private const int MaxCacheEntries = 120;
     private const int DecodeTargetWidth = 128;
 
@@ -24,16 +24,49 @@ public sealed class RemoteThumbnailService : IDisposable
     };
 
     private readonly ISshSessionManager _sshSessionManager;
-    private readonly SemaphoreSlim _concurrencySlots = new(2, 2);
+    private readonly SemaphoreSlim _concurrencySlots = new(3, 3);
     private readonly object _cacheLock = new();
     private readonly Dictionary<string, LinkedListNode<CacheItem>> _cacheMap = new(StringComparer.Ordinal);
     private readonly LinkedList<CacheItem> _lruList = new();
     private readonly ConcurrentDictionary<string, byte> _failedKeys = new(StringComparer.Ordinal);
+    private long _maxSourceFileBytes = DefaultMaxSourceFileMb * 1024L * 1024L;
+    private bool _isEnabled = true;
     private bool _disposed;
 
     public RemoteThumbnailService(ISshSessionManager sshSessionManager)
     {
         _sshSessionManager = sshSessionManager;
+    }
+
+    public bool IsEnabled
+    {
+        get => _isEnabled;
+        set => _isEnabled = value;
+    }
+
+    public long MaxSourceFileBytes
+    {
+        get => Interlocked.Read(ref _maxSourceFileBytes);
+        set
+        {
+            var clamped = Math.Clamp(value, 1L * 1024L * 1024L, 100L * 1024L * 1024L);
+            if (Interlocked.Exchange(ref _maxSourceFileBytes, clamped) != clamped)
+            {
+                // 调大或修改上限后清空失败记忆，让此前因超限跳过的大图可重新尝试
+                _failedKeys.Clear();
+            }
+        }
+    }
+
+    public void ClearCache()
+    {
+        lock (_cacheLock)
+        {
+            _lruList.Clear();
+            _cacheMap.Clear();
+        }
+
+        _failedKeys.Clear();
     }
 
     public static bool CanLoadThumbnail(RemoteFileEntry entry)
@@ -50,7 +83,13 @@ public sealed class RemoteThumbnailService : IDisposable
         RemoteFileEntry entry,
         CancellationToken cancellationToken)
     {
-        if (_disposed || sessionId == Guid.Empty || !CanLoadThumbnail(entry)) return null;
+        if (_disposed || !_isEnabled || sessionId == Guid.Empty || !CanLoadThumbnail(entry)) return null;
+
+        var maxBytes = MaxSourceFileBytes;
+        if (TryParseSizeDisplayBytes(entry.SizeDisplay, out var approxBytes) && approxBytes > maxBytes * 1.05)
+        {
+            return null;
+        }
 
         var cacheKey = $"{hostId:N}|{remotePath}|{entry.ModifiedDisplay}|{entry.SizeDisplay}";
         if (TryGetCached(cacheKey, out var cached))
@@ -64,6 +103,7 @@ public sealed class RemoteThumbnailService : IDisposable
         }
 
         await _concurrencySlots.WaitAsync(cancellationToken).ConfigureAwait(false);
+        CancellationTokenSource? timeoutCts = null;
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -72,11 +112,13 @@ public sealed class RemoteThumbnailService : IDisposable
                 return cached;
             }
 
-            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            timeoutCts.CancelAfter(TimeSpan.FromSeconds(10));
+            maxBytes = MaxSourceFileBytes;
+            var timeoutSeconds = Math.Clamp((int)(maxBytes / (1024L * 1024L) * 2), 12, 45);
+            timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeoutCts.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
 
             await using var stream = await _sshSessionManager
-                .ReadRegularFileAsync(sessionId, remotePath, MaxSourceFileBytes, timeoutCts.Token)
+                .ReadRegularFileAsync(sessionId, remotePath, maxBytes, timeoutCts.Token)
                 .ConfigureAwait(false);
 
             timeoutCts.Token.ThrowIfCancellationRequested();
@@ -101,7 +143,10 @@ public sealed class RemoteThumbnailService : IDisposable
 
             if (bitmap is null)
             {
-                _failedKeys.TryAdd(cacheKey, 0);
+                if (!cancellationToken.IsCancellationRequested)
+                {
+                    _failedKeys.TryAdd(cacheKey, 0);
+                }
                 return null;
             }
 
@@ -114,17 +159,46 @@ public sealed class RemoteThumbnailService : IDisposable
         }
         catch
         {
-            // 超限、权限不足、损坏图片等静默回退默认图标，不重复高频重试
-            _failedKeys.TryAdd(cacheKey, 0);
+            // 仅在非取消、非超时的真实永久错误（如超限/损坏/无权限）时记录失败，避免快速滚动中断误拉黑
+            if (!cancellationToken.IsCancellationRequested && timeoutCts?.IsCancellationRequested != true)
+            {
+                _failedKeys.TryAdd(cacheKey, 0);
+            }
             return null;
         }
         finally
         {
+            timeoutCts?.Dispose();
             if (!_disposed)
             {
                 _concurrencySlots.Release();
             }
         }
+    }
+
+    private static bool TryParseSizeDisplayBytes(string? sizeDisplay, out double bytes)
+    {
+        bytes = 0;
+        if (string.IsNullOrWhiteSpace(sizeDisplay)) return false;
+        var parts = sizeDisplay.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length != 2 || !double.TryParse(parts[0], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var val))
+        {
+            return false;
+        }
+
+        var multiplier = parts[1].ToUpperInvariant() switch
+        {
+            "B" => 1d,
+            "KB" => 1024d,
+            "MB" => 1024d * 1024d,
+            "GB" => 1024d * 1024d * 1024d,
+            "TB" => 1024d * 1024d * 1024d * 1024d,
+            _ => 0d
+        };
+
+        if (multiplier <= 0) return false;
+        bytes = val * multiplier;
+        return true;
     }
 
     private bool TryGetCached(string key, out Bitmap? bitmap)

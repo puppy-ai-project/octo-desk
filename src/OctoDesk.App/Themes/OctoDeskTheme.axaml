@@ -15,6 +15,8 @@
       <Color x:Key="SelectionColor">#EDF4FF</Color>
       <Color x:Key="SelectionTextColor">#1D4ED8</Color>
       <Color x:Key="AccentSoftColor">#EDF4FF</Color>
+      <Color x:Key="SidebarActiveBgColor">#D8E7FF</Color>
+      <Color x:Key="SidebarActiveBorderColor">#B7D2FE</Color>
 
       <Color x:Key="DesktopColor">#E4E9F0</Color>
       <Color x:Key="SurfaceColor">#FFFFFF</Color>
@@ -58,6 +60,8 @@
       <Color x:Key="SelectionColor">#203755</Color>
       <Color x:Key="SelectionTextColor">#83B0FF</Color>
       <Color x:Key="AccentSoftColor">#203755</Color>
+      <Color x:Key="SidebarActiveBgColor">#243C5E</Color>
+      <Color x:Key="SidebarActiveBorderColor">#3B5F92</Color>
 
       <Color x:Key="DesktopColor">#171B24</Color>
       <Color x:Key="SurfaceColor">#242A35</Color>
@@ -100,6 +104,8 @@
   <SolidColorBrush x:Key="SelectionBrush" Color="{DynamicResource SelectionColor}" />
   <SolidColorBrush x:Key="SelectionTextBrush" Color="{DynamicResource SelectionTextColor}" />
   <SolidColorBrush x:Key="AccentSoftBrush" Color="{DynamicResource AccentSoftColor}" />
+  <SolidColorBrush x:Key="SidebarActiveBgBrush" Color="{DynamicResource SidebarActiveBgColor}" />
+  <SolidColorBrush x:Key="SidebarActiveBorderBrush" Color="{DynamicResource SidebarActiveBorderColor}" />
 
   <SolidColorBrush x:Key="DesktopBrush" Color="{DynamicResource DesktopColor}" />
   <SolidColorBrush x:Key="SurfaceBrush" Color="{DynamicResource SurfaceColor}" />
