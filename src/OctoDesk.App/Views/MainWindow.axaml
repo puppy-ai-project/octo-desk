@@ -315,6 +315,7 @@
                                              UploadLocalPathsCommand="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).UploadLocalPathsCommand}"
                                              DownloadRemoteEntryCommand="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).DownloadRemoteEntryCommand}"
                                              DownloadToDestinationHandler="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).DownloadToDestinationHandler}"
+                                             ThumbnailLoader="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).LoadThumbnailHandler}"
                                              RenameEntryHandler="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).RenameEntryHandler}"
                                              CreateEntryHandler="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).CreateEntryHandler}"
                                              DeleteEntryCommand="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).RequestDeleteEntryCommand}"

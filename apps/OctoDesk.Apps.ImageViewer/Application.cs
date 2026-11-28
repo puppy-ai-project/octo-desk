@@ -254,6 +254,7 @@ internal sealed class Viewer : IAppInstance
         UpdateNavChrome();
         UpdateToggleHighlights();
 
+        _root.AttachedToVisualTree += (_, _) => Avalonia.Threading.Dispatcher.UIThread.Post(() => _viewport.Focus());
         _root.KeyDown += (_, e) =>
         {
             if (e.KeyModifiers != KeyModifiers.None || e.Source is TextBox) return;
@@ -261,8 +262,8 @@ internal sealed class Viewer : IAppInstance
             {
                 case Key.Left: Navigate(-1); break;
                 case Key.Right: Navigate(1); break;
-                case Key.Add: case Key.OemPlus: _viewport.Zoom(1.25); break;
-                case Key.Subtract: case Key.OemMinus: _viewport.Zoom(0.8); break;
+                case Key.Up: case Key.Add: case Key.OemPlus: _viewport.Zoom(1.25); break;
+                case Key.Down: case Key.Subtract: case Key.OemMinus: _viewport.Zoom(0.8); break;
                 case Key.D0: case Key.NumPad0: _viewport.Fit(); break;
                 case Key.D1: case Key.NumPad1: _viewport.ActualSize(); break;
                 case Key.R: _viewport.Rotate(); break;

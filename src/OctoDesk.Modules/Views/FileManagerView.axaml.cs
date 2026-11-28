@@ -6,6 +6,7 @@ using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Media.Imaging;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -82,6 +83,9 @@ public partial class FileManagerView : UserControl
     public static readonly StyledProperty<Func<RemoteFileEntry, string, string?, Task<bool>>?> DownloadToDestinationHandlerProperty =
         AvaloniaProperty.Register<FileManagerView, Func<RemoteFileEntry, string, string?, Task<bool>>?>(nameof(DownloadToDestinationHandler));
 
+    public static readonly StyledProperty<Func<RemoteFileEntry, string, CancellationToken, Task<Bitmap?>>?> ThumbnailLoaderProperty =
+        AvaloniaProperty.Register<FileManagerView, Func<RemoteFileEntry, string, CancellationToken, Task<Bitmap?>>?>(nameof(ThumbnailLoader));
+
     public static readonly StyledProperty<Func<RemoteFileEntry, string, Task<bool>>?> RenameEntryHandlerProperty =
         AvaloniaProperty.Register<FileManagerView, Func<RemoteFileEntry, string, Task<bool>>?>(nameof(RenameEntryHandler));
 
@@ -151,9 +155,33 @@ public partial class FileManagerView : UserControl
     private bool _marqueeAdditiveModifier;
     private int[] _marqueeBaseSelection = [];
 
+    private readonly Dictionary<Control, (CancellationTokenSource Cts, string EntryKey)> _activeThumbLoads = [];
+    private readonly HashSet<Control> _preparedContainers = [];
+    private readonly DispatcherTimer _thumbScanDebounce;
+
+    public Func<RemoteFileEntry, string, CancellationToken, Task<Bitmap?>>? ThumbnailLoader
+    {
+        get => GetValue(ThumbnailLoaderProperty);
+        set => SetValue(ThumbnailLoaderProperty, value);
+    }
+
     public FileManagerView()
     {
         InitializeComponent();
+        _thumbScanDebounce = new DispatcherTimer(TimeSpan.FromMilliseconds(45), DispatcherPriority.Background, (_, _) =>
+        {
+            _thumbScanDebounce.Stop();
+            RefreshVisibleThumbnails();
+        });
+
+        FileListBox.ContainerPrepared += OnFileContainerPrepared;
+        FileListBox.ContainerClearing += OnFileContainerClearing;
+        FileGridBox.ContainerPrepared += OnFileContainerPrepared;
+        FileGridBox.ContainerClearing += OnFileContainerClearing;
+        FileListBox.SizeChanged += (_, _) => ScheduleThumbnailScan();
+        FileGridBox.SizeChanged += (_, _) => ScheduleThumbnailScan();
+        FileListBox.AddHandler(ScrollViewer.ScrollChangedEvent, OnFileAreaScrollChanged);
+        FileGridBox.AddHandler(ScrollViewer.ScrollChangedEvent, OnFileAreaScrollChanged);
         if (NewWindowShortcutLabel is not null)
         {
             NewWindowShortcutLabel.Text = NewWindowShortcutText;
@@ -241,8 +269,14 @@ public partial class FileManagerView : UserControl
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
         base.OnPropertyChanged(change);
+        if (change.Property == IsGridViewProperty || change.Property == ThumbnailLoaderProperty || change.Property == CurrentPathProperty)
+        {
+            ScheduleThumbnailScan();
+        }
         if (change.Property == FilesProperty || change.Property == ShowHiddenFilesProperty)
         {
+            CancelAllThumbLoads();
+            ScheduleThumbnailScan();
             RebuildDisplayFiles();
             if (change.Property == ShowHiddenFilesProperty && ToggleHiddenBtn is not null)
             {
@@ -1489,4 +1523,201 @@ public partial class FileManagerView : UserControl
 
     private static bool HasDroppedFiles(DragEventArgs e)
         => e.Data.Contains(DataFormats.Files);
+
+    // ===== 列表 / 网格可视区图片缩略图懒加载（滚动与切目录自动取消） =====
+
+    private void OnFileContainerPrepared(object? sender, ContainerPreparedEventArgs e)
+    {
+        if (e.Container is not Control container) return;
+        _preparedContainers.Add(container);
+        ResetContainerThumbnail(container);
+        ScheduleThumbnailScan();
+    }
+
+    private void OnFileContainerClearing(object? sender, ContainerClearingEventArgs e)
+    {
+        if (e.Container is not Control container) return;
+        _preparedContainers.Remove(container);
+        CancelThumbLoad(container);
+        ResetContainerThumbnail(container);
+    }
+
+    private void OnFileAreaScrollChanged(object? sender, ScrollChangedEventArgs e)
+    {
+        ScheduleThumbnailScan();
+    }
+
+    private void ScheduleThumbnailScan()
+    {
+        if (ThumbnailLoader is null) return;
+        _thumbScanDebounce.Stop();
+        _thumbScanDebounce.Start();
+    }
+
+    private void RefreshVisibleThumbnails()
+    {
+        var loader = ThumbnailLoader;
+        if (loader is null) return;
+
+        var activeListBox = IsGridView ? FileGridBox : FileListBox;
+        if (activeListBox is null || !activeListBox.IsVisible || activeListBox.Bounds.Height <= 1) return;
+
+        var currentPath = CurrentPath;
+        var viewportHeight = activeListBox.Bounds.Height;
+        const double bufferPx = 80;
+
+        foreach (var container in _preparedContainers.ToArray())
+        {
+            var isInActiveList = container.FindAncestorOfType<ListBox>() == activeListBox;
+            if (!isInActiveList || container.DataContext is not RemoteFileEntry entry || !entry.IsImage || entry.IsDirectory || entry.IsAccessDenied)
+            {
+                CancelThumbLoad(container);
+                ResetContainerThumbnail(container);
+                continue;
+            }
+
+            var pos = container.TranslatePoint(default, activeListBox);
+            var isVisibleInViewport = pos.HasValue &&
+                                      pos.Value.Y + container.Bounds.Height >= -bufferPx &&
+                                      pos.Value.Y <= viewportHeight + bufferPx;
+
+            if (!isVisibleInViewport)
+            {
+                CancelThumbLoad(container);
+                continue;
+            }
+
+            var entryKey = $"{currentPath}|{entry.Name}|{entry.ModifiedDisplay}|{entry.SizeDisplay}";
+            var (frame, image) = FindThumbnailControls(container);
+            if (frame is null || image is null) continue;
+
+            if (frame.IsVisible && string.Equals(frame.Tag as string, entryKey, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            if (_activeThumbLoads.TryGetValue(container, out var existing))
+            {
+                if (string.Equals(existing.EntryKey, entryKey, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                CancelThumbLoad(container);
+            }
+
+            var cts = new CancellationTokenSource();
+            _activeThumbLoads[container] = (cts, entryKey);
+            _ = LoadContainerThumbnailAsync(container, frame, image, entry, currentPath, entryKey, loader, cts);
+        }
+    }
+
+    private async Task LoadContainerThumbnailAsync(
+        Control container,
+        Border frame,
+        Image image,
+        RemoteFileEntry entry,
+        string directoryPath,
+        string entryKey,
+        Func<RemoteFileEntry, string, CancellationToken, Task<Bitmap?>> loader,
+        CancellationTokenSource cts)
+    {
+        try
+        {
+            var bitmap = await loader(entry, directoryPath, cts.Token).ConfigureAwait(false);
+            if (cts.IsCancellationRequested || bitmap is null) return;
+
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (cts.IsCancellationRequested) return;
+                if (container.DataContext is not RemoteFileEntry current ||
+                    !string.Equals(current.Name, entry.Name, StringComparison.Ordinal) ||
+                    !string.Equals(CurrentPath, directoryPath, StringComparison.Ordinal))
+                {
+                    return;
+                }
+
+                image.Source = bitmap;
+                frame.Tag = entryKey;
+                frame.IsVisible = true;
+            });
+        }
+        catch (OperationCanceledException)
+        {
+            // 滚出可视区或切目录触发取消
+        }
+        catch
+        {
+            // 失败静默保持默认图片图标
+        }
+        finally
+        {
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (_activeThumbLoads.TryGetValue(container, out var cur) && ReferenceEquals(cur.Cts, cts))
+                {
+                    _activeThumbLoads.Remove(container);
+                }
+
+                cts.Dispose();
+            });
+        }
+    }
+
+    private void CancelThumbLoad(Control container)
+    {
+        if (_activeThumbLoads.Remove(container, out var item))
+        {
+            try { item.Cts.Cancel(); } catch { }
+            item.Cts.Dispose();
+        }
+    }
+
+    private void CancelAllThumbLoads()
+    {
+        _thumbScanDebounce.Stop();
+        foreach (var (_, item) in _activeThumbLoads)
+        {
+            try { item.Cts.Cancel(); } catch { }
+            item.Cts.Dispose();
+        }
+
+        _activeThumbLoads.Clear();
+    }
+
+    private static void ResetContainerThumbnail(Control container)
+    {
+        var (frame, image) = FindThumbnailControls(container);
+        if (frame is not null)
+        {
+            frame.IsVisible = false;
+            frame.Tag = null;
+        }
+
+        if (image is not null)
+        {
+            image.Source = null;
+        }
+    }
+
+    private static (Border? Frame, Image? Image) FindThumbnailControls(Control container)
+    {
+        Border? frame = null;
+        Image? image = null;
+        foreach (var visual in container.GetVisualDescendants())
+        {
+            if (visual is Border { Name: "ListThumbFrame" or "GridThumbFrame" } b)
+            {
+                frame = b;
+            }
+            else if (visual is Image { Name: "ListThumbImage" or "GridThumbImage" } img)
+            {
+                image = img;
+            }
+
+            if (frame is not null && image is not null) break;
+        }
+
+        return (frame, image);
+    }
 }

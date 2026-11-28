@@ -1,12 +1,14 @@
 using System.Collections.Concurrent;
 using System.Collections.ObjectModel;
 using System.Diagnostics;
+using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using OctoDesk.Application.Services;
 using OctoDesk.Core.Abstractions;
 using OctoDesk.Core.Models;
+using OctoDesk.Desktop.Services;
 
 namespace OctoDesk.Desktop.ViewModels;
 
@@ -17,6 +19,7 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
 {
     private readonly ISshSessionManager _sshSessionManager;
     private readonly HostManagementService _hostManagementService;
+    private readonly RemoteThumbnailService _thumbnailService;
     private readonly Dictionary<Guid, ObservableCollection<VirtualWindowViewModel>> _windowsByWorkspace = [];
     private readonly ConcurrentDictionary<Guid, CancellationTokenSource> _uploadCtsMap = new();
     private readonly ConcurrentDictionary<string, CancellationTokenSource> _dirProbeCtsMap = new();
@@ -34,12 +37,31 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
         _applications = applications;
         _sshSessionManager = sshSessionManager;
         _hostManagementService = hostManagementService;
+        _thumbnailService = new RemoteThumbnailService(sshSessionManager);
 
         WindowId = Guid.NewGuid();
         Workspaces = [];
         SavedHosts = [];
         ActiveWindows = [];
         Transfers = [];
+    }
+
+    public Func<RemoteFileEntry, string, CancellationToken, Task<Bitmap?>> LoadThumbnailHandler => LoadThumbnailForActiveWorkspaceAsync;
+
+    private Task<Bitmap?> LoadThumbnailForActiveWorkspaceAsync(
+        RemoteFileEntry entry,
+        string directoryPath,
+        CancellationToken cancellationToken)
+    {
+        var tab = ActiveWorkspace;
+        if (tab is null || !tab.IsConnected || tab.SessionId == Guid.Empty)
+        {
+            return Task.FromResult<Bitmap?>(null);
+        }
+
+        var normalizedDir = string.IsNullOrWhiteSpace(directoryPath) ? "/" : directoryPath.TrimEnd('/');
+        var remotePath = normalizedDir.Length == 0 ? "/" + entry.Name : $"{normalizedDir}/{entry.Name}";
+        return _thumbnailService.GetThumbnailAsync(tab.Host.HostId, tab.SessionId, remotePath, entry, cancellationToken);
     }
 
     public Guid WindowId { get; }

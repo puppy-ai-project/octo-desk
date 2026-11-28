@@ -378,6 +378,16 @@
                       <Viewbox Width="16" Height="16" IsVisible="{Binding IsImage}" VerticalAlignment="Center">
                         <Path Data="{DynamicResource IconFileImage}" Stroke="{DynamicResource ImageIconBrush}" StrokeThickness="1.8" StrokeLineCap="Round" StrokeJoin="Round" />
                       </Viewbox>
+                      <Border x:Name="ListThumbFrame"
+                              IsVisible="False"
+                              Width="18" Height="18"
+                              CornerRadius="3"
+                              ClipToBounds="True"
+                              Background="{DynamicResource SurfaceSecondaryBrush}"
+                              BorderBrush="{DynamicResource BorderBrushToken}"
+                              BorderThickness="0.8">
+                        <Image x:Name="ListThumbImage" Stretch="UniformToFill" />
+                      </Border>
                       <Viewbox Width="16" Height="16" IsVisible="{Binding IsCode}" VerticalAlignment="Center">
                         <Path Data="{DynamicResource IconFileCode}" Stroke="{DynamicResource CodeIconBrush}" StrokeThickness="1.8" StrokeLineCap="Round" StrokeJoin="Round" />
                       </Viewbox>
@@ -548,6 +558,16 @@
                     <Viewbox Width="36" Height="36" IsVisible="{Binding IsImage}">
                       <Path Data="{DynamicResource IconFileImage}" Stroke="{DynamicResource ImageIconBrush}" StrokeThickness="1.65" StrokeLineCap="Round" StrokeJoin="Round" />
                     </Viewbox>
+                    <Border x:Name="GridThumbFrame"
+                            IsVisible="False"
+                            Width="46" Height="44"
+                            CornerRadius="6"
+                            ClipToBounds="True"
+                            Background="{DynamicResource SurfaceSecondaryBrush}"
+                            BorderBrush="{DynamicResource BorderBrushToken}"
+                            BorderThickness="1">
+                      <Image x:Name="GridThumbImage" Stretch="UniformToFill" />
+                    </Border>
                     <Viewbox Width="36" Height="36" IsVisible="{Binding IsCode}">
                       <Path Data="{DynamicResource IconFileCode}" Stroke="{DynamicResource CodeIconBrush}" StrokeThickness="1.65" StrokeLineCap="Round" StrokeJoin="Round" />
                     </Viewbox>
