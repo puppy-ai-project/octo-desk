@@ -19,7 +19,7 @@ public sealed class DefaultApplicationTests
                 await first.InitializeAsync();
                 Assert.True(first.Handles("/photos/IMAGE.JPEG"));
                 Assert.False(first.Handles("/photos/script.sh"));
-                Assert.True(File.Exists(Path.Combine(parent.FullName, "com.withqq.octodesk.imageviewer", "1.1.6",
+                Assert.True(File.Exists(Path.Combine(parent.FullName, "com.withqq.octodesk.imageviewer", "1.1.7",
                     "lib", "ImageViewer.dll")));
                 var id = Guid.NewGuid();
                 var instance = await first.CreateAsync(new(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), id, null, []),

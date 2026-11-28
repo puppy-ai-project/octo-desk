@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "com.withqq.octodesk.imageviewer",
   "name": "图片查看器",
-  "version": "1.1.6",
+  "version": "1.1.7",
   "publisher": "withqq",
   "entry": {"type":"dotnet-assembly","assembly":"lib/ImageViewer.dll","class":"ImageViewer.Application"},
   "sdkRange": ">=1.0.0 <2.0.0",

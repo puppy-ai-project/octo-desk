@@ -47,6 +47,7 @@ internal sealed class ImageViewport : Control
         ActualThemeVariantChanged += (_, _) => InvalidateVisual();
         AddHandler(Gestures.PinchEvent, OnPinch);
         AddHandler(Gestures.PinchEndedEvent, OnPinchEnded);
+        AddHandler(Gestures.PointerTouchPadGestureMagnifyEvent, OnTouchPadMagnify);
     }
 
     public event Action? ViewStateChanged;
@@ -274,6 +275,21 @@ internal sealed class ImageViewport : Control
     private void OnPinchEnded(object? sender, PinchEndedEventArgs e)
     {
         _isPinching = false;
+        e.Handled = true;
+    }
+
+    // macOS 触控板原生双指捏合缩放手势（NSEventTypeMagnify -> PointerTouchPadGestureMagnifyEvent）
+    private void OnTouchPadMagnify(object? sender, PointerDeltaEventArgs e)
+    {
+        if (_image is null) return;
+        StopInertia();
+        var delta = Math.Abs(e.Delta.X) > 0.0001 ? e.Delta.X : e.Delta.Y;
+        var factor = Math.Clamp(1.0 + delta, 0.5, 2.0);
+        if (Math.Abs(factor - 1.0) > 0.0005)
+        {
+            Zoom(factor, e.GetPosition(this));
+        }
+
         e.Handled = true;
     }
 
