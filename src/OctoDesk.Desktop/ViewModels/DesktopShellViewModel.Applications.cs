@@ -123,6 +123,7 @@ public sealed partial class DesktopShellViewModel
                 context, CancellationToken.None);
             window.RestoreApplicationCommand = new RelayCommand(() => OpenOrFocusWindow(window.WindowKey));
             window.ApplicationInstance = instance;
+            window.ApplicationTitleBarContent = instance.CreateTitleBarContent();
             window.ApplicationView = panel;
             panel.Children.Insert(0, instance.CreateView());
             var windows = _windowsByWorkspace[tab.WorkspaceId];
@@ -140,6 +141,7 @@ public sealed partial class DesktopShellViewModel
         windows.Remove(window);
         OnPropertyChanged(nameof(RunningApplicationWindows));
         window.ApplicationInstance = null;
+        window.ApplicationTitleBarContent = null;
         window.ApplicationView = null;
         await instance.DisposeAsync();
     }

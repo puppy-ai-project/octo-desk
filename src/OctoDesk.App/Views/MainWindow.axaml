@@ -275,12 +275,19 @@
                                 ToolTip.Tip="最大化 / 还原" />
                       </StackPanel>
 
-                      <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center" VerticalAlignment="Center">
-                        <TextBlock Text="{Binding Title}" FontSize="13" FontWeight="SemiBold" />
-                        <TextBlock Text="{Binding Subtitle}" FontSize="11.5" FontFamily="SF Mono, Menlo, Consolas, monospace" Foreground="{DynamicResource MutedBrush}" />
-                      </StackPanel>
+                      <Grid Grid.Column="1" VerticalAlignment="Center">
+                        <StackPanel IsVisible="{Binding ShowDefaultTitleBarText}"
+                                    Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center" VerticalAlignment="Center">
+                          <TextBlock Text="{Binding Title}" FontSize="13" FontWeight="SemiBold" />
+                          <TextBlock Text="{Binding Subtitle}" FontSize="11.5" FontFamily="SF Mono, Menlo, Consolas, monospace" Foreground="{DynamicResource MutedBrush}" />
+                        </StackPanel>
+                        <ContentControl IsVisible="{Binding HasApplicationTitleBar}"
+                                        Content="{Binding ApplicationTitleBarContent}"
+                                        Margin="12,0,0,0"
+                                        VerticalAlignment="Center" />
+                      </Grid>
 
-                      <Border Grid.Column="2" Width="46" />
+                      <Border Grid.Column="2" Width="46" IsVisible="{Binding ShowDefaultTitleBarText}" />
                     </Grid>
                   </Border>
 

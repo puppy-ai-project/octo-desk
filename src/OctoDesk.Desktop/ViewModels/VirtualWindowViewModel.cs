@@ -36,6 +36,9 @@ public sealed partial class VirtualWindowViewModel : ObservableObject
     public System.Windows.Input.ICommand? OpenSourceEntryCommand { get; set; }
     public OctoDesk.Applications.Abstractions.IAppInstance? ApplicationInstance { get; set; }
     public Avalonia.Controls.Control? ApplicationView { get; set; }
+    public Avalonia.Controls.Control? ApplicationTitleBarContent { get; set; }
+    public bool HasApplicationTitleBar => ApplicationTitleBarContent is not null;
+    public bool ShowDefaultTitleBarText => ApplicationTitleBarContent is null;
     public bool IsApplication => Kind == VirtualWindowKind.Application;
 
     public string WindowKey { get; }

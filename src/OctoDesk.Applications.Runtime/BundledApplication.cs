@@ -247,6 +247,7 @@ public sealed class BundledApplication(Assembly distribution, string appsDirecto
         private int _disposed;
         public Guid InstanceId => instance.InstanceId;
         public Avalonia.Controls.Control CreateView() => instance.CreateView();
+        public Avalonia.Controls.Control? CreateTitleBarContent() => instance.CreateTitleBarContent();
         public ValueTask<bool> CanCloseAsync(CancellationToken ct) => instance.CanCloseAsync(ct);
         public ValueTask SetVisualSuspendedAsync(bool suspended, CancellationToken ct)
             => instance.SetVisualSuspendedAsync(suspended, ct);

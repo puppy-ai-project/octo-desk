@@ -25,6 +25,7 @@ public interface IAppInstance : IAsyncDisposable
 {
     Guid InstanceId { get; }
     Control CreateView();
+    Control? CreateTitleBarContent() => null;
     ValueTask<bool> CanCloseAsync(CancellationToken cancellationToken);
     ValueTask SetVisualSuspendedAsync(bool suspended, CancellationToken cancellationToken);
 }
