@@ -1,0 +1,1011 @@
+<controls:CustomWindow xmlns="https://github.com/avaloniaui"
+                       xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                       xmlns:controls="using:OctoDesk.Desktop.Controls"
+                       xmlns:vm="using:OctoDesk.Desktop.ViewModels"
+                       xmlns:models="using:OctoDesk.Core.Models"
+                       xmlns:modules="using:OctoDesk.Modules.Views"
+                       xmlns:terminal="using:OctoDesk.Terminal.Views"
+                       x:Class="OctoDesk.App.Views.MainWindow"
+                       x:DataType="vm:DesktopShellViewModel"
+                       Title="OctoDesk — Your servers. One desktop.">
+  <Border CornerRadius="{DynamicResource RadiusWindow}"
+          BorderBrush="{DynamicResource BorderBrushToken}"
+          BorderThickness="1"
+          ClipToBounds="True"
+          Background="{DynamicResource DesktopWallpaperBrush}">
+    <Grid RowDefinitions="38,34,*">
+      <!-- ==================== 1. 自定义无边框 Safari 风格多服务器 Tab 栏 ==================== -->
+      <Border Grid.Row="0"
+              Background="{DynamicResource TabBarBrush}"
+              BorderBrush="{DynamicResource BorderBrushToken}"
+              BorderThickness="0,0,0,1"
+              Padding="12,0"
+              PointerPressed="OnChromePointerPressed">
+        <Grid ColumnDefinitions="Auto,*,Auto">
+          <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" Margin="0,0,14,0">
+            <Button Classes="flat" Width="12" Height="12" CornerRadius="6" Background="{DynamicResource MacCloseBrush}"
+                    ToolTip.Tip="关闭窗口" Click="OnCloseTopWindowClick" />
+            <Button Classes="flat" Width="12" Height="12" CornerRadius="6" Background="{DynamicResource MacMinBrush}"
+                    ToolTip.Tip="最小化窗口" Click="OnMinimizeTopWindowClick" />
+            <Button Classes="flat" Width="12" Height="12" CornerRadius="6" Background="{DynamicResource MacMaxBrush}"
+                    ToolTip.Tip="最大化 / 还原" Click="OnMaximizeTopWindowClick" />
+          </StackPanel>
+
+          <ScrollViewer Grid.Column="1" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+            <ItemsControl ItemsSource="{Binding Workspaces}">
+              <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate>
+                  <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center" />
+                </ItemsPanelTemplate>
+              </ItemsControl.ItemsPanel>
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:WorkspaceTabViewModel">
+                  <Button Command="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).SelectWorkspaceCommand}"
+                          CommandParameter="{Binding}"
+                          Padding="10,4"
+                          Height="28"
+                          MinWidth="156"
+                          CornerRadius="7"
+                          BorderThickness="1"
+                          Background="{Binding IsActive, Converter={StaticResource BoolToTabBgConverter}}"
+                          BorderBrush="{Binding IsActive, Converter={StaticResource BoolToTabBorderConverter}}">
+                    <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+                      <Ellipse Width="7" Height="7"
+                               Fill="{Binding IsConnected, Converter={StaticResource BoolToStatusBrushConverter}}" />
+                      <TextBlock Text="{Binding Name}" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" />
+                      <Border IsVisible="{Binding IsProduction}"
+                              Background="{DynamicResource DangerSoftBrush}"
+                              CornerRadius="999"
+                              Padding="6,1">
+                        <TextBlock Text="生产" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource DangerBrush}" />
+                      </Border>
+                      <Border IsVisible="{Binding IsStaging}"
+                              Background="{DynamicResource WarningSoftBrush}"
+                              CornerRadius="999"
+                              Padding="6,1">
+                        <TextBlock Text="测试" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource WarningBrush}" />
+                      </Border>
+                    </StackPanel>
+                  </Button>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </ScrollViewer>
+
+          <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center" Margin="8,0,0,0">
+            <Button Classes="toolbar-icon"
+                    Command="{Binding ToggleServerManagerCommand}"
+                    ToolTip.Tip="打开服务器管理 / 添加服务器">
+              <Viewbox Width="14" Height="14">
+                <Path Data="{DynamicResource IconPlus}" Stroke="{DynamicResource MutedBrush}" StrokeThickness="2" StrokeLineCap="Round" />
+              </Viewbox>
+            </Button>
+          </StackPanel>
+        </Grid>
+      </Border>
+
+      <!-- ==================== 2. macOS 风格顶部工作区状态栏 ==================== -->
+      <Border Grid.Row="1"
+              Background="{DynamicResource MenuBarBrush}"
+              BorderBrush="{DynamicResource BorderBrushToken}"
+              BorderThickness="0,0,0,1"
+              Padding="14,0">
+        <Grid ColumnDefinitions="*,Auto">
+          <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+            <TextBlock Text="OctoDesk" FontWeight="Bold" FontSize="13" Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center" />
+            <TextBlock Text="·" Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center" IsVisible="{Binding HasActiveWorkspace}" />
+            <TextBlock Text="{Binding ActiveWorkspace.Name}" FontWeight="SemiBold" FontSize="12.5" VerticalAlignment="Center" IsVisible="{Binding HasActiveWorkspace}" />
+            <TextBlock Text="{Binding ActiveWorkspace.AddressDisplay}"
+                       FontFamily="SF Mono, Menlo, Consolas, monospace"
+                       FontSize="11.5"
+                       Foreground="{DynamicResource MutedBrush}"
+                       VerticalAlignment="Center"
+                       IsVisible="{Binding HasActiveWorkspace}" />
+
+            <Border Background="{DynamicResource SuccessSoftBrush}"
+                    IsVisible="{Binding ActiveWorkspace.IsConnected, FallbackValue=False}"
+                    CornerRadius="999"
+                    Padding="8,2">
+              <TextBlock Text="{Binding ActiveWorkspace.ConnectionStatusText}"
+                         FontSize="11"
+                         FontWeight="SemiBold"
+                         Foreground="{DynamicResource SuccessTextBrush}" />
+            </Border>
+
+            <Border Background="{DynamicResource WarningSoftBrush}"
+                    IsVisible="{Binding ActiveWorkspace.IsDisconnected, FallbackValue=False}"
+                    CornerRadius="999"
+                    Padding="8,2">
+              <TextBlock Text="{Binding ActiveWorkspace.ConnectionStatusText}"
+                         FontSize="11"
+                         FontWeight="SemiBold"
+                         Foreground="{DynamicResource WarningTextBrush}" />
+            </Border>
+
+            <Button Classes="menubar-chip"
+                    Content="断开"
+                    IsVisible="{Binding ActiveWorkspace.IsConnected, FallbackValue=False}"
+                    Command="{Binding DisconnectActiveWorkspaceCommand}"
+                    Foreground="{DynamicResource MutedBrush}" />
+          </StackPanel>
+
+          <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+            <Button Classes="menubar-chip" Command="{Binding OpenOrFocusWindowCommand}" CommandParameter="monitor"
+                    IsVisible="{Binding HasActiveWorkspace}">
+              <StackPanel Orientation="Horizontal" Spacing="5">
+                <TextBlock Text="CPU" Foreground="{DynamicResource MutedBrush}" />
+                <TextBlock Text="{Binding ActiveWorkspace.CpuSummary, FallbackValue=未知}" FontFamily="SF Mono, Menlo, Consolas, monospace" FontWeight="SemiBold" />
+              </StackPanel>
+            </Button>
+
+            <Button Classes="menubar-chip" Command="{Binding OpenOrFocusWindowCommand}" CommandParameter="monitor"
+                    IsVisible="{Binding HasActiveWorkspace}">
+              <StackPanel Orientation="Horizontal" Spacing="5">
+                <TextBlock Text="RAM" Foreground="{DynamicResource MutedBrush}" />
+                <TextBlock Text="{Binding ActiveWorkspace.MemorySummary, FallbackValue=未知}" FontFamily="SF Mono, Menlo, Consolas, monospace" FontWeight="SemiBold" />
+              </StackPanel>
+            </Button>
+
+            <Button Classes="menubar-chip"
+                    Command="{Binding ToggleTaskCenterCommand}"
+                    FontWeight="SemiBold"
+                    Background="{DynamicResource AccentSoftBrush}"
+                    Foreground="{DynamicResource AccentBrush}">
+              <TextBlock Text="{Binding ActiveTransferCount, StringFormat=传输任务 {0}}" />
+            </Button>
+
+            <Button Classes="menubar-chip"
+                    Command="{Binding ToggleThemeCommand}"
+                    Content="浅/深主题" />
+          </StackPanel>
+        </Grid>
+      </Border>
+
+      <!-- ==================== 3. 主虚拟桌面工作区 ==================== -->
+      <Grid Grid.Row="2" x:Name="WorkspaceHostGrid">
+        <!-- 右侧 macOS 风格 Squircle 桌面图标 -->
+        <StackPanel HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,20,20,0" Spacing="12" ZIndex="5"
+                    IsVisible="{Binding HasActiveWorkspace}">
+          <Button Classes="flat" Command="{Binding OpenOrFocusWindowCommand}" CommandParameter="files"
+                  Background="Transparent" Padding="6" CornerRadius="10" Width="82">
+            <StackPanel Spacing="5" HorizontalAlignment="Center">
+              <Border Width="46" Height="46" CornerRadius="11" HorizontalAlignment="Center"
+                      Background="{DynamicResource FolderBlueBrush}" BoxShadow="0 4 12 0 #30000000">
+                <Viewbox Width="24" Height="24" HorizontalAlignment="Center" VerticalAlignment="Center">
+                  <Path Data="{DynamicResource IconFolderFill}" Fill="#FFFFFF" />
+                </Viewbox>
+              </Border>
+              <TextBlock Text="文件管理器" FontSize="11.5" FontWeight="Medium" HorizontalAlignment="Center" />
+            </StackPanel>
+          </Button>
+
+          <Button Classes="flat" Command="{Binding OpenOrFocusWindowCommand}" CommandParameter="terminal"
+                  Background="Transparent" Padding="6" CornerRadius="10" Width="82">
+            <StackPanel Spacing="5" HorizontalAlignment="Center">
+              <Border Width="46" Height="46" CornerRadius="11" HorizontalAlignment="Center"
+                      Background="#1E2430" BoxShadow="0 4 12 0 #35000000">
+                <Viewbox Width="22" Height="22" HorizontalAlignment="Center" VerticalAlignment="Center">
+                  <Path Data="{DynamicResource IconTerminal}" Stroke="#67D6A2" StrokeThickness="2.2" StrokeLineCap="Round" StrokeJoin="Round" />
+                </Viewbox>
+              </Border>
+              <TextBlock Text="终端" FontSize="11.5" FontWeight="Medium" HorizontalAlignment="Center" />
+            </StackPanel>
+          </Button>
+
+          <Button Classes="flat" Command="{Binding OpenOrFocusWindowCommand}" CommandParameter="services"
+                  Background="Transparent" Padding="6" CornerRadius="10" Width="82">
+            <StackPanel Spacing="5" HorizontalAlignment="Center">
+              <Border Width="46" Height="46" CornerRadius="11" HorizontalAlignment="Center"
+                      Background="#0284C7" BoxShadow="0 4 12 0 #30000000">
+                <Viewbox Width="22" Height="22" HorizontalAlignment="Center" VerticalAlignment="Center">
+                  <Path Data="{DynamicResource IconServer}" Stroke="#FFFFFF" StrokeThickness="1.9" StrokeLineCap="Round" StrokeJoin="Round" />
+                </Viewbox>
+              </Border>
+              <TextBlock Text="服务管理" FontSize="11.5" FontWeight="Medium" HorizontalAlignment="Center" />
+            </StackPanel>
+          </Button>
+
+          <Button Classes="flat" Command="{Binding OpenOrFocusWindowCommand}" CommandParameter="monitor"
+                  Background="Transparent" Padding="6" CornerRadius="10" Width="82">
+            <StackPanel Spacing="5" HorizontalAlignment="Center">
+              <Border Width="46" Height="46" CornerRadius="11" HorizontalAlignment="Center"
+                      Background="#16A34A" BoxShadow="0 4 12 0 #30000000">
+                <Viewbox Width="22" Height="22" HorizontalAlignment="Center" VerticalAlignment="Center">
+                  <Path Data="{DynamicResource IconMonitor}" Stroke="#FFFFFF" StrokeThickness="2.1" StrokeLineCap="Round" StrokeJoin="Round" />
+                </Viewbox>
+              </Border>
+              <TextBlock Text="活动监视器" FontSize="11.5" FontWeight="Medium" HorizontalAlignment="Center" />
+            </StackPanel>
+          </Button>
+        </StackPanel>
+
+        <!-- 虚拟应用窗口层（绑定真实工作区数据） -->
+        <ItemsControl x:Name="VirtualWindowsHost" ItemsSource="{Binding ActiveWindows}" ZIndex="15"
+                      IsVisible="{Binding ActiveWorkspace.IsConnected, FallbackValue=False}">
+          <ItemsControl.ItemsPanel>
+            <ItemsPanelTemplate>
+              <Canvas />
+            </ItemsPanelTemplate>
+          </ItemsControl.ItemsPanel>
+          <ItemsControl.Styles>
+            <Style Selector="ItemsControl#VirtualWindowsHost > ContentPresenter" x:DataType="vm:VirtualWindowViewModel">
+              <Setter Property="Canvas.Left" Value="{Binding Left}" />
+              <Setter Property="Canvas.Top" Value="{Binding Top}" />
+              <Setter Property="ZIndex" Value="{Binding ZIndex}" />
+            </Style>
+          </ItemsControl.Styles>
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="vm:VirtualWindowViewModel">
+              <!-- 外层透明 5px 缩放热区容器：缩放区域落在边框外侧，完全不与窗口右侧滚动条冲突 -->
+              <Border IsVisible="{Binding IsVisibleOnDesktop}"
+                      Width="{Binding Width}"
+                      Height="{Binding Height}"
+                      Padding="5"
+                      Background="Transparent"
+                      PointerPressed="OnVirtualWindowPressed"
+                      PointerMoved="OnVirtualWindowPointerMoved"
+                      PointerReleased="OnVirtualWindowPointerReleased">
+                <Border CornerRadius="{DynamicResource RadiusWindow}"
+                        Background="{DynamicResource SurfaceBrush}"
+                        BorderBrush="{DynamicResource BorderBrushToken}"
+                        BorderThickness="1"
+                        BoxShadow="0 16 40 0 #2A000000"
+                        ClipToBounds="True">
+                  <Grid RowDefinitions="38,*">
+                  <Border Grid.Row="0"
+                          Background="{DynamicResource SurfaceSecondaryBrush}"
+                          BorderBrush="{DynamicResource BorderBrushToken}"
+                          BorderThickness="0,0,0,1"
+                          Padding="12,0"
+                          PointerPressed="OnVirtualWindowHeaderPointerPressed"
+                          PointerMoved="OnVirtualWindowHeaderPointerMoved"
+                          PointerReleased="OnVirtualWindowHeaderPointerReleased">
+                    <Grid ColumnDefinitions="Auto,*,Auto">
+                      <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+                        <Button Classes="flat" Width="11" Height="11" CornerRadius="6" Background="{DynamicResource MacCloseBrush}"
+                                Command="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).CloseVirtualWindowCommand}"
+                                CommandParameter="{Binding}"
+                                ToolTip.Tip="关闭虚拟窗口" />
+                        <Button Classes="flat" Width="11" Height="11" CornerRadius="6" Background="{DynamicResource MacMinBrush}"
+                                Command="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).MinimizeWindowCommand}"
+                                CommandParameter="{Binding}"
+                                ToolTip.Tip="最小化至 Dock" />
+                        <Button Classes="flat" Width="11" Height="11" CornerRadius="6" Background="{DynamicResource MacMaxBrush}"
+                                Click="OnVirtualWindowMaximizeClick"
+                                ToolTip.Tip="最大化 / 还原" />
+                      </StackPanel>
+
+                      <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center" VerticalAlignment="Center">
+                        <TextBlock Text="{Binding Title}" FontSize="13" FontWeight="SemiBold" />
+                        <TextBlock Text="{Binding Subtitle}" FontSize="11.5" FontFamily="SF Mono, Menlo, Consolas, monospace" Foreground="{DynamicResource MutedBrush}" />
+                      </StackPanel>
+
+                      <Border Grid.Column="2" Width="46" />
+                    </Grid>
+                  </Border>
+
+                  <Grid Grid.Row="1">
+                    <modules:FileManagerView IsVisible="{Binding IsFileManager}"
+                                             Files="{Binding Files}"
+                                             SelectedFile="{Binding SelectedFile, Mode=TwoWay}"
+                                             Breadcrumbs="{Binding Breadcrumbs}"
+                                             CurrentPath="{Binding CurrentPath}"
+                                             CurrentDirectoryName="{Binding CurrentDirectoryName}"
+                                             StatusMessage="{Binding FileManagerMessage}"
+                                             IsGridView="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).ActiveWorkspace.IsFileGridView, Mode=TwoWay, FallbackValue=False}"
+                                             ShowHiddenFiles="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).ActiveWorkspace.ShowHiddenFiles, Mode=TwoWay, FallbackValue=True}"
+                                             SettingsChangedCommand="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).SaveActiveWorkspaceSettingsCommand}"
+                                             NavigateCommand="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).NavigateToPathCommand}"
+                                             GoHomeCommand="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).NavigateHomeCommand}"
+                                             GoBackCommand="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).NavigateBackCommand}"
+                                             GoForwardCommand="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).NavigateForwardCommand}"
+                                             CanGoBack="{Binding CanGoBack}"
+                                             CanGoForward="{Binding CanGoForward}"
+                                             RefreshCommand="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).RefreshCurrentDirectoryCommand}"
+                                             NewWindowCommand="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).NewFileManagerWindowCommand}"
+                                             OpenEntryCommand="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).OpenFileEntryCommand}"
+                                             UploadLocalPathsCommand="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).UploadLocalPathsCommand}"
+                                             DownloadRemoteEntryCommand="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).DownloadRemoteEntryCommand}"
+                                             DownloadToDestinationHandler="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).DownloadToDestinationHandler}"
+                                             RenameEntryHandler="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).RenameEntryHandler}"
+                                             CreateEntryHandler="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).CreateEntryHandler}"
+                                             DeleteEntryCommand="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).RequestDeleteEntryCommand}"
+                                             CompressTargetCommand="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).CompressTargetCommand}"
+                                             ExtractArchiveCommand="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).ExtractArchiveCommand}"
+                                             IsInlineRenaming="{Binding IsInlineRenaming, Mode=TwoWay}"
+                                             IsRemoteDragActive="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).IsRemoteDragToHostActive, Mode=TwoWay}" />
+
+                    <terminal:TerminalPanelView IsVisible="{Binding IsTerminal}"
+                                                HostIdentity="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).ActiveWorkspace.AddressDisplay, FallbackValue=未连接}" />
+
+                    <modules:SystemMonitorView IsVisible="{Binding IsSystemMonitor}"
+                                               Metrics="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).ActiveWorkspace.Metrics}"
+                                               CpuSummary="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).ActiveWorkspace.CpuSummary, FallbackValue=未知}"
+                                               MemorySummary="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).ActiveWorkspace.MemorySummary, FallbackValue=未知}"
+                                               DiskSummary="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).ActiveWorkspace.DiskSummary, FallbackValue=未知}" />
+
+                    <modules:ServiceManagerView IsVisible="{Binding IsServiceManager}"
+                                                Services="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).ActiveWorkspace.Services}"
+                                                SelectedService="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).SelectedService, Mode=TwoWay}"
+                                                StatusMessage="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).ActiveWorkspace.ServicesMessage}"
+                                                ActionCommand="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).RequestServiceActionCommand}"
+                                                RefreshCommand="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).RefreshServicesCommand}" />
+                  </Grid>
+                </Grid>
+                </Border>
+              </Border>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+
+        <!-- 未连接/待连接状态遮罩（层级高于 Dock，完整遮挡并阻断工作区与 Dock 交互） -->
+        <Border IsVisible="{Binding ActiveWorkspace.IsDisconnected, FallbackValue=False}"
+                Background="#78182332"
+                ZIndex="45">
+          <Border Width="430"
+                  HorizontalAlignment="Center"
+                  VerticalAlignment="Center"
+                  Background="{DynamicResource SurfaceBrush}"
+                  BorderBrush="{DynamicResource BorderBrushToken}"
+                  BorderThickness="1"
+                  CornerRadius="12"
+                  Padding="24"
+                  BoxShadow="0 18 42 0 #38000000">
+            <StackPanel Spacing="12">
+              <TextBlock Text="{Binding ActiveWorkspace.Name, StringFormat={}{0} 尚未连接}" FontSize="16" FontWeight="SemiBold" />
+              <TextBlock Text="{Binding ActiveWorkspace.AddressDisplay}"
+                         FontFamily="SF Mono, Menlo, Consolas, monospace"
+                         FontSize="12"
+                         Foreground="{DynamicResource MutedBrush}" />
+              <TextBlock Text="点击下方「建立 SSH 连接」验证主机指纹并拉取真实目录、系统资源监控与服务状态。"
+                         FontSize="12.5"
+                         Foreground="{DynamicResource MutedBrush}"
+                         TextWrapping="Wrap" />
+              <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,4,0,0">
+                <Button Classes="primary"
+                        Content="建立 SSH 连接"
+                        Command="{Binding ConnectActiveWorkspaceCommand}"
+                        Height="32"
+                        Padding="16,0" />
+                <Button Content="服务器管理"
+                        Command="{Binding ToggleServerManagerCommand}"
+                        Height="32"
+                        Padding="14,0" />
+              </StackPanel>
+            </StackPanel>
+          </Border>
+        </Border>
+
+        <!-- 桌面实时传输进度浮层（支持宿主机↔服务器双向传输、源服务器/源路径/目标路径、速率、取消与打开目录高亮） -->
+        <Border IsVisible="{Binding ShowDesktopTransferOverlay}"
+                HorizontalAlignment="Right"
+                VerticalAlignment="Bottom"
+                Margin="0,0,20,84"
+                Width="428"
+                Background="{DynamicResource SurfaceBrush}"
+                BorderBrush="{DynamicResource BorderBrushToken}"
+                BorderThickness="1"
+                CornerRadius="12"
+                BoxShadow="0 16 40 0 #2E000000"
+                ZIndex="42">
+          <StackPanel>
+            <Border BorderBrush="{DynamicResource BorderBrushToken}" BorderThickness="0,0,0,1" Padding="14,10">
+              <Grid ColumnDefinitions="*,Auto,Auto">
+                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+                  <Viewbox Width="14" Height="14" VerticalAlignment="Center">
+                    <Path Data="{DynamicResource IconTransfer}" Stroke="{DynamicResource AccentBrush}" StrokeThickness="2" StrokeLineCap="Round" StrokeJoin="Round" />
+                  </Viewbox>
+                  <TextBlock Text="文件传输进度" FontWeight="SemiBold" FontSize="12.5" VerticalAlignment="Center" />
+                </StackPanel>
+                <Button Grid.Column="1" Classes="path-crumb" Content="清理已完成" Command="{Binding ClearCompletedUploadsCommand}" Margin="0,0,4,0" />
+                <Button Grid.Column="2" Classes="toolbar-icon" Content="×" Command="{Binding DismissDesktopTransferOverlayCommand}" FontSize="15" ToolTip.Tip="隐藏桌面浮层（可在顶部任务中心重新查看）" />
+              </Grid>
+            </Border>
+
+            <ScrollViewer MaxHeight="300" VerticalScrollBarVisibility="Auto">
+              <ItemsControl ItemsSource="{Binding Transfers}" Margin="10,10,10,4">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="models:UploadTransferItem">
+                    <Border Background="{DynamicResource SurfaceSecondaryBrush}"
+                            BorderBrush="{DynamicResource BorderBrushToken}"
+                            BorderThickness="1"
+                            CornerRadius="8"
+                            Padding="10,8"
+                            Margin="0,0,0,8">
+                      <StackPanel Spacing="4">
+                        <Grid ColumnDefinitions="*,Auto">
+                          <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                            <Border Background="{DynamicResource AccentSoftBrush}" CornerRadius="4" Padding="5,1" VerticalAlignment="Center">
+                              <TextBlock Text="{Binding DirectionTag}" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" />
+                            </Border>
+                            <TextBlock Text="{Binding RouteSummary}" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                          </StackPanel>
+                          <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                            <TextBlock Text="{Binding SpeedText}" FontFamily="SF Mono, Menlo, Consolas, monospace" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center" />
+                            <Button Classes="path-crumb"
+                                    Content="取消"
+                                    IsVisible="{Binding IsActive}"
+                                    Foreground="{DynamicResource DangerBrush}"
+                                    Command="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).CancelUploadTaskCommand}"
+                                    CommandParameter="{Binding TaskId}" />
+                            <Button Classes="path-crumb"
+                                    Content="打开目录"
+                                    IsVisible="{Binding IsCompleted}"
+                                    Foreground="{DynamicResource AccentBrush}"
+                                    FontWeight="SemiBold"
+                                    Command="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).OpenTransferTargetCommand}"
+                                    CommandParameter="{Binding}" />
+                          </StackPanel>
+                        </Grid>
+
+                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                          <Viewbox Width="13" Height="13" IsVisible="{Binding IsDirectory}" VerticalAlignment="Center">
+                            <Path Data="{DynamicResource IconFolderFill}" Fill="{DynamicResource FolderBlueBrush}" />
+                          </Viewbox>
+                          <Viewbox Width="12" Height="12" IsVisible="{Binding !IsDirectory}" VerticalAlignment="Center">
+                            <Path Data="{DynamicResource IconFileDoc}" Stroke="{DynamicResource DocIconBrush}" StrokeThickness="1.8" StrokeLineCap="Round" StrokeJoin="Round" />
+                          </Viewbox>
+                          <TextBlock Text="{Binding ItemName}" FontFamily="SF Mono, Menlo, Consolas, monospace" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+
+                        <TextBlock Text="{Binding SourcePath, StringFormat=源路径：{0}}"
+                                   FontFamily="SF Mono, Menlo, Consolas, monospace"
+                                   FontSize="10.5"
+                                   Foreground="{DynamicResource MutedBrush}"
+                                   TextTrimming="CharacterEllipsis"
+                                   ToolTip.Tip="{Binding SourcePath}" />
+                        <TextBlock Text="{Binding DestinationPath, StringFormat=目标路径：{0}}"
+                                   FontFamily="SF Mono, Menlo, Consolas, monospace"
+                                   FontSize="10.5"
+                                   Foreground="{DynamicResource MutedBrush}"
+                                   TextTrimming="CharacterEllipsis"
+                                   ToolTip.Tip="{Binding DestinationPath}" />
+
+                        <ProgressBar Value="{Binding ProgressPercent}" Minimum="0" Maximum="100" Height="4" Margin="0,2,0,1" Foreground="{DynamicResource AccentBrush}" />
+
+                        <Grid ColumnDefinitions="*,Auto">
+                          <TextBlock Grid.Column="0" Text="{Binding StatusText}" FontSize="11" Foreground="{DynamicResource AccentBrush}" FontWeight="Medium" />
+                          <TextBlock Grid.Column="1" Text="{Binding BytesText}" FontFamily="SF Mono, Menlo, Consolas, monospace" FontSize="10.5" Foreground="{DynamicResource MutedBrush}" />
+                        </Grid>
+                      </StackPanel>
+                    </Border>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </ScrollViewer>
+          </StackPanel>
+        </Border>
+
+        <!-- 远端文件拖出到宿主机时的悬浮引导条 -->
+        <Border IsVisible="{Binding IsRemoteDragToHostActive}"
+                IsHitTestVisible="False"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Top"
+                Margin="0,16,0,0"
+                Padding="16,10"
+                CornerRadius="10"
+                Background="{DynamicResource SurfaceBrush}"
+                BorderBrush="{DynamicResource AccentBrush}"
+                BorderThickness="1.5"
+                BoxShadow="0 12 32 0 #30000000"
+                ZIndex="70">
+          <StackPanel Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
+            <Viewbox Width="16" Height="16" VerticalAlignment="Center">
+              <Path Data="{DynamicResource IconExport}" Stroke="{DynamicResource AccentBrush}" StrokeThickness="2" StrokeLineCap="Round" StrokeJoin="Round" />
+            </Viewbox>
+            <TextBlock Text="拖出文件管理器窗口并松开鼠标，立即下载到宿主机（~/Downloads）"
+                       FontSize="12.5"
+                       FontWeight="SemiBold"
+                       Foreground="{DynamicResource AccentBrush}"
+                       VerticalAlignment="Center" />
+          </StackPanel>
+        </Border>
+
+        <!-- 全局任务中心浮层（实时多条传输进度、速率、单条取消与打开目录） -->
+        <Border IsVisible="{Binding IsTaskCenterOpen}"
+                HorizontalAlignment="Right"
+                VerticalAlignment="Top"
+                Margin="0,10,14,0"
+                Width="430"
+                Background="{DynamicResource SurfaceBrush}"
+                BorderBrush="{DynamicResource BorderBrushToken}"
+                BorderThickness="1"
+                CornerRadius="12"
+                BoxShadow="0 16 38 0 #30000000"
+                ZIndex="60">
+          <StackPanel>
+            <Border BorderBrush="{DynamicResource BorderBrushToken}" BorderThickness="0,0,0,1" Padding="14,11">
+              <Grid ColumnDefinitions="*,Auto,Auto">
+                <TextBlock Grid.Column="0" Text="全局任务中心" FontWeight="SemiBold" FontSize="13" VerticalAlignment="Center" />
+                <Button Grid.Column="1" Classes="path-crumb" Content="清理已完成" Command="{Binding ClearCompletedUploadsCommand}" Margin="0,0,6,0" />
+                <Button Grid.Column="2" Classes="toolbar-icon" Content="×" Command="{Binding ToggleTaskCenterCommand}" FontSize="15" />
+              </Grid>
+            </Border>
+
+            <TextBlock Text="当前没有正在进行的文件传输或后台任务。"
+                       IsVisible="{Binding HasNoTransfers}"
+                       FontSize="12.5"
+                       Foreground="{DynamicResource MutedBrush}"
+                       HorizontalAlignment="Center"
+                       Margin="16,28" />
+
+            <ScrollViewer MaxHeight="380" VerticalScrollBarVisibility="Auto" IsVisible="{Binding !HasNoTransfers}">
+              <ItemsControl ItemsSource="{Binding Transfers}" Margin="12">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="models:UploadTransferItem">
+                    <Border Background="{DynamicResource SurfaceSecondaryBrush}"
+                            BorderBrush="{DynamicResource BorderBrushToken}"
+                            BorderThickness="1"
+                            CornerRadius="8"
+                            Padding="10,8"
+                            Margin="0,0,0,8">
+                      <StackPanel Spacing="4">
+                        <Grid ColumnDefinitions="*,Auto">
+                          <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                            <Border Background="{DynamicResource AccentSoftBrush}" CornerRadius="4" Padding="5,1" VerticalAlignment="Center">
+                              <TextBlock Text="{Binding DirectionTag}" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" />
+                            </Border>
+                            <TextBlock Text="{Binding RouteSummary}" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                          </StackPanel>
+                          <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                            <TextBlock Text="{Binding SpeedText}" FontFamily="SF Mono, Menlo, Consolas, monospace" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center" />
+                            <Button Classes="path-crumb"
+                                    Content="取消"
+                                    IsVisible="{Binding IsActive}"
+                                    Foreground="{DynamicResource DangerBrush}"
+                                    Command="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).CancelUploadTaskCommand}"
+                                    CommandParameter="{Binding TaskId}" />
+                            <Button Classes="path-crumb"
+                                    Content="打开目录"
+                                    IsVisible="{Binding IsCompleted}"
+                                    Foreground="{DynamicResource AccentBrush}"
+                                    FontWeight="SemiBold"
+                                    Command="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).OpenTransferTargetCommand}"
+                                    CommandParameter="{Binding}" />
+                          </StackPanel>
+                        </Grid>
+                        <TextBlock Text="{Binding ItemName}" FontFamily="SF Mono, Menlo, Consolas, monospace" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                        <TextBlock Text="{Binding SourcePath, StringFormat=源路径：{0}}" FontFamily="SF Mono, Menlo, Consolas, monospace" FontSize="10.5" Foreground="{DynamicResource MutedBrush}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding SourcePath}" />
+                        <TextBlock Text="{Binding DestinationPath, StringFormat=目标路径：{0}}" FontFamily="SF Mono, Menlo, Consolas, monospace" FontSize="10.5" Foreground="{DynamicResource MutedBrush}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding DestinationPath}" />
+                        <ProgressBar Value="{Binding ProgressPercent}" Minimum="0" Maximum="100" Height="4" Margin="0,2,0,1" Foreground="{DynamicResource AccentBrush}" />
+                        <Grid ColumnDefinitions="*,Auto">
+                          <TextBlock Grid.Column="0" Text="{Binding StatusText}" FontSize="11" Foreground="{DynamicResource AccentBrush}" />
+                          <TextBlock Grid.Column="1" Text="{Binding BytesText}" FontFamily="SF Mono, Menlo, Consolas, monospace" FontSize="11" Foreground="{DynamicResource MutedBrush}" />
+                        </Grid>
+                      </StackPanel>
+                    </Border>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </ScrollViewer>
+          </StackPanel>
+        </Border>
+
+        <!-- 服务器管理浮窗 -->
+        <Border IsVisible="{Binding IsServerManagerOpen}"
+                Margin="28,18,28,86"
+                Background="{DynamicResource SurfaceBrush}"
+                BorderBrush="{DynamicResource BorderBrushToken}"
+                BorderThickness="1"
+                CornerRadius="12"
+                BoxShadow="0 20 50 0 #3A000000"
+                ClipToBounds="True"
+                ZIndex="55">
+          <Grid ColumnDefinitions="210,*">
+            <Border Grid.Column="0"
+                    Background="{DynamicResource SurfaceSidebarBrush}"
+                    BorderBrush="{DynamicResource BorderBrushToken}"
+                    BorderThickness="0,0,1,0"
+                    Padding="12">
+              <StackPanel Spacing="6">
+                <TextBlock Text="服务器列表" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource MutedBrush}" Margin="6,4" />
+                <Border Background="{DynamicResource AccentSoftBrush}" CornerRadius="6" Padding="8,6">
+                  <TextBlock Text="{Binding SavedHostCount, StringFormat=本地已保存 ({0})}" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" />
+                </Border>
+              </StackPanel>
+            </Border>
+
+            <Grid Grid.Column="1" RowDefinitions="Auto,*" Margin="22">
+              <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="0,0,0,16">
+                <StackPanel Grid.Column="0" Spacing="2">
+                  <TextBlock Text="服务器管理" FontSize="20" FontWeight="SemiBold" />
+                  <TextBlock Text="配置保存于本地 SQLite，密码按需存入系统凭据库；支持一键导出（默认不含凭据）" FontSize="12" Foreground="{DynamicResource MutedBrush}" />
+                </StackPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                  <Button Command="{Binding ExportSavedHostsCommand}" Height="30" Padding="10,0">
+                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                      <Viewbox Width="13" Height="13">
+                        <Path Data="{DynamicResource IconExport}" Stroke="{DynamicResource TextBrush}" StrokeThickness="1.9" StrokeLineCap="Round" StrokeJoin="Round" />
+                      </Viewbox>
+                      <TextBlock Text="一键导出" VerticalAlignment="Center" />
+                    </StackPanel>
+                  </Button>
+                  <Button Classes="primary" Command="{Binding OpenAddHostDialogCommand}" Height="30" Padding="12,0">
+                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                      <Viewbox Width="13" Height="13">
+                        <Path Data="{DynamicResource IconPlus}" Stroke="#FFFFFF" StrokeThickness="2.2" StrokeLineCap="Round" />
+                      </Viewbox>
+                      <TextBlock Text="添加服务器" VerticalAlignment="Center" />
+                    </StackPanel>
+                  </Button>
+                  <Button Content="返回桌面"
+                          IsVisible="{Binding HasActiveWorkspace}"
+                          Command="{Binding ToggleServerManagerCommand}"
+                          Height="30" Padding="10,0" />
+                </StackPanel>
+              </Grid>
+
+              <Grid Grid.Row="1">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                  <ItemsControl ItemsSource="{Binding Workspaces}">
+                    <ItemsControl.ItemsPanel>
+                      <ItemsPanelTemplate>
+                        <WrapPanel Orientation="Horizontal" />
+                      </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="vm:WorkspaceTabViewModel">
+                        <Button Command="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).SelectWorkspaceCommand}"
+                                CommandParameter="{Binding}"
+                                Width="256"
+                                Margin="0,0,12,12"
+                                Padding="14"
+                                CornerRadius="10"
+                                HorizontalContentAlignment="Stretch"
+                                Background="{DynamicResource SurfaceSecondaryBrush}"
+                                BorderBrush="{DynamicResource BorderBrushToken}"
+                                BorderThickness="1">
+                          <StackPanel Spacing="6">
+                            <Grid ColumnDefinitions="*,Auto">
+                              <TextBlock Grid.Column="0" Text="{Binding Name}" FontWeight="SemiBold" FontSize="13.5" />
+                              <TextBlock Grid.Column="1" Text="{Binding EnvironmentBadgeText}" FontSize="11" Foreground="{DynamicResource AccentBrush}" FontWeight="SemiBold" />
+                            </Grid>
+                            <TextBlock Text="{Binding AddressDisplay}" FontFamily="SF Mono, Menlo, Consolas, monospace" FontSize="11.5" Foreground="{DynamicResource MutedBrush}" />
+                            <TextBlock Text="{Binding ConnectionStatusText}" FontSize="11.5" Foreground="{DynamicResource MutedBrush}" />
+                          </StackPanel>
+                        </Button>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </ScrollViewer>
+
+                <!-- 本地空状态引导 -->
+                <StackPanel IsVisible="{Binding HasNoSavedHosts}"
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Center"
+                            Spacing="10">
+                  <TextBlock Text="尚未添加任何服务器" FontSize="15" FontWeight="SemiBold" HorizontalAlignment="Center" />
+                  <TextBlock Text="点击「添加服务器」输入真实 Linux 主机信息，连接后即可进入可视化远程桌面。"
+                             FontSize="12.5"
+                             Foreground="{DynamicResource MutedBrush}"
+                             HorizontalAlignment="Center" />
+                  <Button Classes="primary"
+                          Content="+ 添加第一台服务器"
+                          Command="{Binding OpenAddHostDialogCommand}"
+                          HorizontalAlignment="Center"
+                          Height="32"
+                          Padding="16,0" />
+                </StackPanel>
+              </Grid>
+            </Grid>
+          </Grid>
+        </Border>
+
+        <!-- 应用内自定义「添加服务器」模态表单 -->
+        <Border IsVisible="{Binding IsAddHostDialogOpen}" Background="#780F172A" ZIndex="75">
+          <Border Width="540"
+                  HorizontalAlignment="Center"
+                  VerticalAlignment="Center"
+                  Background="{DynamicResource SurfaceBrush}"
+                  BorderBrush="{DynamicResource BorderBrushToken}"
+                  BorderThickness="1"
+                  CornerRadius="14"
+                  ClipToBounds="True"
+                  BoxShadow="0 24 60 0 #42000000">
+            <Grid RowDefinitions="Auto,*,Auto">
+              <Border Grid.Row="0"
+                      Background="{DynamicResource SurfaceSecondaryBrush}"
+                      BorderBrush="{DynamicResource BorderBrushToken}"
+                      BorderThickness="0,0,0,1"
+                      Padding="22,16">
+                <Grid ColumnDefinitions="*,Auto">
+                  <StackPanel Grid.Column="0" Spacing="3">
+                    <TextBlock Text="添加服务器" FontSize="15.5" FontWeight="SemiBold" />
+                    <TextBlock Text="配置保存至本地 SQLite，随时支持一键导出（导出默认不包含凭据）" FontSize="11.5" Foreground="{DynamicResource MutedBrush}" />
+                  </StackPanel>
+                  <Button Grid.Column="1" Classes="toolbar-icon" Content="×" Command="{Binding CancelAddHostDialogCommand}" FontSize="16" VerticalAlignment="Center" />
+                </Grid>
+              </Border>
+
+              <StackPanel Grid.Row="1" Spacing="14" Margin="22,18">
+                <Grid ColumnDefinitions="*,12,*">
+                  <StackPanel Grid.Column="0" Spacing="5">
+                    <StackPanel Orientation="Horizontal" Spacing="3">
+                      <TextBlock Text="服务器名称" FontSize="11.5" FontWeight="Medium" Foreground="{DynamicResource MutedBrush}" />
+                      <TextBlock Text="*" FontSize="11.5" Foreground="{DynamicResource DangerBrush}" />
+                    </StackPanel>
+                    <TextBox Classes="mac-input" Text="{Binding NewHostName}" Watermark="例如：生产 API 01" />
+                  </StackPanel>
+                  <StackPanel Grid.Column="2" Spacing="5">
+                    <TextBlock Text="所属分组" FontSize="11.5" FontWeight="Medium" Foreground="{DynamicResource MutedBrush}" />
+                    <TextBox Classes="mac-input" Text="{Binding NewHostGroupName}" Watermark="默认分组" />
+                  </StackPanel>
+                </Grid>
+
+                <Grid ColumnDefinitions="2*,12,0.8*,12,1.2*">
+                  <StackPanel Grid.Column="0" Spacing="5">
+                    <StackPanel Orientation="Horizontal" Spacing="3">
+                      <TextBlock Text="主机地址 / IP" FontSize="11.5" FontWeight="Medium" Foreground="{DynamicResource MutedBrush}" />
+                      <TextBlock Text="*" FontSize="11.5" Foreground="{DynamicResource DangerBrush}" />
+                    </StackPanel>
+                    <TextBox Classes="mac-input" Text="{Binding NewHostAddress}" Watermark="例如：10.24.0.88" />
+                  </StackPanel>
+                  <StackPanel Grid.Column="2" Spacing="5">
+                    <StackPanel Orientation="Horizontal" Spacing="3">
+                      <TextBlock Text="端口" FontSize="11.5" FontWeight="Medium" Foreground="{DynamicResource MutedBrush}" />
+                      <TextBlock Text="*" FontSize="11.5" Foreground="{DynamicResource DangerBrush}" />
+                    </StackPanel>
+                    <TextBox Classes="mac-input" Text="{Binding NewHostPortText}" Watermark="22" />
+                  </StackPanel>
+                  <StackPanel Grid.Column="4" Spacing="5">
+                    <StackPanel Orientation="Horizontal" Spacing="3">
+                      <TextBlock Text="用户名" FontSize="11.5" FontWeight="Medium" Foreground="{DynamicResource MutedBrush}" />
+                      <TextBlock Text="*" FontSize="11.5" Foreground="{DynamicResource DangerBrush}" />
+                    </StackPanel>
+                    <TextBox Classes="mac-input" Text="{Binding NewHostUsername}" Watermark="ubuntu" />
+                  </StackPanel>
+                </Grid>
+
+                <Grid ColumnDefinitions="*,12,*">
+                  <StackPanel Grid.Column="0" Spacing="5">
+                    <TextBlock Text="环境标识" FontSize="11.5" FontWeight="Medium" Foreground="{DynamicResource MutedBrush}" />
+                    <ComboBox SelectedIndex="{Binding SelectedEnvironmentIndex}" HorizontalAlignment="Stretch">
+                      <ComboBoxItem Content="生产环境（醒目标识）" />
+                      <ComboBoxItem Content="测试 / 预发" />
+                      <ComboBoxItem Content="开发环境" />
+                      <ComboBoxItem Content="数据库节点" />
+                    </ComboBox>
+                  </StackPanel>
+                  <StackPanel Grid.Column="2" Spacing="5">
+                    <TextBlock Text="认证方式" FontSize="11.5" FontWeight="Medium" Foreground="{DynamicResource MutedBrush}" />
+                    <ComboBox SelectedIndex="{Binding SelectedAuthTypeIndex}" HorizontalAlignment="Stretch">
+                      <ComboBoxItem Content="密码认证" />
+                      <ComboBoxItem Content="私钥认证" />
+                    </ComboBox>
+                  </StackPanel>
+                </Grid>
+
+                <StackPanel Spacing="5" IsVisible="{Binding IsPrivateKeyAuth}">
+                  <StackPanel Orientation="Horizontal" Spacing="3">
+                    <TextBlock Text="私钥文件路径" FontSize="11.5" FontWeight="Medium" Foreground="{DynamicResource MutedBrush}" />
+                    <TextBlock Text="*" FontSize="11.5" Foreground="{DynamicResource DangerBrush}" />
+                  </StackPanel>
+                  <TextBox Classes="mac-input" Text="{Binding NewHostPrivateKeyPath}" Watermark="~/.ssh/id_ed25519" />
+                </StackPanel>
+
+                <StackPanel Spacing="5">
+                  <TextBlock Text="{Binding SecretFieldLabel}" FontSize="11.5" FontWeight="Medium" Foreground="{DynamicResource MutedBrush}" />
+                  <TextBox Classes="mac-input" Text="{Binding NewHostSecret}" PasswordChar="•" Watermark="默认隐藏，绝不写入明文数据库或日志" />
+                </StackPanel>
+
+                <Border Background="{DynamicResource SurfaceSecondaryBrush}"
+                        BorderBrush="{DynamicResource BorderBrushToken}"
+                        BorderThickness="1"
+                        CornerRadius="9"
+                        Padding="12,10">
+                  <StackPanel Spacing="8">
+                    <CheckBox IsChecked="{Binding NewHostSaveCredential}" Content="{Binding CredentialProviderHint}" />
+                    <Border Height="1" Background="{DynamicResource BorderBrushToken}" Opacity="0.6" />
+                    <CheckBox IsChecked="{Binding NewHostIsFavorite}" Content="添加到收藏主机" />
+                  </StackPanel>
+                </Border>
+
+                <Border IsVisible="{Binding TestConnectionFeedback, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                        Background="{Binding IsTestConnectionSuccess, Converter={StaticResource BoolToTestBgConverter}}"
+                        CornerRadius="7"
+                        Padding="12,8">
+                  <StackPanel Spacing="3">
+                    <TextBlock Text="{Binding TestConnectionFeedback}"
+                               FontSize="12"
+                               FontWeight="Medium"
+                               Foreground="{Binding IsTestConnectionSuccess, Converter={StaticResource BoolToTestFgConverter}}"
+                               TextWrapping="Wrap" />
+                    <TextBlock IsVisible="{Binding TestConnectionFingerprint, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                               Text="{Binding TestConnectionFingerprint}"
+                               FontFamily="SF Mono, Menlo, Consolas, monospace"
+                               FontSize="11"
+                               Foreground="{DynamicResource MutedBrush}"
+                               TextWrapping="Wrap" />
+                  </StackPanel>
+                </Border>
+
+                <Border IsVisible="{Binding AddHostError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                        Background="{DynamicResource DangerSoftBrush}"
+                        CornerRadius="7"
+                        Padding="12,8">
+                  <TextBlock Text="{Binding AddHostError}" FontSize="12" Foreground="{DynamicResource DangerBrush}" TextWrapping="Wrap" />
+                </Border>
+              </StackPanel>
+
+              <Border Grid.Row="2"
+                      Background="{DynamicResource SurfaceSecondaryBrush}"
+                      BorderBrush="{DynamicResource BorderBrushToken}"
+                      BorderThickness="0,1,0,0"
+                      Padding="22,12">
+                <Grid ColumnDefinitions="Auto,*,Auto">
+                  <Button Grid.Column="0"
+                          Content="{Binding TestConnectionButtonText}"
+                          Command="{Binding TestNewHostConnectionCommand}"
+                          Height="32"
+                          Padding="14,0" />
+                  <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8">
+                    <Button Content="取消" Command="{Binding CancelAddHostDialogCommand}" Height="32" Padding="16,0" />
+                    <Button Classes="primary" Content="保存并连接" Command="{Binding SaveNewHostCommand}" Height="32" Padding="18,0" />
+                  </StackPanel>
+                </Grid>
+              </Border>
+            </Grid>
+          </Border>
+        </Border>
+
+        <!-- 首次主机指纹确认弹窗 -->
+        <Border IsVisible="{Binding IsHostKeyDialogOpen}" Background="#800F172A" ZIndex="78">
+          <Border Width="480"
+                  HorizontalAlignment="Center"
+                  VerticalAlignment="Center"
+                  Background="{DynamicResource SurfaceBrush}"
+                  BorderBrush="{DynamicResource BorderBrushToken}"
+                  BorderThickness="1"
+                  CornerRadius="12"
+                  Padding="22"
+                  BoxShadow="0 20 48 0 #45000000">
+            <StackPanel Spacing="12">
+              <TextBlock Text="首次连接 — 验证主机指纹" FontSize="15.5" FontWeight="SemiBold" />
+              <TextBlock Text="{Binding PendingHostKeySummary}" FontSize="12.5" Foreground="{DynamicResource MutedBrush}" TextWrapping="Wrap" />
+              <Border Background="{DynamicResource SurfaceSecondaryBrush}" BorderBrush="{DynamicResource BorderBrushToken}" BorderThickness="1" CornerRadius="8" Padding="12,10">
+                <TextBlock Text="{Binding PendingHostKeyFingerprint}" FontFamily="SF Mono, Menlo, Consolas, monospace" FontSize="12" TextWrapping="Wrap" />
+              </Border>
+              <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8" Margin="0,4,0,0">
+                <Button Content="取消" Command="{Binding CancelHostKeyDialogCommand}" Height="30" Padding="14,0" />
+                <Button Classes="primary" Content="信任并连接" Command="{Binding TrustHostKeyAndConnectCommand}" Height="30" Padding="16,0" />
+              </StackPanel>
+            </StackPanel>
+          </Border>
+        </Border>
+
+        <!-- 运行期按需密码输入弹窗（未保存密码时） -->
+        <Border IsVisible="{Binding IsPasswordPromptOpen}" Background="#800F172A" ZIndex="78">
+          <Border Width="420"
+                  HorizontalAlignment="Center"
+                  VerticalAlignment="Center"
+                  Background="{DynamicResource SurfaceBrush}"
+                  BorderBrush="{DynamicResource BorderBrushToken}"
+                  BorderThickness="1"
+                  CornerRadius="12"
+                  Padding="22"
+                  BoxShadow="0 20 48 0 #45000000">
+            <StackPanel Spacing="12">
+              <TextBlock Text="输入 SSH 密码" FontSize="15.5" FontWeight="SemiBold" />
+              <TextBlock Text="{Binding PasswordPromptTitle}" FontSize="12" Foreground="{DynamicResource MutedBrush}" TextWrapping="Wrap" />
+              <TextBox Classes="mac-input" Text="{Binding RuntimePasswordInput}" PasswordChar="•" Watermark="请输入 SSH 登录密码" />
+              <CheckBox IsChecked="{Binding SaveRuntimePasswordToKeychain}" Content="记住密码并安全保存到系统凭据库（下次不再重复输入）" />
+              <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8" Margin="0,4,0,0">
+                <Button Content="取消" Command="{Binding CancelRuntimePasswordCommand}" Height="30" Padding="14,0" />
+                <Button Classes="primary" Content="连接" Command="{Binding SubmitRuntimePasswordCommand}" Height="30" Padding="16,0" />
+              </StackPanel>
+            </StackPanel>
+          </Border>
+        </Border>
+
+        <!-- 应用内自定义 DialogHost（支持信息提示与高风险二次确认） -->
+        <Border IsVisible="{Binding IsDialogOpen}" Background="#800F172A" ZIndex="85">
+          <Border Width="430"
+                  HorizontalAlignment="Center"
+                  VerticalAlignment="Center"
+                  Background="{DynamicResource SurfaceBrush}"
+                  BorderBrush="{DynamicResource BorderBrushToken}"
+                  BorderThickness="1"
+                  CornerRadius="12"
+                  Padding="22"
+                  BoxShadow="0 20 48 0 #45000000">
+            <StackPanel Spacing="12">
+              <TextBlock Text="{Binding DialogTitle}" FontSize="15.5" FontWeight="SemiBold" />
+              <TextBlock Text="{Binding DialogMessage}" FontSize="12.5" Foreground="{DynamicResource MutedBrush}" TextWrapping="Wrap" />
+              <TextBox Classes="mac-input"
+                       IsVisible="{Binding IsDialogInputConfirmMode}"
+                       Text="{Binding DialogConfirmInput}"
+                       Watermark="请输入 1 确认永久删除" />
+              <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8" Margin="0,6,0,0">
+                <Button Content="取消"
+                        Command="{Binding CloseDialogCommand}"
+                        Height="30"
+                        Padding="14,0" />
+                <Button Classes="danger"
+                        Content="{Binding DialogConfirmButtonText}"
+                        IsVisible="{Binding IsDialogConfirmMode}"
+                        IsEnabled="{Binding CanConfirmDialogAction}"
+                        Command="{Binding ConfirmDialogActionCommand}"
+                        Height="30"
+                        Padding="14,0" />
+                <Button Classes="primary"
+                        Content="知道了"
+                        IsVisible="{Binding !IsDialogConfirmMode}"
+                        Command="{Binding CloseDialogCommand}"
+                        Height="30"
+                        Padding="14,0" />
+              </StackPanel>
+            </StackPanel>
+          </Border>
+        </Border>
+
+        <!-- ==================== 4. 底部 macOS 悬浮 Dock（位于未连接遮罩与弹窗下层） ==================== -->
+        <Border HorizontalAlignment="Center"
+                VerticalAlignment="Bottom"
+                Margin="0,0,0,12"
+                Height="60"
+                Padding="12,0"
+                CornerRadius="{DynamicResource RadiusDock}"
+                Background="{DynamicResource DockBrush}"
+                BorderBrush="{DynamicResource BorderBrushToken}"
+                BorderThickness="1"
+                BoxShadow="0 10 28 0 #28000000"
+                IsHitTestVisible="{Binding ActiveWorkspace.IsConnected, FallbackValue=False}"
+                ZIndex="30">
+          <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+            <Button Classes="flat" Command="{Binding ToggleServerManagerCommand}"
+                    Background="#475569" Width="42" Height="42" CornerRadius="10"
+                    ToolTip.Tip="服务器管理">
+              <Viewbox Width="20" Height="20" HorizontalAlignment="Center" VerticalAlignment="Center">
+                <Path Data="{DynamicResource IconViewGrid}" Stroke="#FFFFFF" StrokeThickness="1.9" StrokeLineCap="Round" StrokeJoin="Round" />
+              </Viewbox>
+            </Button>
+
+            <Border Width="1" Height="30" Background="{DynamicResource BorderBrushToken}" />
+
+            <Button Classes="flat" Command="{Binding OpenOrFocusWindowCommand}" CommandParameter="files"
+                    Background="{DynamicResource FolderBlueBrush}" Width="42" Height="42" CornerRadius="10"
+                    ToolTip.Tip="文件管理器">
+              <Viewbox Width="22" Height="22" HorizontalAlignment="Center" VerticalAlignment="Center">
+                <Path Data="{DynamicResource IconFolderFill}" Fill="#FFFFFF" />
+              </Viewbox>
+            </Button>
+
+            <Button Classes="flat" Command="{Binding OpenOrFocusWindowCommand}" CommandParameter="terminal"
+                    Background="#1E2430" Width="42" Height="42" CornerRadius="10"
+                    ToolTip.Tip="终端">
+              <Viewbox Width="20" Height="20" HorizontalAlignment="Center" VerticalAlignment="Center">
+                <Path Data="{DynamicResource IconTerminal}" Stroke="#67D6A2" StrokeThickness="2.2" StrokeLineCap="Round" StrokeJoin="Round" />
+              </Viewbox>
+            </Button>
+
+            <Button Classes="flat" Command="{Binding OpenOrFocusWindowCommand}" CommandParameter="services"
+                    Background="#0284C7" Width="42" Height="42" CornerRadius="10"
+                    ToolTip.Tip="服务管理">
+              <Viewbox Width="20" Height="20" HorizontalAlignment="Center" VerticalAlignment="Center">
+                <Path Data="{DynamicResource IconServer}" Stroke="#FFFFFF" StrokeThickness="1.9" StrokeLineCap="Round" StrokeJoin="Round" />
+              </Viewbox>
+            </Button>
+
+            <Button Classes="flat" Command="{Binding OpenOrFocusWindowCommand}" CommandParameter="monitor"
+                    Background="#16A34A" Width="42" Height="42" CornerRadius="10"
+                    ToolTip.Tip="活动监视器">
+              <Viewbox Width="20" Height="20" HorizontalAlignment="Center" VerticalAlignment="Center">
+                <Path Data="{DynamicResource IconMonitor}" Stroke="#FFFFFF" StrokeThickness="2.1" StrokeLineCap="Round" StrokeJoin="Round" />
+              </Viewbox>
+            </Button>
+
+            <Border Width="1" Height="30" Background="{DynamicResource BorderBrushToken}" />
+
+            <Button Classes="flat" Command="{Binding ToggleTaskCenterCommand}"
+                    Background="#0284C7" Width="42" Height="42" CornerRadius="10"
+                    ToolTip.Tip="全局传输任务中心">
+              <Viewbox Width="20" Height="20" HorizontalAlignment="Center" VerticalAlignment="Center">
+                <Path Data="{DynamicResource IconTransfer}" Stroke="#FFFFFF" StrokeThickness="2" StrokeLineCap="Round" StrokeJoin="Round" />
+              </Viewbox>
+            </Button>
+          </StackPanel>
+        </Border>
+      </Grid>
+    </Grid>
+  </Border>
+</controls:CustomWindow>

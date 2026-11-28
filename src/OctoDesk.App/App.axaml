@@ -1,0 +1,23 @@
+<Application xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:converters="using:OctoDesk.App.Converters"
+             x:Class="OctoDesk.App.App"
+             RequestedThemeVariant="Light">
+  <Application.Styles>
+    <FluentTheme />
+    <StyleInclude Source="avares://OctoDesk.App/Themes/OctoDeskStyles.axaml" />
+  </Application.Styles>
+  <Application.Resources>
+    <ResourceDictionary>
+      <ResourceDictionary.MergedDictionaries>
+        <ResourceInclude Source="avares://OctoDesk.App/Themes/OctoDeskTheme.axaml" />
+        <ResourceInclude Source="avares://OctoDesk.App/Themes/OctoDeskIcons.axaml" />
+      </ResourceDictionary.MergedDictionaries>
+      <converters:BoolToTabBgConverter x:Key="BoolToTabBgConverter" />
+      <converters:BoolToTabBorderConverter x:Key="BoolToTabBorderConverter" />
+      <converters:BoolToStatusBrushConverter x:Key="BoolToStatusBrushConverter" />
+      <converters:BoolToTestBgConverter x:Key="BoolToTestBgConverter" />
+      <converters:BoolToTestFgConverter x:Key="BoolToTestFgConverter" />
+    </ResourceDictionary>
+  </Application.Resources>
+</Application>

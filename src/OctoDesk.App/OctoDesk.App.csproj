@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <AssemblyName>OctoDesk.App</AssemblyName>
+    <RootNamespace>OctoDesk.App</RootNamespace>
+    <BuiltInComInteropSupport>true</BuiltInComInteropSupport>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Avalonia" />
+    <PackageReference Include="Avalonia.Desktop" />
+    <PackageReference Include="Avalonia.Themes.Fluent" />
+    <PackageReference Include="Avalonia.Fonts.Inter" />
+    <PackageReference Include="CommunityToolkit.Mvvm" />
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\OctoDesk.Core\OctoDesk.Core.csproj" />
+    <ProjectReference Include="..\OctoDesk.Application\OctoDesk.Application.csproj" />
+    <ProjectReference Include="..\OctoDesk.Infrastructure\OctoDesk.Infrastructure.csproj" />
+    <ProjectReference Include="..\OctoDesk.Desktop\OctoDesk.Desktop.csproj" />
+    <ProjectReference Include="..\OctoDesk.Modules\OctoDesk.Modules.csproj" />
+    <ProjectReference Include="..\OctoDesk.Terminal\OctoDesk.Terminal.csproj" />
+  </ItemGroup>
+</Project>

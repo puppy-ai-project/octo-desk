@@ -1,0 +1,147 @@
+<ResourceDictionary xmlns="https://github.com/avaloniaui"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <!--
+    OctoDesk (章鱼桌面) 统一视觉设计 Token（严格对齐 docs/OctoDesk-主题配色规范.md v1.0）
+    品牌主色：专业蓝 #3478F6（深色强调 #83B0FF），白字主按钮 #2563EB
+  -->
+  <ResourceDictionary.ThemeDictionaries>
+    <ResourceDictionary x:Key="Light">
+      <Color x:Key="BrandColor">#3478F6</Color>
+      <Color x:Key="AccentColor">#3478F6</Color>
+      <Color x:Key="PrimaryButtonColor">#2563EB</Color>
+      <Color x:Key="PrimaryHoverColor">#1D4ED8</Color>
+      <Color x:Key="PrimaryPressedColor">#1E40AF</Color>
+      <Color x:Key="OnPrimaryColor">#FFFFFF</Color>
+      <Color x:Key="SelectionColor">#EDF4FF</Color>
+      <Color x:Key="SelectionTextColor">#1D4ED8</Color>
+      <Color x:Key="AccentSoftColor">#EDF4FF</Color>
+
+      <Color x:Key="DesktopColor">#E4E9F0</Color>
+      <Color x:Key="SurfaceColor">#FFFFFF</Color>
+      <Color x:Key="SurfaceSecondaryColor">#F3F5F8</Color>
+      <Color x:Key="SurfaceSidebarColor">#EEF1F6</Color>
+      <Color x:Key="TabBarColor">#E8EDF4</Color>
+      <Color x:Key="MenuBarColor">#F4F6FA</Color>
+      <Color x:Key="DockColor">#FFFFFF</Color>
+      <Color x:Key="BorderColor">#D8DFE8</Color>
+      <Color x:Key="TextColor">#172334</Color>
+      <Color x:Key="MutedColor">#526174</Color>
+      <Color x:Key="HoverColor">#E9EEF5</Color>
+
+      <Color x:Key="SuccessColor">#22A06B</Color>
+      <Color x:Key="SuccessSoftColor">#1E22A06B</Color>
+      <Color x:Key="SuccessTextColor">#16734B</Color>
+      <Color x:Key="WarningColor">#D97706</Color>
+      <Color x:Key="WarningSoftColor">#1ED97706</Color>
+      <Color x:Key="WarningTextColor">#925600</Color>
+      <Color x:Key="DangerColor">#DC2626</Color>
+      <Color x:Key="DangerSoftColor">#1EDC2626</Color>
+      <Color x:Key="DangerTextColor">#B42332</Color>
+
+      <Color x:Key="ContextMenuBgColor">#FFFFFF</Color>
+      <Color x:Key="ContextMenuBorderColor">#D8DFE8</Color>
+      <Color x:Key="ContextMenuSeparatorColor">#E5EAF0</Color>
+      <Color x:Key="MetricMemoryColor">#7C3AED</Color>
+
+      <!-- 桌面保持克制中性背景，避免大面积蓝色与过度渐变 -->
+      <SolidColorBrush x:Key="DesktopWallpaperBrush" Color="#E4E9F0" />
+    </ResourceDictionary>
+
+    <ResourceDictionary x:Key="Dark">
+      <Color x:Key="BrandColor">#3478F6</Color>
+      <Color x:Key="AccentColor">#83B0FF</Color>
+      <Color x:Key="PrimaryButtonColor">#2563EB</Color>
+      <Color x:Key="PrimaryHoverColor">#1D4ED8</Color>
+      <Color x:Key="PrimaryPressedColor">#1E40AF</Color>
+      <Color x:Key="OnPrimaryColor">#FFFFFF</Color>
+      <Color x:Key="SelectionColor">#203755</Color>
+      <Color x:Key="SelectionTextColor">#83B0FF</Color>
+      <Color x:Key="AccentSoftColor">#203755</Color>
+
+      <Color x:Key="DesktopColor">#171B24</Color>
+      <Color x:Key="SurfaceColor">#242A35</Color>
+      <Color x:Key="SurfaceSecondaryColor">#2C3340</Color>
+      <Color x:Key="SurfaceSidebarColor">#1E232D</Color>
+      <Color x:Key="TabBarColor">#191E28</Color>
+      <Color x:Key="MenuBarColor">#1C212B</Color>
+      <Color x:Key="DockColor">#303744</Color>
+      <Color x:Key="BorderColor">#414B5B</Color>
+      <Color x:Key="TextColor">#E8EDF5</Color>
+      <Color x:Key="MutedColor">#A7B5C6</Color>
+      <Color x:Key="HoverColor">#343C49</Color>
+
+      <Color x:Key="SuccessColor">#67D6A2</Color>
+      <Color x:Key="SuccessSoftColor">#2667D6A2</Color>
+      <Color x:Key="SuccessTextColor">#67D6A2</Color>
+      <Color x:Key="WarningColor">#F2BE6B</Color>
+      <Color x:Key="WarningSoftColor">#26F2BE6B</Color>
+      <Color x:Key="WarningTextColor">#F2BE6B</Color>
+      <Color x:Key="DangerColor">#FF8995</Color>
+      <Color x:Key="DangerSoftColor">#26FF8995</Color>
+      <Color x:Key="DangerTextColor">#FF8995</Color>
+
+      <Color x:Key="ContextMenuBgColor">#242A35</Color>
+      <Color x:Key="ContextMenuBorderColor">#414B5B</Color>
+      <Color x:Key="ContextMenuSeparatorColor">#343C49</Color>
+      <Color x:Key="MetricMemoryColor">#A78BFA</Color>
+
+      <SolidColorBrush x:Key="DesktopWallpaperBrush" Color="#171B24" />
+    </ResourceDictionary>
+  </ResourceDictionary.ThemeDictionaries>
+
+  <SolidColorBrush x:Key="BrandBrush" Color="{DynamicResource BrandColor}" />
+  <SolidColorBrush x:Key="AccentBrush" Color="{DynamicResource AccentColor}" />
+  <SolidColorBrush x:Key="PrimaryButtonBrush" Color="{DynamicResource PrimaryButtonColor}" />
+  <SolidColorBrush x:Key="PrimaryHoverBrush" Color="{DynamicResource PrimaryHoverColor}" />
+  <SolidColorBrush x:Key="PrimaryPressedBrush" Color="{DynamicResource PrimaryPressedColor}" />
+  <SolidColorBrush x:Key="OnPrimaryBrush" Color="{DynamicResource OnPrimaryColor}" />
+  <SolidColorBrush x:Key="SelectionBrush" Color="{DynamicResource SelectionColor}" />
+  <SolidColorBrush x:Key="SelectionTextBrush" Color="{DynamicResource SelectionTextColor}" />
+  <SolidColorBrush x:Key="AccentSoftBrush" Color="{DynamicResource AccentSoftColor}" />
+
+  <SolidColorBrush x:Key="DesktopBrush" Color="{DynamicResource DesktopColor}" />
+  <SolidColorBrush x:Key="SurfaceBrush" Color="{DynamicResource SurfaceColor}" />
+  <SolidColorBrush x:Key="SurfaceSecondaryBrush" Color="{DynamicResource SurfaceSecondaryColor}" />
+  <SolidColorBrush x:Key="SurfaceSidebarBrush" Color="{DynamicResource SurfaceSidebarColor}" />
+  <SolidColorBrush x:Key="TabBarBrush" Color="{DynamicResource TabBarColor}" />
+  <SolidColorBrush x:Key="MenuBarBrush" Color="{DynamicResource MenuBarColor}" />
+  <SolidColorBrush x:Key="DockBrush" Color="{DynamicResource DockColor}" />
+  <SolidColorBrush x:Key="TextBrush" Color="{DynamicResource TextColor}" />
+  <SolidColorBrush x:Key="MutedBrush" Color="{DynamicResource MutedColor}" />
+  <SolidColorBrush x:Key="BorderBrushToken" Color="{DynamicResource BorderColor}" />
+  <SolidColorBrush x:Key="HoverBrush" Color="{DynamicResource HoverColor}" />
+
+  <SolidColorBrush x:Key="SuccessBrush" Color="{DynamicResource SuccessColor}" />
+  <SolidColorBrush x:Key="SuccessSoftBrush" Color="{DynamicResource SuccessSoftColor}" />
+  <SolidColorBrush x:Key="SuccessTextBrush" Color="{DynamicResource SuccessTextColor}" />
+  <SolidColorBrush x:Key="WarningBrush" Color="{DynamicResource WarningColor}" />
+  <SolidColorBrush x:Key="WarningSoftBrush" Color="{DynamicResource WarningSoftColor}" />
+  <SolidColorBrush x:Key="WarningTextBrush" Color="{DynamicResource WarningTextColor}" />
+  <SolidColorBrush x:Key="DangerBrush" Color="{DynamicResource DangerColor}" />
+  <SolidColorBrush x:Key="DangerSoftBrush" Color="{DynamicResource DangerSoftColor}" />
+  <SolidColorBrush x:Key="DangerTextBrush" Color="{DynamicResource DangerTextColor}" />
+
+  <SolidColorBrush x:Key="ContextMenuBgBrush" Color="{DynamicResource ContextMenuBgColor}" />
+  <SolidColorBrush x:Key="ContextMenuBorderBrush" Color="{DynamicResource ContextMenuBorderColor}" />
+  <SolidColorBrush x:Key="ContextMenuSeparatorBrush" Color="{DynamicResource ContextMenuSeparatorColor}" />
+  <SolidColorBrush x:Key="MenuHoverBgBrush" Color="{DynamicResource SelectionColor}" />
+  <SolidColorBrush x:Key="MenuHoverFgBrush" Color="{DynamicResource SelectionTextColor}" />
+  <SolidColorBrush x:Key="MetricMemoryBrush" Color="{DynamicResource MetricMemoryColor}" />
+
+  <!-- macOS 终端固定深色视口（ANSI 调色板独立于应用品牌色） -->
+  <SolidColorBrush x:Key="TerminalBgBrush" Color="#141821" />
+  <SolidColorBrush x:Key="TerminalHeaderBrush" Color="#1C222E" />
+  <SolidColorBrush x:Key="TerminalTextBrush" Color="#E6ECF5" />
+  <SolidColorBrush x:Key="TerminalMutedBrush" Color="#8F9BAE" />
+
+  <!-- macOS 控制点颜色 -->
+  <SolidColorBrush x:Key="MacCloseBrush" Color="#FF5F57" />
+  <SolidColorBrush x:Key="MacMinBrush" Color="#FEBC2E" />
+  <SolidColorBrush x:Key="MacMaxBrush" Color="#28C840" />
+
+  <!-- 统一圆角与字号 -->
+  <CornerRadius x:Key="RadiusControl">6</CornerRadius>
+  <CornerRadius x:Key="RadiusWindow">12</CornerRadius>
+  <CornerRadius x:Key="RadiusDock">16</CornerRadius>
+  <CornerRadius x:Key="RadiusSquircle">11</CornerRadius>
+</ResourceDictionary>

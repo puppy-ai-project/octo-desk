@@ -56,4 +56,4 @@ pnpm-debug.log*
 *.dmg
 *.msi
 *.exe
-*.app/
+#*.app/
