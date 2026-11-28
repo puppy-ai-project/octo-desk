@@ -278,7 +278,8 @@ public sealed record RemoteFileEntry(
     string Permissions,
     string Owner,
     bool IsSymbolicLink = false,
-    bool IsHardLink = false)
+    bool IsHardLink = false,
+    bool IsAccessDenied = false)
 {
     public RemoteFileKind FileKind => ResolveFileKind(Name, IsDirectory);
     public bool IsLink => IsSymbolicLink || IsHardLink;

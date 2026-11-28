@@ -19,6 +19,7 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
     private readonly HostManagementService _hostManagementService;
     private readonly Dictionary<Guid, ObservableCollection<VirtualWindowViewModel>> _windowsByWorkspace = [];
     private readonly ConcurrentDictionary<Guid, CancellationTokenSource> _uploadCtsMap = new();
+    private readonly ConcurrentDictionary<string, CancellationTokenSource> _dirProbeCtsMap = new();
     private CancellationTokenSource? _testConnectionCts;
     private CancellationTokenSource? _metricsLoopCts;
     private int _topZIndex = 30;
@@ -1921,7 +1922,20 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
         var result = await _sshSessionManager.ListDirectoryAsync(tab.SessionId, path, cancellationToken);
         if (result.Status != OperationStatus.Ok || result.Data is null)
         {
-            var err = result.Error ?? "读取目录失败。";
+            var rawError = string.IsNullOrWhiteSpace(result.Error) ? "无法访问该目录。" : result.Error.Trim();
+            var reason = rawError.StartsWith("读取目录失败：", StringComparison.Ordinal)
+                ? rawError["读取目录失败：".Length..].Trim()
+                : rawError.StartsWith("读取目录失败:", StringComparison.Ordinal)
+                    ? rawError["读取目录失败:".Length..].Trim()
+                    : rawError;
+            var targetPath = string.IsNullOrWhiteSpace(path) ? "/" : path;
+            var err = $"读取目录 \"{targetPath}\" 失败：{reason}";
+            if (reason.Contains("Permission denied", StringComparison.OrdinalIgnoreCase) ||
+                reason.Contains("access denied", StringComparison.OrdinalIgnoreCase) ||
+                reason.Contains("权限", StringComparison.Ordinal))
+            {
+                MarkEntryAccessDeniedInCurrentList(tab, window, targetPath);
+            }
             if (window is not null) window.FileManagerMessage = err;
             tab.FileManagerMessage = err;
             return;
@@ -1947,6 +1961,140 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
             {
                 SelectedFile = entries.FirstOrDefault();
             }
+        }
+
+        var candidateDirs = entries
+            .Where(e => e.IsDirectory && !e.IsAccessDenied)
+            .Select(e => e.Name)
+            .Take(100)
+            .ToArray();
+        if (candidateDirs.Length > 0)
+        {
+            _ = ProbeUnreadableDirectoriesInBackgroundAsync(
+                tab,
+                window,
+                tab.SessionId,
+                tab.Generation,
+                result.Data.CurrentPath,
+                candidateDirs);
+        }
+    }
+
+    private async Task ProbeUnreadableDirectoriesInBackgroundAsync(
+        WorkspaceTabViewModel tab,
+        VirtualWindowViewModel? window,
+        Guid sessionId,
+        long generation,
+        string directoryPath,
+        IReadOnlyList<string> candidateDirs)
+    {
+        var scopeKey = $"{tab.WorkspaceId}:{window?.WindowKey ?? "main"}";
+        var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        if (_dirProbeCtsMap.TryGetValue(scopeKey, out var previousCts))
+        {
+            try { previousCts.Cancel(); } catch { }
+            previousCts.Dispose();
+        }
+        _dirProbeCtsMap[scopeKey] = cts;
+
+        try
+        {
+            var deniedNames = await _sshSessionManager
+                .ProbeUnreadableDirectoriesAsync(sessionId, directoryPath, candidateDirs, cts.Token)
+                .ConfigureAwait(false);
+            if (cts.IsCancellationRequested || deniedNames.Count == 0) return;
+
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (tab.SessionId != sessionId || tab.Generation != generation) return;
+
+                static IReadOnlyList<RemoteFileEntry> PatchDenied(IReadOnlyList<RemoteFileEntry> list, IReadOnlySet<string> denied)
+                {
+                    var changed = false;
+                    var updated = new RemoteFileEntry[list.Count];
+                    for (var i = 0; i < list.Count; i++)
+                    {
+                        var e = list[i];
+                        if (e.IsDirectory && !e.IsAccessDenied && denied.Contains(e.Name))
+                        {
+                            updated[i] = e with { IsAccessDenied = true };
+                            changed = true;
+                        }
+                        else
+                        {
+                            updated[i] = e;
+                        }
+                    }
+
+                    return changed ? updated : list;
+                }
+
+                if (window is not null &&
+                    string.Equals(window.CurrentPath, directoryPath, StringComparison.Ordinal) &&
+                    window.Files.Count > 0)
+                {
+                    window.Files = PatchDenied(window.Files, deniedNames);
+                }
+
+                if (string.Equals(tab.CurrentPath, directoryPath, StringComparison.Ordinal) &&
+                    tab.Files.Count > 0)
+                {
+                    tab.Files = PatchDenied(tab.Files, deniedNames);
+                }
+            });
+        }
+        catch
+        {
+            // 后台探测取消或失败静默忽略，不影响主界面
+        }
+        finally
+        {
+            if (_dirProbeCtsMap.TryGetValue(scopeKey, out var current) && ReferenceEquals(current, cts))
+            {
+                _dirProbeCtsMap.TryRemove(scopeKey, out _);
+            }
+            cts.Dispose();
+        }
+    }
+
+    private static void MarkEntryAccessDeniedInCurrentList(
+        WorkspaceTabViewModel tab,
+        VirtualWindowViewModel? window,
+        string failedPath)
+    {
+        var trimmed = failedPath.TrimEnd('/');
+        var failedName = trimmed.Split('/', StringSplitOptions.RemoveEmptyEntries).LastOrDefault();
+        if (string.IsNullOrEmpty(failedName)) return;
+
+        static IReadOnlyList<RemoteFileEntry> PatchList(IReadOnlyList<RemoteFileEntry> list, string name)
+        {
+            var changed = false;
+            var updated = new RemoteFileEntry[list.Count];
+            for (var i = 0; i < list.Count; i++)
+            {
+                var e = list[i];
+                if (!e.IsAccessDenied && string.Equals(e.Name, name, StringComparison.Ordinal))
+                {
+                    updated[i] = e with { IsAccessDenied = true };
+                    changed = true;
+                }
+                else
+                {
+                    updated[i] = e;
+                }
+            }
+
+            return changed ? updated : list;
+        }
+
+        if (window is not null && window.Files.Count > 0)
+        {
+            window.Files = PatchList(window.Files, failedName);
+        }
+
+        if (tab.Files.Count > 0)
+        {
+            tab.Files = PatchList(tab.Files, failedName);
         }
     }
 

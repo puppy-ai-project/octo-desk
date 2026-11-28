@@ -24,6 +24,13 @@ public interface ISshSessionManager
         string? path,
         CancellationToken cancellationToken);
 
+    Task<IReadOnlySet<string>> ProbeUnreadableDirectoriesAsync(
+        Guid sessionId,
+        string directoryPath,
+        IReadOnlyList<string> directoryNames,
+        CancellationToken cancellationToken)
+        => Task.FromResult<IReadOnlySet<string>>(new HashSet<string>(StringComparer.Ordinal));
+
     Task<OperationResult<string>> RenameEntryAsync(
         Guid sessionId,
         string directoryPath,

@@ -255,13 +255,28 @@
         </Grid>
       </Border>
 
-      <!-- 视图区域：列表视图 / 网格视图 + 宿主机文件/目录拖拽热区 -->
+      <!-- 视图区域：顶部状态/错误提示 + 列表视图 / 网格视图 + 宿主机文件/目录拖拽热区 -->
       <Grid Grid.Row="1"
+            RowDefinitions="Auto,*"
             x:Name="DropTargetGrid"
             DragDrop.AllowDrop="True"
             Background="Transparent">
+        <!-- 顶部状态/错误提示栏（不遮挡文件列表与网格内容） -->
+        <Border Grid.Row="0"
+                IsVisible="{Binding StatusMessage, RelativeSource={RelativeSource AncestorType=views:FileManagerView}, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                Background="{DynamicResource SurfaceSecondaryBrush}"
+                BorderBrush="{DynamicResource BorderBrushToken}"
+                BorderThickness="0,0,0,1"
+                Padding="14,7">
+          <TextBlock Text="{Binding StatusMessage, RelativeSource={RelativeSource AncestorType=views:FileManagerView}}"
+                     FontSize="12"
+                     Foreground="{DynamicResource DangerTextBrush}"
+                     TextWrapping="Wrap" />
+        </Border>
+
         <!-- 1. 列表视图（支持表头列宽拖拽调整 + 长文件名自动省略不重叠） -->
-        <Grid RowDefinitions="30,*"
+        <Grid Grid.Row="1"
+              RowDefinitions="30,*"
               IsVisible="{Binding IsListView, RelativeSource={RelativeSource AncestorType=views:FileManagerView}}">
           <Border Grid.Row="0"
                   Background="{DynamicResource SurfaceSecondaryBrush}"
@@ -405,6 +420,22 @@
                           </Canvas>
                         </Viewbox>
                       </Border>
+                      <!-- 右下角无权限禁止角标 -->
+                      <Border IsVisible="{Binding IsAccessDenied}"
+                              Width="10" Height="10"
+                              HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                              Margin="0,0,-1,-1"
+                              CornerRadius="5"
+                              Background="{DynamicResource DangerTextBrush}"
+                              BorderBrush="{DynamicResource SurfaceBrush}"
+                              BorderThickness="1"
+                              ToolTip.Tip="无访问权限">
+                        <Viewbox Width="7" Height="7" HorizontalAlignment="Center" VerticalAlignment="Center">
+                          <Canvas Width="24" Height="24">
+                            <Path Data="{DynamicResource IconAccessDeniedBadge}" Stroke="#FFFFFF" StrokeThickness="4.2" StrokeLineCap="Round" />
+                          </Canvas>
+                        </Viewbox>
+                      </Border>
                       <Border IsVisible="{Binding IsHardLink}"
                               Width="9" Height="9"
                               HorizontalAlignment="Left" VerticalAlignment="Bottom"
@@ -492,6 +523,7 @@
         <!-- 2. 网格/图标视图 -->
         <ListBox x:Name="FileGridBox"
                  Classes="file-grid"
+                 Grid.Row="1"
                  SelectionMode="Multiple"
                  SelectionChanged="OnListBoxSelectionChanged"
                  DoubleTapped="OnFileDoubleTapped"
@@ -559,6 +591,22 @@
                         </Canvas>
                       </Viewbox>
                     </Border>
+                    <!-- 右下角无权限禁止角标 -->
+                    <Border IsVisible="{Binding IsAccessDenied}"
+                            Width="18" Height="18"
+                            HorizontalAlignment="Right"
+                            VerticalAlignment="Bottom"
+                            Background="{DynamicResource DangerTextBrush}"
+                            BorderBrush="{DynamicResource SurfaceBrush}"
+                            BorderThickness="1.5"
+                            CornerRadius="9"
+                            ToolTip.Tip="无访问权限">
+                      <Viewbox Width="11" Height="11" HorizontalAlignment="Center" VerticalAlignment="Center">
+                        <Canvas Width="24" Height="24">
+                          <Path Data="{DynamicResource IconAccessDeniedBadge}" Stroke="#FFFFFF" StrokeThickness="3.6" StrokeLineCap="Round" />
+                        </Canvas>
+                      </Viewbox>
+                    </Border>
                     <Border IsVisible="{Binding IsHardLink}"
                             Width="16" Height="16"
                             HorizontalAlignment="Left"
@@ -622,16 +670,9 @@
           </ListBox.ItemTemplate>
         </ListBox>
 
-        <!-- 空态/加载/错误提示 -->
-        <TextBlock Text="{Binding StatusMessage, RelativeSource={RelativeSource AncestorType=views:FileManagerView}}"
-                   IsVisible="{Binding StatusMessage, RelativeSource={RelativeSource AncestorType=views:FileManagerView}, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
-                   HorizontalAlignment="Center"
-                   VerticalAlignment="Center"
-                   FontSize="12.5"
-                   Foreground="{DynamicResource MutedBrush}" />
-
         <!-- 宿主机拖拽悬停反馈层 -->
-        <Border x:Name="DropOverlay"
+        <Border Grid.Row="1"
+                x:Name="DropOverlay"
                 IsVisible="False"
                 IsHitTestVisible="False"
                 Margin="10"

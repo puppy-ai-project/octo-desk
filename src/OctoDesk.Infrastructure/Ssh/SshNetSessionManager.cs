@@ -318,6 +318,11 @@ public sealed partial class SshNetSessionManager : ISshSessionManager, IDisposab
         var entries = new List<RemoteFileEntry>();
         var hasRegularFiles = false;
 
+        if (!session.IdentityProbed && session.SshClient.IsConnected)
+        {
+            await TryProbeRemoteIdentityAsync(session, cancellationToken).ConfigureAwait(false);
+        }
+
         await session.SftpLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
@@ -353,6 +358,7 @@ public sealed partial class SshNetSessionManager : ISshSessionManager, IDisposab
                     hasRegularFiles = true;
                 }
 
+                var isAccessDenied = IsEntryAccessDenied(session, item, isDir);
                 entries.Add(new RemoteFileEntry(
                     Name: item.Name,
                     IsDirectory: isDir,
@@ -361,11 +367,18 @@ public sealed partial class SshNetSessionManager : ISshSessionManager, IDisposab
                     Permissions: FormatPermissions(item),
                     Owner: item.UserId.ToString(CultureInfo.InvariantCulture),
                     IsSymbolicLink: isSymlink,
-                    IsHardLink: false));
+                    IsHardLink: false,
+                    IsAccessDenied: isAccessDenied));
             }
         }
         catch (Exception ex)
         {
+            if (ex.Message.Contains("Permission denied", StringComparison.OrdinalIgnoreCase) ||
+                ex.Message.Contains("access denied", StringComparison.OrdinalIgnoreCase))
+            {
+                session.DeniedPaths.TryAdd(NormalizeUnixDirectory(path), 0);
+            }
+
             stopwatch.Stop();
             return FailureResult<RemoteDirectoryListing>(requestId, OperationStatus.Failed, $"读取目录失败：{ex.Message}", stopwatch.ElapsedMilliseconds);
         }
@@ -374,7 +387,7 @@ public sealed partial class SshNetSessionManager : ISshSessionManager, IDisposab
             session.SftpLock.Release();
         }
 
-        // 在 SFTP 锁外探测普通文件硬链接（st_nlink > 1），失败时静默跳过不影响目录展示
+        // 在 SFTP 锁外探测普通文件硬链接（st_nlink > 1）；子目录深层可读性改为由上层异步二次补标，避免拖慢首屏
         if (hasRegularFiles && session.SshClient.IsConnected)
         {
             var hardLinkedNames = await TryDetectHardLinkedFilesAsync(session, targetPath, cancellationToken).ConfigureAwait(false);
@@ -404,6 +417,110 @@ public sealed partial class SshNetSessionManager : ISshSessionManager, IDisposab
             new RemoteDirectoryListing(targetPath, ordered),
             null,
             stopwatch.ElapsedMilliseconds);
+    }
+
+    private async Task TryProbeRemoteIdentityAsync(ActiveSshSession session, CancellationToken cancellationToken)
+    {
+        session.IdentityProbed = true;
+        try
+        {
+            var output = await RunExecAsync(session, "LC_ALL=C id -u && LC_ALL=C id -G", cancellationToken).ConfigureAwait(false);
+            if (string.IsNullOrWhiteSpace(output)) return;
+
+            var lines = output.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            if (lines.Length >= 1 && int.TryParse(lines[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out var uid))
+            {
+                session.RemoteUid = uid;
+            }
+
+            if (lines.Length >= 2)
+            {
+                foreach (var token in lines[1].Split([' ', '\t'], StringSplitOptions.RemoveEmptyEntries))
+                {
+                    if (int.TryParse(token, NumberStyles.Integer, CultureInfo.InvariantCulture, out var gid))
+                    {
+                        session.RemoteGids.Add(gid);
+                    }
+                }
+            }
+        }
+        catch
+        {
+            // 探测失败时不阻断目录浏览
+        }
+    }
+
+    private static bool IsEntryAccessDenied(ActiveSshSession session, Renci.SshNet.Sftp.ISftpFile item, bool isDirectory)
+    {
+        if (session.DeniedPaths.ContainsKey(NormalizeUnixDirectory(item.FullName)))
+        {
+            return true;
+        }
+
+        if (!session.RemoteUid.HasValue)
+        {
+            return false;
+        }
+
+        var uid = session.RemoteUid.Value;
+        if (uid == 0)
+        {
+            return false;
+        }
+
+        if (uid == item.UserId)
+        {
+            return isDirectory ? !(item.OwnerCanRead && item.OwnerCanExecute) : !item.OwnerCanRead;
+        }
+
+        if (session.RemoteGids.Contains(item.GroupId))
+        {
+            return isDirectory ? !(item.GroupCanRead && item.GroupCanExecute) : !item.GroupCanRead;
+        }
+
+        return isDirectory ? !(item.OthersCanRead && item.OthersCanExecute) : !item.OthersCanRead;
+    }
+
+    public async Task<IReadOnlySet<string>> ProbeUnreadableDirectoriesAsync(
+        Guid sessionId,
+        string directoryPath,
+        IReadOnlyList<string> directoryNames,
+        CancellationToken cancellationToken)
+    {
+        var deniedNames = new HashSet<string>(StringComparer.Ordinal);
+        if (directoryNames.Count == 0 || !_sessions.TryGetValue(sessionId, out var session) || !session.SshClient.IsConnected)
+        {
+            return deniedNames;
+        }
+
+        try
+        {
+            var normalizedParent = NormalizeUnixDirectory(directoryPath);
+            var batch = directoryNames.Take(100).ToList();
+            var args = string.Join(
+                ' ',
+                batch.Select(name => EscapePosixSingleQuoted(CombineUnixPath(normalizedParent, name))));
+            var cmd = $"LC_ALL=C sh -c 'for p in \"$@\"; do [ -r \"$p\" ] && [ -x \"$p\" ] && find \"$p\" -mindepth 1 -maxdepth 1 -print -quit >/dev/null 2>&1 || printf \"%s\\n\" \"$p\"; done' _ {args}";
+            var output = await RunExecAsync(session, cmd, cancellationToken).ConfigureAwait(false);
+            if (string.IsNullOrWhiteSpace(output)) return deniedNames;
+
+            foreach (var rawLine in output.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+            {
+                var full = rawLine.TrimEnd('\r').TrimEnd('/');
+                var name = full.Split('/', StringSplitOptions.RemoveEmptyEntries).LastOrDefault();
+                if (!string.IsNullOrEmpty(name))
+                {
+                    deniedNames.Add(name);
+                    session.DeniedPaths.TryAdd(CombineUnixPath(normalizedParent, name), 0);
+                }
+            }
+        }
+        catch
+        {
+            // 后台探测失败静默跳过，不影响正常文件浏览
+        }
+
+        return deniedNames;
     }
 
     private async Task<HashSet<string>> TryDetectHardLinkedFilesAsync(
@@ -1197,6 +1314,11 @@ public sealed partial class SshNetSessionManager : ISshSessionManager, IDisposab
             return new OperationResult<RemoteWorkspaceSettings>(requestId, OperationStatus.Ok, 0, new RemoteWorkspaceSettings(), null, 0);
         }
 
+        if (!session.IdentityProbed && session.SshClient.IsConnected)
+        {
+            await TryProbeRemoteIdentityAsync(session, cancellationToken).ConfigureAwait(false);
+        }
+
         await session.SftpLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
@@ -1259,6 +1381,11 @@ public sealed partial class SshNetSessionManager : ISshSessionManager, IDisposab
         if (session.SftpClient is null || !session.SftpClient.IsConnected)
         {
             return FailureResult<string>(requestId, OperationStatus.Failed, "SFTP 不可用，无法保存远端设置。", 0);
+        }
+
+        if (!session.IdentityProbed && session.SshClient.IsConnected)
+        {
+            await TryProbeRemoteIdentityAsync(session, cancellationToken).ConfigureAwait(false);
         }
 
         await session.SftpLock.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -2335,6 +2462,10 @@ public sealed partial class SshNetSessionManager : ISshSessionManager, IDisposab
         public bool HasPreviousCpuSample { get; set; }
         public ulong PrevCpuTotal { get; set; }
         public ulong PrevCpuIdle { get; set; }
+        public bool IdentityProbed { get; set; }
+        public int? RemoteUid { get; set; }
+        public HashSet<int> RemoteGids { get; } = [];
+        public ConcurrentDictionary<string, byte> DeniedPaths { get; } = new(StringComparer.Ordinal);
 
         public void Dispose()
         {
