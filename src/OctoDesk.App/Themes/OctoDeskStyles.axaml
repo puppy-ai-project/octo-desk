@@ -64,6 +64,63 @@
   </Style>
 
   <!-- 透明工具栏图标按钮（自定义纯净模板：禁用态无灰块、仅柔和降透明、无按压缩放抖动） -->
+  <!-- Dock 图标按钮（保留自身语义底色，悬停上浮微放大 + 柔和玻璃高光，不覆盖底色） -->
+  <Style Selector="Button.dock-item">
+    <Setter Property="Width" Value="42" />
+    <Setter Property="Height" Value="42" />
+    <Setter Property="CornerRadius" Value="10" />
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Cursor" Value="Hand" />
+    <Setter Property="RenderTransformOrigin" Value="50%,100%" />
+    <Setter Property="RenderTransform" Value="translateY(0px) scale(1)" />
+    <Setter Property="Transitions">
+      <Transitions>
+        <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.12" />
+      </Transitions>
+    </Setter>
+    <Setter Property="Template">
+      <ControlTemplate>
+        <Border x:Name="DockIconBg"
+                Background="{TemplateBinding Background}"
+                CornerRadius="{TemplateBinding CornerRadius}"
+                BoxShadow="0 2 6 0 #1F000000">
+          <Grid>
+            <Border x:Name="DockHoverSheen"
+                    CornerRadius="{TemplateBinding CornerRadius}"
+                    Background="#22FFFFFF"
+                    BorderBrush="#55FFFFFF"
+                    BorderThickness="1"
+                    Opacity="0"
+                    IsHitTestVisible="False">
+              <Border.Transitions>
+                <Transitions>
+                  <DoubleTransition Property="Opacity" Duration="0:0:0.1" />
+                </Transitions>
+              </Border.Transitions>
+            </Border>
+            <ContentPresenter Content="{TemplateBinding Content}"
+                              ContentTemplate="{TemplateBinding ContentTemplate}"
+                              HorizontalAlignment="Center"
+                              VerticalAlignment="Center" />
+          </Grid>
+        </Border>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+  <Style Selector="Button.dock-item:pointerover">
+    <Setter Property="RenderTransform" Value="translateY(-4px) scale(1.09)" />
+  </Style>
+  <Style Selector="Button.dock-item:pointerover /template/ Border#DockHoverSheen">
+    <Setter Property="Opacity" Value="1" />
+  </Style>
+  <Style Selector="Button.dock-item:pointerover /template/ Border#DockIconBg">
+    <Setter Property="BoxShadow" Value="0 6 14 0 #33000000" />
+  </Style>
+  <Style Selector="Button.dock-item:pressed">
+    <Setter Property="RenderTransform" Value="translateY(-1px) scale(0.96)" />
+  </Style>
+
   <Style Selector="Button.toolbar-icon">
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="BorderThickness" Value="0" />

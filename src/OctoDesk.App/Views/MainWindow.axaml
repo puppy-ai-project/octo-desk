@@ -938,72 +938,82 @@
           </Border>
         </Border>
 
-        <!-- ==================== 4. 底部 macOS 悬浮 Dock（位于未连接遮罩与弹窗下层） ==================== -->
+        <!-- ==================== 4. 底部 macOS 悬浮毛玻璃 Dock（位于未连接遮罩与弹窗下层） ==================== -->
         <Border HorizontalAlignment="Center"
                 VerticalAlignment="Bottom"
                 Margin="0,0,0,12"
                 Height="60"
-                Padding="12,0"
                 CornerRadius="{DynamicResource RadiusDock}"
-                Background="{DynamicResource DockBrush}"
-                BorderBrush="{DynamicResource BorderBrushToken}"
+                BorderBrush="{DynamicResource DockGlassBorderBrush}"
                 BorderThickness="1"
-                BoxShadow="0 10 28 0 #28000000"
+                BoxShadow="0 12 32 0 #26000000"
                 IsHitTestVisible="{Binding ActiveWorkspace.IsConnected, FallbackValue=False}"
                 ZIndex="30">
-          <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-            <Button Classes="flat" Command="{Binding ToggleServerManagerCommand}"
-                    Background="#475569" Width="42" Height="42" CornerRadius="10"
-                    ToolTip.Tip="服务器管理">
-              <Viewbox Width="20" Height="20" HorizontalAlignment="Center" VerticalAlignment="Center">
-                <Path Data="{DynamicResource IconViewGrid}" Stroke="#FFFFFF" StrokeThickness="1.9" StrokeLineCap="Round" StrokeJoin="Round" />
-              </Viewbox>
-            </Button>
+          <Grid>
+            <ExperimentalAcrylicBorder IsHitTestVisible="False"
+                                       CornerRadius="{DynamicResource RadiusDock}">
+              <ExperimentalAcrylicBorder.Material>
+                <ExperimentalAcrylicMaterial BackgroundSource="Digger"
+                                             TintColor="{DynamicResource DockColor}"
+                                             TintOpacity="0.72"
+                                             MaterialOpacity="0.62"
+                                             FallbackColor="{DynamicResource DockColor}" />
+              </ExperimentalAcrylicBorder.Material>
+            </ExperimentalAcrylicBorder>
+            <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center" Margin="12,0">
+              <Button Classes="dock-item" Command="{Binding ToggleServerManagerCommand}"
+                      Background="#475569"
+                      ToolTip.Tip="服务器管理">
+                <Viewbox Width="20" Height="20" HorizontalAlignment="Center" VerticalAlignment="Center">
+                  <Path Data="{DynamicResource IconViewGrid}" Stroke="#FFFFFF" StrokeThickness="1.9" StrokeLineCap="Round" StrokeJoin="Round" />
+                </Viewbox>
+              </Button>
 
-            <Border Width="1" Height="30" Background="{DynamicResource BorderBrushToken}" />
+              <Border Width="1" Height="30" Background="{DynamicResource BorderBrushToken}" Opacity="0.75" />
 
-            <Button Classes="flat" Command="{Binding OpenOrFocusWindowCommand}" CommandParameter="files"
-                    Background="{DynamicResource FolderBlueBrush}" Width="42" Height="42" CornerRadius="10"
-                    ToolTip.Tip="文件管理器">
-              <Viewbox Width="22" Height="22" HorizontalAlignment="Center" VerticalAlignment="Center">
-                <Path Data="{DynamicResource IconFolderFill}" Fill="#FFFFFF" />
-              </Viewbox>
-            </Button>
+              <Button Classes="dock-item" Command="{Binding OpenOrFocusWindowCommand}" CommandParameter="files"
+                      Background="{DynamicResource FolderBlueBrush}"
+                      ToolTip.Tip="文件管理器">
+                <Viewbox Width="22" Height="22" HorizontalAlignment="Center" VerticalAlignment="Center">
+                  <Path Data="{DynamicResource IconFolderFill}" Fill="#FFFFFF" />
+                </Viewbox>
+              </Button>
 
-            <Button Classes="flat" Command="{Binding OpenOrFocusWindowCommand}" CommandParameter="terminal"
-                    Background="#1E2430" Width="42" Height="42" CornerRadius="10"
-                    ToolTip.Tip="终端">
-              <Viewbox Width="20" Height="20" HorizontalAlignment="Center" VerticalAlignment="Center">
-                <Path Data="{DynamicResource IconTerminal}" Stroke="#67D6A2" StrokeThickness="2.2" StrokeLineCap="Round" StrokeJoin="Round" />
-              </Viewbox>
-            </Button>
+              <Button Classes="dock-item" Command="{Binding OpenOrFocusWindowCommand}" CommandParameter="terminal"
+                      Background="#1E2430"
+                      ToolTip.Tip="终端">
+                <Viewbox Width="20" Height="20" HorizontalAlignment="Center" VerticalAlignment="Center">
+                  <Path Data="{DynamicResource IconTerminal}" Stroke="#67D6A2" StrokeThickness="2.2" StrokeLineCap="Round" StrokeJoin="Round" />
+                </Viewbox>
+              </Button>
 
-            <Button Classes="flat" Command="{Binding OpenOrFocusWindowCommand}" CommandParameter="services"
-                    Background="#0284C7" Width="42" Height="42" CornerRadius="10"
-                    ToolTip.Tip="服务管理">
-              <Viewbox Width="20" Height="20" HorizontalAlignment="Center" VerticalAlignment="Center">
-                <Path Data="{DynamicResource IconServer}" Stroke="#FFFFFF" StrokeThickness="1.9" StrokeLineCap="Round" StrokeJoin="Round" />
-              </Viewbox>
-            </Button>
+              <Button Classes="dock-item" Command="{Binding OpenOrFocusWindowCommand}" CommandParameter="services"
+                      Background="#0284C7"
+                      ToolTip.Tip="服务管理">
+                <Viewbox Width="20" Height="20" HorizontalAlignment="Center" VerticalAlignment="Center">
+                  <Path Data="{DynamicResource IconServer}" Stroke="#FFFFFF" StrokeThickness="1.9" StrokeLineCap="Round" StrokeJoin="Round" />
+                </Viewbox>
+              </Button>
 
-            <Button Classes="flat" Command="{Binding OpenOrFocusWindowCommand}" CommandParameter="monitor"
-                    Background="#16A34A" Width="42" Height="42" CornerRadius="10"
-                    ToolTip.Tip="活动监视器">
-              <Viewbox Width="20" Height="20" HorizontalAlignment="Center" VerticalAlignment="Center">
-                <Path Data="{DynamicResource IconMonitor}" Stroke="#FFFFFF" StrokeThickness="2.1" StrokeLineCap="Round" StrokeJoin="Round" />
-              </Viewbox>
-            </Button>
+              <Button Classes="dock-item" Command="{Binding OpenOrFocusWindowCommand}" CommandParameter="monitor"
+                      Background="#16A34A"
+                      ToolTip.Tip="活动监视器">
+                <Viewbox Width="20" Height="20" HorizontalAlignment="Center" VerticalAlignment="Center">
+                  <Path Data="{DynamicResource IconMonitor}" Stroke="#FFFFFF" StrokeThickness="2.1" StrokeLineCap="Round" StrokeJoin="Round" />
+                </Viewbox>
+              </Button>
 
-            <Border Width="1" Height="30" Background="{DynamicResource BorderBrushToken}" />
+              <Border Width="1" Height="30" Background="{DynamicResource BorderBrushToken}" Opacity="0.75" />
 
-            <Button Classes="flat" Command="{Binding ToggleTaskCenterCommand}"
-                    Background="#0284C7" Width="42" Height="42" CornerRadius="10"
-                    ToolTip.Tip="全局传输任务中心">
-              <Viewbox Width="20" Height="20" HorizontalAlignment="Center" VerticalAlignment="Center">
-                <Path Data="{DynamicResource IconTransfer}" Stroke="#FFFFFF" StrokeThickness="2" StrokeLineCap="Round" StrokeJoin="Round" />
-              </Viewbox>
-            </Button>
-          </StackPanel>
+              <Button Classes="dock-item" Command="{Binding ToggleTaskCenterCommand}"
+                      Background="#0284C7"
+                      ToolTip.Tip="全局传输任务中心">
+                <Viewbox Width="20" Height="20" HorizontalAlignment="Center" VerticalAlignment="Center">
+                  <Path Data="{DynamicResource IconTransfer}" Stroke="#FFFFFF" StrokeThickness="2" StrokeLineCap="Round" StrokeJoin="Round" />
+                </Viewbox>
+              </Button>
+            </StackPanel>
+          </Grid>
         </Border>
       </Grid>
     </Grid>

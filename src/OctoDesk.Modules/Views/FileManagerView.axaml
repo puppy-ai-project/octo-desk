@@ -7,6 +7,7 @@
   <UserControl.Resources>
     <ContextMenu x:Key="ItemContextMenu">
       <MenuItem x:Name="RenameItemMenuItem" Header="重命名" InputGesture="Enter" Click="OnRenameSelectedContextClick" />
+      <MenuItem Header="复制路径" Click="OnCopySelectedPathContextClick" />
       <MenuItem x:Name="CompressItemMenuItem" Header="压缩" Click="OnCompressSelectedContextClick" />
       <MenuItem x:Name="ExtractItemMenuItem" Header="解压" IsVisible="False" Click="OnExtractSelectedContextClick" />
       <Separator />
@@ -19,6 +20,7 @@
       <MenuItem Header="新建文件" Click="OnCreateFileContextClick" />
       <Separator />
       <MenuItem x:Name="CompressCurrentDirMenuItem" Header="压缩当前目录" Click="OnCompressCurrentDirContextClick" />
+      <MenuItem Header="复制当前路径" Click="OnCopyCurrentPathContextClick" />
       <Separator />
       <MenuItem Header="粘贴" IsEnabled="False" />
     </ContextMenu>

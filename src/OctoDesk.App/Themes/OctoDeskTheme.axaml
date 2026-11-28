@@ -22,7 +22,8 @@
       <Color x:Key="SurfaceSidebarColor">#EEF1F6</Color>
       <Color x:Key="TabBarColor">#E8EDF4</Color>
       <Color x:Key="MenuBarColor">#F4F6FA</Color>
-      <Color x:Key="DockColor">#FFFFFF</Color>
+      <Color x:Key="DockColor">#B8FFFFFF</Color>
+      <Color x:Key="DockGlassBorderColor">#A6FFFFFF</Color>
       <Color x:Key="BorderColor">#D8DFE8</Color>
       <Color x:Key="TextColor">#172334</Color>
       <Color x:Key="MutedColor">#526174</Color>
@@ -64,7 +65,8 @@
       <Color x:Key="SurfaceSidebarColor">#1E232D</Color>
       <Color x:Key="TabBarColor">#191E28</Color>
       <Color x:Key="MenuBarColor">#1C212B</Color>
-      <Color x:Key="DockColor">#303744</Color>
+      <Color x:Key="DockColor">#B8242B38</Color>
+      <Color x:Key="DockGlassBorderColor">#3DFFFFFF</Color>
       <Color x:Key="BorderColor">#414B5B</Color>
       <Color x:Key="TextColor">#E8EDF5</Color>
       <Color x:Key="MutedColor">#A7B5C6</Color>
@@ -106,6 +108,7 @@
   <SolidColorBrush x:Key="TabBarBrush" Color="{DynamicResource TabBarColor}" />
   <SolidColorBrush x:Key="MenuBarBrush" Color="{DynamicResource MenuBarColor}" />
   <SolidColorBrush x:Key="DockBrush" Color="{DynamicResource DockColor}" />
+  <SolidColorBrush x:Key="DockGlassBorderBrush" Color="{DynamicResource DockGlassBorderColor}" />
   <SolidColorBrush x:Key="TextBrush" Color="{DynamicResource TextColor}" />
   <SolidColorBrush x:Key="MutedBrush" Color="{DynamicResource MutedColor}" />
   <SolidColorBrush x:Key="BorderBrushToken" Color="{DynamicResource BorderColor}" />

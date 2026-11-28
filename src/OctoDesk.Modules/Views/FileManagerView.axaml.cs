@@ -887,6 +887,52 @@ public partial class FileManagerView : UserControl
         _pendingClickRenameCts = null;
     }
 
+    private async void OnCopySelectedPathContextClick(object? sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var basePath = string.IsNullOrWhiteSpace(CurrentPath) ? "/" : CurrentPath.TrimEnd('/');
+            IReadOnlyList<RemoteFileEntry> targets = _selectedEntries.Count > 0
+                ? _selectedEntries
+                : SelectedFile is not null
+                    ? [SelectedFile]
+                    : Array.Empty<RemoteFileEntry>();
+
+            if (targets.Count == 0) return;
+
+            var paths = targets.Select(item =>
+                basePath.Length == 0 ? "/" + item.Name : $"{basePath}/{item.Name}");
+            var text = string.Join(Environment.NewLine, paths);
+
+            var clipboard = TopLevel.GetTopLevel(this)?.Clipboard;
+            if (clipboard is not null)
+            {
+                await clipboard.SetTextAsync(text);
+            }
+        }
+        catch
+        {
+            // 剪贴板不可用时静默忽略，不中断界面
+        }
+    }
+
+    private async void OnCopyCurrentPathContextClick(object? sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var path = string.IsNullOrWhiteSpace(CurrentPath) ? "/" : CurrentPath;
+            var clipboard = TopLevel.GetTopLevel(this)?.Clipboard;
+            if (clipboard is not null)
+            {
+                await clipboard.SetTextAsync(path);
+            }
+        }
+        catch
+        {
+            // 剪贴板不可用时静默忽略，不中断界面
+        }
+    }
+
     private void OnDownloadSelectedContextClick(object? sender, RoutedEventArgs e)
     {
         if (SelectedFile is not null && DownloadRemoteEntryCommand?.CanExecute(SelectedFile) == true)
