@@ -36,6 +36,7 @@ public partial class App : Avalonia.Application
                 RequestedThemeVariant = isDark ? ThemeVariant.Dark : ThemeVariant.Light;
             };
 
+            _ = viewModel.InitializeApplicationsAsync();
             var mainWindow = new MainWindow(viewModel);
             desktop.MainWindow = mainWindow;
             desktop.ShutdownRequested += (_, _) =>
@@ -54,6 +55,8 @@ public partial class App : Avalonia.Application
         services.AddSingleton<ICredentialStore, PlatformCredentialStore>();
         services.AddSingleton<HostManagementService>();
         services.AddSingleton<ISshSessionManager, SshNetSessionManager>();
+        services.AddSingleton(_ => new OctoDesk.Applications.Runtime.BundledApplication(typeof(App).Assembly,
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "OctoDesk", "apps")));
         services.AddTransient<DesktopShellViewModel>();
     }
 }

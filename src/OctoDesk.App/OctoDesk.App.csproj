@@ -23,4 +23,15 @@
     <ProjectReference Include="..\OctoDesk.Modules\OctoDesk.Modules.csproj" />
     <ProjectReference Include="..\OctoDesk.Terminal\OctoDesk.Terminal.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../apps/OctoDesk.Apps.ImageViewer/OctoDesk.Apps.ImageViewer.csproj" ReferenceOutputAssembly="false" Private="false" GlobalPropertiesToRemove="RuntimeIdentifier;SelfContained;PublishSingleFile" />
+    <ProjectReference Include="../../tools/OctoDesk.Pack/OctoDesk.Pack.csproj" ReferenceOutputAssembly="false" Private="false" GlobalPropertiesToRemove="RuntimeIdentifier;SelfContained;PublishSingleFile" />
+    <EmbeddedResource Include="$(IntermediateOutputPath)default-app/default-apps.json" LogicalName="default.catalog" />
+    <EmbeddedResource Include="$(IntermediateOutputPath)default-app/default-apps.sig" LogicalName="default.catalog.signature" />
+    <EmbeddedResource Include="$(IntermediateOutputPath)default-app/publisher.spki" LogicalName="default.publisher" />
+    <EmbeddedResource Include="$(IntermediateOutputPath)default-app/ImageViewer-1.1.0.octoapp" LogicalName="default.octoapp" />
+  </ItemGroup>
+  <Target Name="PackDefaultApp" BeforeTargets="PrepareResources" DependsOnTargets="ResolveProjectReferences">
+    <Exec Command="dotnet &quot;../../tools/OctoDesk.Pack/bin/$(Configuration)/net10.0/OctoDesk.Pack.dll&quot; &quot;../../apps/OctoDesk.Apps.ImageViewer&quot; $(Configuration) &quot;$(IntermediateOutputPath)default-app&quot;" />
+  </Target>
 </Project>

@@ -7,6 +7,7 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="Avalonia.Headless.XUnit" />
     <PackageReference Include="xunit" />
     <PackageReference Include="xunit.runner.visualstudio" PrivateAssets="all" />
   </ItemGroup>
@@ -16,5 +17,8 @@
     <ProjectReference Include="..\..\src\OctoDesk.Infrastructure\OctoDesk.Infrastructure.csproj" />
     <ProjectReference Include="..\..\src\OctoDesk.Desktop\OctoDesk.Desktop.csproj" />
     <ProjectReference Include="..\..\src\OctoDesk.Modules\OctoDesk.Modules.csproj" />
+    <ProjectReference Include="..\..\src\OctoDesk.App\OctoDesk.App.csproj" />
+    <ProjectReference Include="..\..\apps\OctoDesk.Apps.ImageViewer\OctoDesk.Apps.ImageViewer.csproj" />
   </ItemGroup>
+  <ItemGroup><EmbeddedResource Include="Fixtures/viewer-icon.heic" LogicalName="viewer-icon.heic" /></ItemGroup>
 </Project>

@@ -1798,6 +1798,71 @@ public sealed partial class SshNetSessionManager : ISshSessionManager, IDisposab
 
     private sealed record UploadFilePlan(string LocalPath, string RemotePath, string DisplayName, long Length);
 
+    public async Task<(long Length, DateTime ModifiedUtc)> StatRegularFileAsync(Guid sessionId, string path, CancellationToken token)
+    {
+        if (!_sessions.TryGetValue(sessionId, out var session) || session.SftpClient is not { IsConnected: true } client)
+            throw new IOException("远端 SFTP 会话已断开。");
+        await session.SftpLock.WaitAsync(token).ConfigureAwait(false);
+        try
+        {
+            return await Task.Run(() =>
+            {
+                var attributes = client.GetAttributes(path);
+                if (!attributes.IsRegularFile) throw new IOException("仅支持查看普通文件。");
+                return (attributes.Size, attributes.LastWriteTimeUtc);
+            }, token).ConfigureAwait(false);
+        }
+        finally { session.SftpLock.Release(); }
+    }
+
+    public async Task<Stream> ReadRegularFileAsync(Guid sessionId, string path, long maximumBytes, CancellationToken token)
+    {
+        if (!_sessions.TryGetValue(sessionId, out var session) || session.SftpClient is not { IsConnected: true } client)
+            throw new IOException("远端 SFTP 会话已断开。");
+        await session.SftpLock.WaitAsync(token).ConfigureAwait(false);
+        try
+        {
+            return await Task.Run<Stream>(async () =>
+            {
+                var before = client.GetAttributes(path);
+                if (!before.IsRegularFile || before.Size < 0 || before.Size > Math.Min(maximumBytes, 256L << 20))
+                    throw new IOException("仅支持读取 256 MiB 以内的普通文件。");
+                using var input = client.OpenRead(path);
+                Stream output;
+                if (before.Size <= 10L << 20) output = new MemoryStream((int)before.Size);
+                else
+                {
+                    var options = new FileStreamOptions
+                    {
+                        Mode = FileMode.CreateNew, Access = FileAccess.ReadWrite, Share = FileShare.None,
+                        Options = FileOptions.Asynchronous | FileOptions.DeleteOnClose
+                    };
+                    if (!OperatingSystem.IsWindows()) options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+                    output = new FileStream(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".partial"), options);
+                }
+                try
+                {
+                    var buffer = new byte[65536];
+                    long remaining = before.Size;
+                    while (remaining > 0)
+                    {
+                        var count = await input.ReadAsync(buffer.AsMemory(0, (int)Math.Min(buffer.Length, remaining)), token);
+                        if (count == 0) throw new EndOfStreamException("文件在读取期间被截断。");
+                        await output.WriteAsync(buffer.AsMemory(0, count), token);
+                        remaining -= count;
+                    }
+                    var after = client.GetAttributes(path);
+                    if (input.ReadByte() != -1 || before.Size != after.Size || before.LastWriteTimeUtc != after.LastWriteTimeUtc)
+                        throw new IOException("文件在读取期间发生变化，请重新加载。");
+                    output.Position = 0;
+                    return output;
+                }
+                catch { await output.DisposeAsync(); throw; }
+            }, token).ConfigureAwait(false);
+        }
+        finally { session.SftpLock.Release(); }
+    }
+
     public async Task<OperationResult<int>> DownloadRemotePathAsync(
         Guid sessionId,
         Guid taskId,

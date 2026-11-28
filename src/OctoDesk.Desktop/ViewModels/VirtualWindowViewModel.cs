@@ -32,6 +32,12 @@ public sealed partial class VirtualWindowViewModel : ObservableObject
         Breadcrumbs = [];
     }
 
+    public System.Windows.Input.ICommand? RestoreApplicationCommand { get; set; }
+    public System.Windows.Input.ICommand? OpenSourceEntryCommand { get; set; }
+    public OctoDesk.Applications.Abstractions.IAppInstance? ApplicationInstance { get; set; }
+    public Avalonia.Controls.Control? ApplicationView { get; set; }
+    public bool IsApplication => Kind == VirtualWindowKind.Application;
+
     public string WindowKey { get; }
     public VirtualWindowKind Kind { get; }
 

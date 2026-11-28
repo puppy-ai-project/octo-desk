@@ -285,6 +285,7 @@
                   </Border>
 
                   <Grid Grid.Row="1">
+                    <ContentControl IsVisible="{Binding IsApplication}" Content="{Binding ApplicationView}" />
                     <modules:FileManagerView IsVisible="{Binding IsFileManager}"
                                              Files="{Binding Files}"
                                              SelectedFile="{Binding SelectedFile, Mode=TwoWay}"
@@ -303,7 +304,7 @@
                                              CanGoForward="{Binding CanGoForward}"
                                              RefreshCommand="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).RefreshCurrentDirectoryCommand}"
                                              NewWindowCommand="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).NewFileManagerWindowCommand}"
-                                             OpenEntryCommand="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).OpenFileEntryCommand}"
+                                             OpenEntryCommand="{Binding OpenSourceEntryCommand}"
                                              UploadLocalPathsCommand="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).UploadLocalPathsCommand}"
                                              DownloadRemoteEntryCommand="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).DownloadRemoteEntryCommand}"
                                              DownloadToDestinationHandler="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).DownloadToDestinationHandler}"
@@ -961,6 +962,33 @@
               </ExperimentalAcrylicBorder.Material>
             </ExperimentalAcrylicBorder>
             <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center" Margin="12,0">
+              <Button Classes="dock-item" Background="{DynamicResource PrimaryButtonBrush}"
+                      Command="{Binding LaunchViewerCommand}" IsVisible="{Binding DefaultAppInstalled}" ToolTip.Tip="{Binding DefaultAppName}">
+                <Viewbox Width="22" Height="22">
+                  <Path Data="{DynamicResource IconFileImage}" Stroke="White" StrokeThickness="1.8" />
+                </Viewbox>
+              </Button>
+              <Button Classes="dock-item" ToolTip.Tip="应用管理与运行窗口" Background="{DynamicResource SurfaceBrush}">
+                <Viewbox Width="20" Height="20"><Path Data="{DynamicResource IconViewGrid}" Stroke="{DynamicResource TextBrush}" StrokeThickness="1.8" /></Viewbox>
+                <Button.Flyout>
+                  <Flyout>
+                    <StackPanel Spacing="8" MinWidth="190">
+                      <TextBlock Text="应用程序" FontWeight="SemiBold" />
+                      <TextBlock Text="{Binding DefaultAppName}" IsVisible="{Binding DefaultAppInstalled}" />
+                      <TextBox IsVisible="{Binding DefaultAppInstalled}" Text="{Binding UpdatePackagePath}" Watermark="本地 .octoapp 更新包路径" />
+                      <Button IsVisible="{Binding DefaultAppInstalled}" Content="验证并更新" Command="{Binding UpdateDefaultAppCommand}" />
+                      <Button Content="{Binding ManageDefaultAppLabel}" Command="{Binding ManageDefaultAppCommand}" />
+                      <ItemsControl ItemsSource="{Binding RunningApplicationWindows}">
+                        <ItemsControl.ItemTemplate>
+                          <DataTemplate x:DataType="vm:VirtualWindowViewModel">
+                            <Button Content="{Binding Title}" Command="{Binding RestoreApplicationCommand}" />
+                          </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                      </ItemsControl>
+                    </StackPanel>
+                  </Flyout>
+                </Button.Flyout>
+              </Button>
               <Button Classes="dock-item" Command="{Binding ToggleServerManagerCommand}"
                       Background="#475569"
                       ToolTip.Tip="服务器管理">

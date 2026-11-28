@@ -28,8 +28,10 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
 
     public DesktopShellViewModel(
         ISshSessionManager sshSessionManager,
-        HostManagementService hostManagementService)
+        HostManagementService hostManagementService,
+        OctoDesk.Applications.Runtime.BundledApplication? applications = null)
     {
+        _applications = applications;
         _sshSessionManager = sshSessionManager;
         _hostManagementService = hostManagementService;
 
@@ -407,6 +409,7 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
         {
             ActiveWindows = windows;
             OnPropertyChanged(nameof(ActiveWindows));
+            OnPropertyChanged(nameof(RunningApplicationWindows));
         }
 
         SelectedFile = tab.Files.FirstOrDefault();
@@ -630,7 +633,7 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
             IsMaximized: false,
             IsFocused: true);
 
-        var newWindow = new VirtualWindowViewModel(newWindowModel);
+        var newWindow = CreateWorkspaceWindow(tab, newWindowModel);
         newWindow.RecordPathVisit(targetPath, tab.Name, pushHistory: true);
 
         foreach (var existing in windows)
@@ -1197,14 +1200,20 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
         }
 
         var targetSessionId = targetTab.SessionId;
-        var targetWorkspaceId = targetTab.WorkspaceId;
-        var sourceHostName = targetTab.Name;
         var activeFileWindow = GetActiveFileManagerWindow(targetTab);
         var currentDir = activeFileWindow?.CurrentPath ?? targetTab.CurrentPath;
         var remoteSourcePath = currentDir == "/"
             ? "/" + entry.Name
             : $"{currentDir}/{entry.Name}";
 
+        return await QueueDownloadAsync(targetTab, targetSessionId, remoteSourcePath, entry, localDestinationDirectory, preferredLocalName);
+    }
+
+    private async Task<bool> QueueDownloadAsync(WorkspaceTabViewModel tab, Guid targetSessionId, string remoteSourcePath,
+        RemoteFileEntry entry, string localDestinationDirectory, string? preferredLocalName)
+    {
+        var targetWorkspaceId = tab.WorkspaceId;
+        var sourceHostName = tab.Name;
         var effectiveName = string.IsNullOrWhiteSpace(preferredLocalName) ? entry.Name : preferredLocalName;
         var localTargetPath = Path.Combine(localDestinationDirectory, effectiveName);
 
@@ -1637,6 +1646,7 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
 
         target.IsOpen = true;
         target.IsMinimized = false;
+        if (target.ApplicationInstance != null) _ = target.ApplicationInstance.SetVisualSuspendedAsync(false, CancellationToken.None);
         target.IsFocused = true;
         target.ZIndex = ++_topZIndex;
     }
@@ -1652,6 +1662,7 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
     {
         if (window is null) return;
         window.IsMinimized = true;
+        if (window.ApplicationInstance != null) _ = window.ApplicationInstance.SetVisualSuspendedAsync(true, CancellationToken.None);
         window.IsFocused = false;
     }
 
@@ -1668,6 +1679,11 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
     {
         if (window is null) return;
 
+        if (window.ApplicationInstance is { } instance)
+        {
+            _ = CloseApplicationAsync(window, instance, ActiveWindows);
+            return;
+        }
         if (window.IsSecondaryFileManager)
         {
             ActiveWindows.Remove(window);
@@ -1811,6 +1827,8 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
 
     public void Dispose()
     {
+        foreach (var instance in _windowsByWorkspace.Values.SelectMany(w => w).Select(w => w.ApplicationInstance))
+            if (instance != null) _ = instance.DisposeAsync();
         CancelPendingTestConnection();
         StopMetricsPolling();
         foreach (var kv in _uploadCtsMap)
@@ -2295,7 +2313,7 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
 
         var windows = VirtualWindowFactory
             .CreateDefaultWindows(host)
-            .Select(w => new VirtualWindowViewModel(w));
+            .Select(w => CreateWorkspaceWindow(tabVm, w));
         _windowsByWorkspace[tabVm.WorkspaceId] = new ObservableCollection<VirtualWindowViewModel>(windows);
         return tabVm;
     }

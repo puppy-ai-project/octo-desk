@@ -34,7 +34,8 @@ public enum VirtualWindowKind
     FileManager,
     Terminal,
     SystemMonitor,
-    ServiceManager
+    ServiceManager,
+    Application
 }
 
 /// <summary>
@@ -367,7 +368,7 @@ public sealed record RemoteFileEntry(
         var ext = Path.GetExtension(lower);
         return ext switch
         {
-            ".png" or ".jpg" or ".jpeg" or ".gif" or ".webp" or ".svg" or ".bmp" or ".ico" or ".heic" or ".tiff" or ".avif"
+            ".png" or ".jpg" or ".jpeg" or ".gif" or ".webp" or ".svg" or ".bmp" or ".ico" or ".heif" or ".heic" or ".tiff" or ".avif"
                 => RemoteFileKind.Image,
 
             ".cs" or ".ts" or ".tsx" or ".js" or ".jsx" or ".mjs" or ".cjs" or ".py" or ".go" or ".rs"

@@ -8,11 +8,17 @@ using Xunit;
 
 namespace OctoDesk.UnitTests;
 
-public sealed class DesktopShellTests
+public sealed partial class DesktopShellTests
 {
     private sealed class StubSshSessionManager : ISshSessionManager
     {
         public bool IsRealBackendAvailable => true;
+        public byte[] FileContents { get; set; } = Convert.FromBase64String("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7");
+
+        public Task<(long, DateTime)> StatRegularFileAsync(Guid sessionId, string path, CancellationToken ct)
+            => Task.FromResult(((long)FileContents.Length, DateTime.UnixEpoch));
+        public Task<Stream> ReadRegularFileAsync(Guid sessionId, string path, long maximumBytes, CancellationToken ct)
+            => Task.FromResult<Stream>(new MemoryStream(FileContents, false));
 
         public Task<OperationResult<SessionConnectResult>> ConnectHostAsync(
             HostProfile host,

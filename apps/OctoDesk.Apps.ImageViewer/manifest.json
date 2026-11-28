@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "id": "com.withqq.octodesk.imageviewer",
+  "name": "图片查看器",
+  "version": "1.1.0",
+  "publisher": "withqq",
+  "entry": {"type":"dotnet-assembly","assembly":"lib/ImageViewer.dll","class":"ImageViewer.Application"},
+  "sdkRange": ">=1.0.0 <2.0.0",
+  "hostRange": ">=1.0.0 <2.0.0",
+  "platforms": ["win-x64","osx-x64","osx-arm64"],
+  "permissions": ["filesystem.read","filesystem.download"],
+  "fileAssociations": [".jpg",".jpeg",".png",".bmp",".webp",".gif",".heic",".heif"],
+  "supportsMultipleInstances": true,
+  "icon": "icon.png"
+}

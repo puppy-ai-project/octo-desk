@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Data.Sqlite" />
+    <ProjectReference Include="../OctoDesk.Applications.Abstractions/OctoDesk.Applications.Abstractions.csproj" />
+    <ProjectReference Include="../OctoDesk.PackageManager/OctoDesk.PackageManager.csproj" />
+  </ItemGroup>
+</Project>

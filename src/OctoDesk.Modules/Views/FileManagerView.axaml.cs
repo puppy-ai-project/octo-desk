@@ -367,17 +367,6 @@ public partial class FileManagerView : UserControl
         }
     }
 
-    private void OnFileDoubleTapped(object? sender, TappedEventArgs e)
-    {
-        CancelPendingClickRename();
-        if (_renamingEntry is not null) return;
-
-        if (SelectedFile is not null && OpenEntryCommand?.CanExecute(SelectedFile) == true)
-        {
-            OpenEntryCommand.Execute(SelectedFile);
-        }
-    }
-
     private void OnFileListKeyDown(object? sender, KeyEventArgs e)
     {
         if (_renamingEntry is not null) return;
@@ -612,6 +601,9 @@ public partial class FileManagerView : UserControl
                 var selectedCount = _selectedEntries.Count;
                 var isMultiSelect = selectedCount > 1;
 
+                if (OpenAssociatedMenuItem is not null)
+                    OpenAssociatedMenuItem.IsVisible = !isMultiSelect && !entry.IsDirectory && OpenEntryCommand?.CanExecute(entry) == true;
+
                 if (RenameItemMenuItem is not null)
                 {
                     RenameItemMenuItem.IsVisible = !isMultiSelect;
@@ -663,6 +655,12 @@ public partial class FileManagerView : UserControl
         {
             DeleteEntryCommand.Execute(SelectedFile);
         }
+    }
+
+    private void OnOpenAssociatedClick(object? sender, RoutedEventArgs e)
+    {
+        if (SelectedFile is { } file && OpenEntryCommand?.CanExecute(file) == true)
+            OpenEntryCommand.Execute(file);
     }
 
     private void OnCompressSelectedContextClick(object? sender, RoutedEventArgs e)
@@ -1097,10 +1095,19 @@ public partial class FileManagerView : UserControl
             return;
         }
 
+        var listBoxItem = e.Source as ListBoxItem ?? (e.Source as Visual)?.FindAncestorOfType<ListBoxItem>();
         if (e.ClickCount >= 2)
         {
             CancelPendingClickRename();
             ResetMarqueeState(null);
+            _dragCandidateEntry = null;
+            _pendingSingleSelectOnRelease = null;
+            if (e.ClickCount == 2 && e.KeyModifiers == KeyModifiers.None &&
+                listBoxItem?.DataContext is RemoteFileEntry hit && OpenEntryCommand?.CanExecute(hit) == true)
+            {
+                e.Handled = true;
+                OpenEntryCommand.Execute(hit);
+            }
             return;
         }
 
@@ -1108,7 +1115,6 @@ public partial class FileManagerView : UserControl
         var isShift = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
         var activeListBox = GetActiveListBox();
 
-        var listBoxItem = (e.Source as Visual)?.FindAncestorOfType<ListBoxItem>();
         if (listBoxItem?.DataContext is RemoteFileEntry entry)
         {
             ResetMarqueeState(null);

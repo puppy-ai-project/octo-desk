@@ -179,15 +179,6 @@
         "resolved": "9.0.3",
         "contentHash": "TfaHPSe39NyL2wxkisRxXK7xvHGZYBZ+dy3r+mqGvnxKgAPdHkMu3QMQZI4pquP6W5FIQBqs8FJpWV8ffCgDqQ=="
       },
-      "SkiaSharp": {
-        "type": "Transitive",
-        "resolved": "2.88.9",
-        "contentHash": "3MD5VHjXXieSHCleRLuaTXmL2pD0mB7CcOB1x2kA1I4bhptf4e3R27iM93264ZYuAq6mkUyX5XbcxnZvMJYc1Q==",
-        "dependencies": {
-          "SkiaSharp.NativeAssets.Win32": "2.88.9",
-          "SkiaSharp.NativeAssets.macOS": "2.88.9"
-        }
-      },
       "SkiaSharp.NativeAssets.Linux": {
         "type": "Transitive",
         "resolved": "2.88.9",
@@ -249,6 +240,20 @@
           "OctoDesk.Core": "[1.0.0, )"
         }
       },
+      "octodesk.applications.abstractions": {
+        "type": "Project",
+        "dependencies": {
+          "Avalonia": "[11.2.6, )"
+        }
+      },
+      "octodesk.applications.runtime": {
+        "type": "Project",
+        "dependencies": {
+          "Microsoft.Data.Sqlite": "[9.0.3, )",
+          "OctoDesk.Applications.Abstractions": "[1.0.0, )",
+          "OctoDesk.PackageManager": "[1.0.0, )"
+        }
+      },
       "octodesk.core": {
         "type": "Project"
       },
@@ -258,6 +263,7 @@
           "Avalonia": "[11.2.6, )",
           "CommunityToolkit.Mvvm": "[8.4.0, )",
           "OctoDesk.Application": "[1.0.0, )",
+          "OctoDesk.Applications.Runtime": "[1.0.0, )",
           "OctoDesk.Core": "[1.0.0, )"
         }
       },
@@ -278,6 +284,9 @@
           "OctoDesk.Core": "[1.0.0, )"
         }
       },
+      "octodesk.packagemanager": {
+        "type": "Project"
+      },
       "octodesk.terminal": {
         "type": "Project",
         "dependencies": {
@@ -296,6 +305,16 @@
           "Microsoft.Data.Sqlite.Core": "9.0.3",
           "SQLitePCLRaw.bundle_e_sqlite3": "2.1.10",
           "SQLitePCLRaw.core": "2.1.10"
+        }
+      },
+      "SkiaSharp": {
+        "type": "CentralTransitive",
+        "requested": "[2.88.9, )",
+        "resolved": "2.88.9",
+        "contentHash": "3MD5VHjXXieSHCleRLuaTXmL2pD0mB7CcOB1x2kA1I4bhptf4e3R27iM93264ZYuAq6mkUyX5XbcxnZvMJYc1Q==",
+        "dependencies": {
+          "SkiaSharp.NativeAssets.Win32": "2.88.9",
+          "SkiaSharp.NativeAssets.macOS": "2.88.9"
         }
       },
       "SSH.NET": {

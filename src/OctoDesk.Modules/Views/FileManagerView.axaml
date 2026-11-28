@@ -6,6 +6,7 @@
              x:DataType="views:FileManagerView">
   <UserControl.Resources>
     <ContextMenu x:Key="ItemContextMenu">
+      <MenuItem x:Name="OpenAssociatedMenuItem" Header="使用默认应用打开" Click="OnOpenAssociatedClick" />
       <MenuItem x:Name="RenameItemMenuItem" Header="重命名" InputGesture="Enter" Click="OnRenameSelectedContextClick" />
       <MenuItem Header="复制路径" Click="OnCopySelectedPathContextClick" />
       <MenuItem x:Name="CompressItemMenuItem" Header="压缩" Click="OnCompressSelectedContextClick" />
@@ -359,7 +360,6 @@
                    Classes="file-list"
                    SelectionMode="Multiple"
                    SelectionChanged="OnListBoxSelectionChanged"
-                   DoubleTapped="OnFileDoubleTapped"
                    KeyDown="OnFileListKeyDown"
                    ContextRequested="OnFileAreaContextRequested"
                    ItemsSource="{Binding DisplayFiles, RelativeSource={RelativeSource AncestorType=views:FileManagerView}}">
@@ -528,7 +528,6 @@
                  Grid.Row="1"
                  SelectionMode="Multiple"
                  SelectionChanged="OnListBoxSelectionChanged"
-                 DoubleTapped="OnFileDoubleTapped"
                  KeyDown="OnFileListKeyDown"
                  ContextRequested="OnFileAreaContextRequested"
                  IsVisible="{Binding IsGridView, RelativeSource={RelativeSource AncestorType=views:FileManagerView}}"

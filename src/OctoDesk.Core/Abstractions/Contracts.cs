@@ -7,6 +7,12 @@ namespace OctoDesk.Core.Abstractions;
 /// </summary>
 public interface ISshSessionManager
 {
+    Task<(long Length, DateTime ModifiedUtc)> StatRegularFileAsync(Guid sessionId, string path, CancellationToken token)
+        => throw new NotSupportedException("当前后端不支持读取元数据。");
+
+    Task<Stream> ReadRegularFileAsync(Guid sessionId, string path, long maximumBytes, CancellationToken token)
+        => throw new NotSupportedException("当前后端不支持读取文件。");
+
     bool IsRealBackendAvailable { get; }
 
     Task<OperationResult<SessionConnectResult>> ConnectHostAsync(
