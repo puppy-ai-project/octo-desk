@@ -289,9 +289,21 @@ public sealed class NativeTerminalLauncherService
 
     private static (string FileName, string[] Args, string Label) BuildCustomMacOsCommand(string custom, string scriptPath)
     {
+        var name = Path.GetFileNameWithoutExtension(custom);
         if (custom.EndsWith(".app", StringComparison.OrdinalIgnoreCase) || !custom.Contains('/'))
         {
-            return ("/usr/bin/open", ["-a", custom, scriptPath], custom);
+            if (name.Equals("Ghostty", StringComparison.OrdinalIgnoreCase) ||
+                name.Equals("Alacritty", StringComparison.OrdinalIgnoreCase))
+            {
+                return ("/usr/bin/open", ["-a", custom, "--args", "-e", scriptPath], name);
+            }
+
+            if (name.Equals("kitty", StringComparison.OrdinalIgnoreCase))
+            {
+                return ("/usr/bin/open", ["-a", custom, "--args", scriptPath], name);
+            }
+
+            return ("/usr/bin/open", ["-a", custom, scriptPath], name);
         }
 
         return (custom, ["-e", scriptPath], Path.GetFileName(custom));

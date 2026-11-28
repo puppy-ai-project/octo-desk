@@ -1309,20 +1309,24 @@
                                        TextWrapping="Wrap" />
                           </StackPanel>
 
-                          <ComboBox ItemsSource="{Binding AvailableTerminalOptions}"
-                                    SelectedItem="{Binding SelectedTerminalOption, Mode=TwoWay}"
-                                    HorizontalAlignment="Stretch">
-                            <ComboBox.ItemTemplate>
-                              <DataTemplate x:DataType="services:TerminalOption">
-                                <TextBlock Text="{Binding DisplayName}" />
-                              </DataTemplate>
-                            </ComboBox.ItemTemplate>
-                          </ComboBox>
-
-                          <TextBox Classes="mac-input"
-                                   IsVisible="{Binding IsCustomTerminalSelected}"
-                                   Text="{Binding CustomTerminalPath, Mode=TwoWay}"
-                                   Watermark="{Binding CustomTerminalHint}" />
+                          <Grid ColumnDefinitions="*,8,Auto,Auto">
+                            <TextBox Grid.Column="0"
+                                     Classes="mac-input"
+                                     Text="{Binding CustomTerminalPath, Mode=TwoWay}"
+                                     Watermark="{Binding DefaultTerminalWatermark}" />
+                            <Button Grid.Column="2"
+                                    Content="选择终端..."
+                                    Height="32"
+                                    Padding="12,0"
+                                    Command="{Binding BrowseCustomTerminalCommand}" />
+                            <Button Grid.Column="3"
+                                    Content="恢复默认"
+                                    Height="32"
+                                    Padding="12,0"
+                                    Margin="8,0,0,0"
+                                    IsVisible="{Binding HasCustomTerminal}"
+                                    Command="{Binding ResetDefaultTerminalCommand}" />
+                          </Grid>
                         </StackPanel>
                       </Border>
 
@@ -1525,6 +1529,12 @@
                             Padding="10,12">
                       <StackPanel Spacing="3">
                         <TextBlock Text="常用位置" FontSize="11" Foreground="{DynamicResource MutedBrush}" Margin="8,0,0,6" />
+                        <Button Classes="sidebar-nav" Command="{Binding NavigateLocalFilePickerCommand}" CommandParameter="applications">
+                          <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Viewbox Width="14" Height="14"><Path Data="{DynamicResource IconTerminal}" Stroke="{DynamicResource AccentBrush}" StrokeThickness="1.8" StrokeLineCap="Round" StrokeJoin="Round" /></Viewbox>
+                            <TextBlock Text="{Binding ApplicationsShortcutLabel}" VerticalAlignment="Center" />
+                          </StackPanel>
+                        </Button>
                         <Button Classes="sidebar-nav" Command="{Binding NavigateLocalFilePickerCommand}" CommandParameter="downloads">
                           <StackPanel Orientation="Horizontal" Spacing="8">
                             <Viewbox Width="14" Height="14"><Path Data="{DynamicResource IconExport}" Stroke="{DynamicResource AccentBrush}" StrokeThickness="1.8" StrokeLineCap="Round" StrokeJoin="Round" /></Viewbox>

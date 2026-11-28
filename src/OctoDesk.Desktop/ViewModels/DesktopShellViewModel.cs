@@ -132,33 +132,23 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
     [ObservableProperty]
     private string _importPreferencesPath = string.Empty;
 
-    public IReadOnlyList<TerminalOption> AvailableTerminalOptions { get; } = NativeTerminalLauncherService.GetAvailableTerminals();
-
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(SelectedTerminalOption))]
-    [NotifyPropertyChangedFor(nameof(IsCustomTerminalSelected))]
+    [NotifyPropertyChangedFor(nameof(HasCustomTerminal))]
     private string _preferredTerminalId = NativeTerminalLauncherService.SystemDefaultId;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasCustomTerminal))]
     private string _customTerminalPath = string.Empty;
 
-    public bool IsCustomTerminalSelected =>
-        string.Equals(PreferredTerminalId, NativeTerminalLauncherService.CustomTerminalId, StringComparison.Ordinal);
+    public bool HasCustomTerminal => !string.IsNullOrWhiteSpace(CustomTerminalPath);
 
-    public string CustomTerminalHint => OperatingSystem.IsMacOS()
-        ? "例如：iTerm 或 /Applications/WezTerm.app"
-        : "例如：C:\\Program Files\\WezTerm\\wezterm.exe";
+    public string DefaultTerminalWatermark => OperatingSystem.IsMacOS()
+        ? "系统默认（macOS 终端 / Terminal.app）"
+        : OperatingSystem.IsWindows()
+            ? "系统默认（Windows Terminal / PowerShell）"
+            : "系统默认终端";
 
-    public TerminalOption SelectedTerminalOption
-    {
-        get => AvailableTerminalOptions.FirstOrDefault(o => string.Equals(o.Id, PreferredTerminalId, StringComparison.Ordinal))
-               ?? AvailableTerminalOptions[0];
-        set
-        {
-            if (value is null || string.Equals(PreferredTerminalId, value.Id, StringComparison.Ordinal)) return;
-            PreferredTerminalId = value.Id;
-        }
-    }
+    public string ApplicationsShortcutLabel => OperatingSystem.IsMacOS() ? "应用程序" : "程序目录";
 
     partial void OnPreferredTerminalIdChanged(string value)
     {
@@ -167,7 +157,19 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
 
     partial void OnCustomTerminalPathChanged(string value)
     {
-        if (!_isLoadingPreferences) SaveLocalPreferences();
+        if (_isLoadingPreferences) return;
+        PreferredTerminalId = string.IsNullOrWhiteSpace(value)
+            ? NativeTerminalLauncherService.SystemDefaultId
+            : NativeTerminalLauncherService.CustomTerminalId;
+        SaveLocalPreferences();
+    }
+
+    [RelayCommand]
+    public void ResetDefaultTerminal()
+    {
+        CustomTerminalPath = string.Empty;
+        PreferredTerminalId = NativeTerminalLauncherService.SystemDefaultId;
+        PreferencesFeedback = "已恢复使用系统默认终端。";
     }
 
     private bool _isLoadingPreferences;
@@ -258,7 +260,16 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
         ToggleTheme();
     }
 
-    // ===== 应用内自定义本地文件/保存路径选择器（供偏好设置导出与导入复用） =====
+    // ===== 应用内自定义本地文件/保存路径选择器（供偏好设置导出、导入与选择终端复用） =====
+    private enum LocalFilePickerMode
+    {
+        ExportPreferences,
+        ImportPreferences,
+        SelectTerminal
+    }
+
+    private LocalFilePickerMode _localFilePickerMode = LocalFilePickerMode.ExportPreferences;
+
     [ObservableProperty]
     private bool _isLocalFilePickerOpen;
 
@@ -283,7 +294,13 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
 
     public ObservableCollection<LocalFsItem> LocalFilePickerEntries { get; } = new();
 
-    public string LocalFilePickerConfirmText => IsLocalFilePickerSaveMode ? "保存到此处" : "选择并导入";
+    public string LocalFilePickerConfirmText => _localFilePickerMode switch
+    {
+        LocalFilePickerMode.ExportPreferences => "保存到此处",
+        LocalFilePickerMode.ImportPreferences => "选择并导入",
+        LocalFilePickerMode.SelectTerminal => "选择此终端",
+        _ => "确定"
+    };
 
     partial void OnSelectedLocalFilePickerEntryChanged(LocalFsItem? value)
     {
@@ -296,7 +313,9 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
     [RelayCommand]
     public void ExportPreferences()
     {
+        _localFilePickerMode = LocalFilePickerMode.ExportPreferences;
         IsLocalFilePickerSaveMode = true;
+        OnPropertyChanged(nameof(LocalFilePickerConfirmText));
         LocalFilePickerTitle = "导出偏好设置 — 选择保存位置";
         LocalFilePickerFileName = $"octodesk-preferences-{DateTime.Now:yyyyMMdd-HHmmss}.json";
         LocalFilePickerError = null;
@@ -307,11 +326,28 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
     [RelayCommand]
     public void BrowseImportPreferencesFile()
     {
+        _localFilePickerMode = LocalFilePickerMode.ImportPreferences;
         IsLocalFilePickerSaveMode = false;
+        OnPropertyChanged(nameof(LocalFilePickerConfirmText));
         LocalFilePickerTitle = "导入偏好设置 — 选择 JSON 文件";
         LocalFilePickerFileName = string.Empty;
         LocalFilePickerError = null;
         NavigateLocalFilePicker(GetDefaultLocalPickerDirectory());
+        IsLocalFilePickerOpen = true;
+    }
+
+    [RelayCommand]
+    public void BrowseCustomTerminal()
+    {
+        _localFilePickerMode = LocalFilePickerMode.SelectTerminal;
+        IsLocalFilePickerSaveMode = false;
+        OnPropertyChanged(nameof(LocalFilePickerConfirmText));
+        LocalFilePickerTitle = OperatingSystem.IsMacOS()
+            ? "选择宿主机终端应用 (.app 或可执行文件)"
+            : "选择宿主机终端程序 (.exe)";
+        LocalFilePickerFileName = string.Empty;
+        LocalFilePickerError = null;
+        NavigateLocalFilePicker("applications");
         IsLocalFilePickerOpen = true;
     }
 
@@ -329,6 +365,9 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
         var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         string resolved = target switch
         {
+            "applications" => OperatingSystem.IsMacOS()
+                ? "/Applications"
+                : Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
             "home" => home,
             "desktop" => Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
             "documents" => Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
@@ -348,17 +387,43 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
             var dirInfo = new DirectoryInfo(resolved);
             var items = new List<LocalFsItem>();
 
-            foreach (var sub in dirInfo.EnumerateDirectories().OrderBy(d => d.Name, StringComparer.OrdinalIgnoreCase))
+            if (_localFilePickerMode == LocalFilePickerMode.SelectTerminal)
             {
-                if (sub.Name.StartsWith('.')) continue;
-                items.Add(new LocalFsItem(sub.Name, sub.FullName, true, "文件夹"));
-            }
+                foreach (var sub in dirInfo.EnumerateDirectories().OrderBy(d => d.Name, StringComparer.OrdinalIgnoreCase))
+                {
+                    if (sub.Name.StartsWith('.')) continue;
+                    // macOS 的 .app 包本质是目录，在终端选择模式下作为可直接选中的应用程序展示
+                    if (OperatingSystem.IsMacOS() && sub.Name.EndsWith(".app", StringComparison.OrdinalIgnoreCase))
+                    {
+                        items.Add(new LocalFsItem(sub.Name, sub.FullName, false, "应用程序"));
+                    }
+                    else
+                    {
+                        items.Add(new LocalFsItem(sub.Name, sub.FullName, true, "文件夹"));
+                    }
+                }
 
-            foreach (var file in dirInfo.EnumerateFiles("*.json").OrderBy(f => f.Name, StringComparer.OrdinalIgnoreCase))
+                var pattern = OperatingSystem.IsWindows() ? "*.exe" : "*";
+                foreach (var file in dirInfo.EnumerateFiles(pattern).OrderBy(f => f.Name, StringComparer.OrdinalIgnoreCase))
+                {
+                    if (file.Name.StartsWith('.')) continue;
+                    items.Add(new LocalFsItem(file.Name, file.FullName, false, "可执行文件"));
+                }
+            }
+            else
             {
-                if (file.Name.StartsWith('.')) continue;
-                var sizeText = file.Length >= 1024 ? $"{file.Length / 1024.0:F1} KB" : $"{file.Length} B";
-                items.Add(new LocalFsItem(file.Name, file.FullName, false, sizeText));
+                foreach (var sub in dirInfo.EnumerateDirectories().OrderBy(d => d.Name, StringComparer.OrdinalIgnoreCase))
+                {
+                    if (sub.Name.StartsWith('.')) continue;
+                    items.Add(new LocalFsItem(sub.Name, sub.FullName, true, "文件夹"));
+                }
+
+                foreach (var file in dirInfo.EnumerateFiles("*.json").OrderBy(f => f.Name, StringComparer.OrdinalIgnoreCase))
+                {
+                    if (file.Name.StartsWith('.')) continue;
+                    var sizeText = file.Length >= 1024 ? $"{file.Length / 1024.0:F1} KB" : $"{file.Length} B";
+                    items.Add(new LocalFsItem(file.Name, file.FullName, false, sizeText));
+                }
             }
 
             LocalFilePickerDirectory = dirInfo.FullName;
@@ -382,7 +447,7 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
         }
 
         LocalFilePickerFileName = item.Name;
-        if (!IsLocalFilePickerSaveMode)
+        if (_localFilePickerMode != LocalFilePickerMode.ExportPreferences)
         {
             ConfirmLocalFilePicker();
         }
@@ -403,7 +468,13 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
 
         if (string.IsNullOrWhiteSpace(fileName))
         {
-            LocalFilePickerError = IsLocalFilePickerSaveMode ? "请输入要保存的文件名。" : "请先选择一个 .json 配置文件。";
+            LocalFilePickerError = _localFilePickerMode switch
+            {
+                LocalFilePickerMode.ExportPreferences => "请输入要保存的文件名。",
+                LocalFilePickerMode.ImportPreferences => "请先选择一个 .json 配置文件。",
+                LocalFilePickerMode.SelectTerminal => "请先选择一个终端应用或可执行文件。",
+                _ => "请先选择目标。"
+            };
             return;
         }
 
@@ -413,14 +484,15 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
             return;
         }
 
-        if (IsLocalFilePickerSaveMode && !fileName.EndsWith(".json", StringComparison.OrdinalIgnoreCase))
+        if (_localFilePickerMode == LocalFilePickerMode.ExportPreferences &&
+            !fileName.EndsWith(".json", StringComparison.OrdinalIgnoreCase))
         {
             fileName += ".json";
         }
 
         var fullPath = Path.Combine(dir, fileName);
 
-        if (IsLocalFilePickerSaveMode)
+        if (_localFilePickerMode == LocalFilePickerMode.ExportPreferences)
         {
             try
             {
@@ -433,6 +505,21 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
             {
                 LocalFilePickerError = $"保存失败：{ex.Message}";
             }
+        }
+        else if (_localFilePickerMode == LocalFilePickerMode.SelectTerminal)
+        {
+            var exists = File.Exists(fullPath) ||
+                         (OperatingSystem.IsMacOS() && Directory.Exists(fullPath) && fullPath.EndsWith(".app", StringComparison.OrdinalIgnoreCase));
+            if (!exists)
+            {
+                LocalFilePickerError = "所选终端应用或可执行文件不存在，请重新选择。";
+                return;
+            }
+
+            CustomTerminalPath = fullPath;
+            PreferredTerminalId = NativeTerminalLauncherService.CustomTerminalId;
+            PreferencesFeedback = $"已设置默认宿主机终端：{fullPath}";
+            IsLocalFilePickerOpen = false;
         }
         else
         {
