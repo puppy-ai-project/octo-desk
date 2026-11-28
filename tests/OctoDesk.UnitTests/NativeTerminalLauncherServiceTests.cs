@@ -57,30 +57,32 @@ public sealed class NativeTerminalLauncherServiceTests
     }
 
     [Fact]
-    public void BuildMacOsLaunchScript_PasswordAuth_SelfDeletesAndUsesExpectWithoutPlainArg()
+    public void BuildMacOsLaunchScripts_PasswordAuth_UsesNativeAskPassWithoutExpectProxy()
     {
         var host = CreateHost(AuthType.Password);
-        var script = NativeTerminalLauncherService.BuildMacOsLaunchScript(host, "P@ss'word$1");
+        var (launcher, askPass) = NativeTerminalLauncherService.BuildMacOsLaunchScripts(
+            host, "P@ss'word$1", "/tmp/askpass-test.sh");
 
-        Assert.Contains("rm -f \"$0\"", script);
-        Assert.Contains("/usr/bin/expect -c", script);
-        Assert.DoesNotContain("-f - <<", script);
-        Assert.Contains("send -- \"$secret\\r\"", script);
-        Assert.Contains("{ubuntu@10.0.0.12}", script);
-        Assert.Contains("{2222}", script);
-        Assert.DoesNotContain("P@ss'word$1", script); // 密码以 Base64 传输到子进程 env，不以明文出现
+        Assert.NotNull(askPass);
+        Assert.Contains("rm -f \"$0\"", launcher);
+        Assert.Contains("SSH_ASKPASS_REQUIRE=force", launcher);
+        Assert.Contains("/usr/bin/ssh", launcher);
+        Assert.DoesNotContain("/usr/bin/expect", launcher);
+        Assert.Contains("rm -f \"$0\"", askPass);
+        Assert.DoesNotContain("P@ss'word$1", askPass);
     }
 
     [Fact]
-    public void BuildMacOsLaunchScript_PrivateKeyWithoutPassphrase_ExecsSshDirectly()
+    public void BuildMacOsLaunchScripts_PrivateKeyWithoutPassphrase_ExecsSshDirectly()
     {
         var host = CreateHost(AuthType.PrivateKey, "~/.ssh/id_ed25519");
-        var script = NativeTerminalLauncherService.BuildMacOsLaunchScript(host, null);
+        var (launcher, askPass) = NativeTerminalLauncherService.BuildMacOsLaunchScripts(host, null, null);
 
-        Assert.Contains("rm -f \"$0\"", script);
-        Assert.Contains("exec /usr/bin/ssh", script);
-        Assert.Contains("'-i'", script);
-        Assert.DoesNotContain("/usr/bin/expect", script);
+        Assert.Null(askPass);
+        Assert.Contains("rm -f \"$0\"", launcher);
+        Assert.Contains("exec /usr/bin/ssh", launcher);
+        Assert.Contains("'-i'", launcher);
+        Assert.DoesNotContain("SSH_ASKPASS", launcher);
     }
 
     [Fact]

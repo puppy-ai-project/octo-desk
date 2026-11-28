@@ -112,74 +112,52 @@ public sealed class NativeTerminalLauncherService
     }
 
     /// <summary>
-    /// 生成 macOS 一次性自删除 .command 启动脚本（0600 权限，首行 rm -f "$0" 自清理）。
+    /// 生成 macOS 一次性自删除 .command 启动脚本与可选的原生 SSH_ASKPASS 辅助脚本（0700 权限）。
+    /// 直接运行 /usr/bin/ssh（不经过 expect PTY 代理），100% 保留用户终端描述文件、.zshrc 及 4 字节 UTF-8 Emoji/Nerd Font 显示。
     /// </summary>
-    public static string BuildMacOsLaunchScript(HostProfile host, string? secret)
+    public static (string LauncherCommand, string? AskPassScript) BuildMacOsLaunchScripts(
+        HostProfile host,
+        string? secret,
+        string? askPassScriptPath)
     {
-        var sb = new StringBuilder();
-        sb.AppendLine("#!/bin/zsh");
-        sb.AppendLine("rm -f \"$0\"");
-        sb.AppendLine("clear");
-
         var sshArgs = BuildOpenSshArgList(host);
-        var useExpect = !string.IsNullOrEmpty(secret) &&
-                        (host.AuthType == AuthType.Password || host.AuthType == AuthType.PrivateKey);
-
-        if (useExpect)
+        var sshCmd = new StringBuilder("/usr/bin/ssh");
+        foreach (var arg in sshArgs)
         {
-            var encodedSecret = Convert.ToBase64String(Encoding.UTF8.GetBytes(secret!));
-            var spawnLine = new StringBuilder("spawn /usr/bin/ssh");
-            foreach (var arg in sshArgs)
-            {
-                spawnLine.Append(' ').Append(TclBraceEscape(arg));
-            }
+            sshCmd.Append(' ').Append(ShellQuoteSingle(arg));
+        }
 
-            // 注意：必须用 expect -c 传入脚本，绝不能用 stdin 重定向（<<EOF），否则 interact 会立即读到 EOF 退出
-            var expectScript = new StringBuilder();
-            expectScript.AppendLine("set timeout 25");
-            expectScript.AppendLine("set secret $env(OCTODESK_SSH_SECRET)");
-            expectScript.AppendLine("unset env(OCTODESK_SSH_SECRET)");
-            expectScript.AppendLine("trap {");
-            expectScript.AppendLine("  set rows [stty rows]");
-            expectScript.AppendLine("  set cols [stty cols]");
-            expectScript.AppendLine("  stty rows $rows columns $cols < $spawn_out(slave,name)");
-            expectScript.AppendLine("} WINCH");
-            expectScript.AppendLine(spawnLine.ToString());
-            expectScript.AppendLine("expect {");
-            expectScript.AppendLine("  -re \"(?i)are you sure you want to continue connecting\" { send -- \"yes\\r\"; exp_continue }");
-            expectScript.AppendLine("  -re \"(?i)(password|passphrase).*:\" { send -- \"$secret\\r\"; interact }");
-            expectScript.AppendLine("  eof { exit }");
-            expectScript.AppendLine("  timeout { interact }");
-            expectScript.AppendLine("}");
+        string? askPassContent = null;
+        var launcher = new StringBuilder();
+        launcher.AppendLine("#!/bin/zsh");
+        launcher.AppendLine("rm -f \"$0\"");
+        launcher.AppendLine("clear");
 
-            sb.AppendLine($"export OCTODESK_SSH_SECRET_B64={ShellQuoteSingle(encodedSecret)}");
-            sb.AppendLine("if command -v expect >/dev/null 2>&1; then");
-            sb.AppendLine("  OCTODESK_SSH_SECRET=$(printf '%s' \"$OCTODESK_SSH_SECRET_B64\" | /usr/bin/base64 -d)");
-            sb.AppendLine("  unset OCTODESK_SSH_SECRET_B64");
-            sb.AppendLine("  export OCTODESK_SSH_SECRET");
-            sb.AppendLine($"  /usr/bin/expect -c {ShellQuoteSingle(expectScript.ToString())}");
-            sb.AppendLine("  unset OCTODESK_SSH_SECRET");
-            sb.AppendLine("else");
-            sb.AppendLine("  unset OCTODESK_SSH_SECRET_B64");
-            sb.Append("  exec /usr/bin/ssh");
-            foreach (var arg in sshArgs)
-            {
-                sb.Append(' ').Append(ShellQuoteSingle(arg));
-            }
-            sb.AppendLine();
-            sb.AppendLine("fi");
+        if (!string.IsNullOrEmpty(secret) && !string.IsNullOrWhiteSpace(askPassScriptPath))
+        {
+            var encodedSecret = Convert.ToBase64String(Encoding.UTF8.GetBytes(secret));
+            var askPass = new StringBuilder();
+            askPass.AppendLine("#!/bin/sh");
+            askPass.AppendLine("rm -f \"$0\"");
+            askPass.AppendLine($"printf '%s' {ShellQuoteSingle(encodedSecret)} | /usr/bin/base64 -d");
+            askPass.AppendLine("printf '\\n'");
+            askPassContent = askPass.ToString();
+
+            var quotedAskPass = ShellQuoteSingle(askPassScriptPath);
+            launcher.AppendLine($"export SSH_ASKPASS={quotedAskPass}");
+            launcher.AppendLine("export SSH_ASKPASS_REQUIRE=force");
+            launcher.AppendLine("export DISPLAY=octodesk:0");
+            launcher.AppendLine(sshCmd.ToString());
+            launcher.AppendLine("ssh_rc=$?");
+            launcher.AppendLine($"rm -f {quotedAskPass}");
+            launcher.AppendLine("exit $ssh_rc");
         }
         else
         {
-            sb.Append("exec /usr/bin/ssh");
-            foreach (var arg in sshArgs)
-            {
-                sb.Append(' ').Append(ShellQuoteSingle(arg));
-            }
-            sb.AppendLine();
+            launcher.Append("exec ").AppendLine(sshCmd.ToString());
         }
 
-        return sb.ToString();
+        return (launcher.ToString(), askPassContent);
     }
 
     /// <summary>
@@ -235,8 +213,24 @@ public sealed class NativeTerminalLauncherService
                 "Library", "Caches", "OctoDesk", "term");
             Directory.CreateDirectory(tempDir);
 
-            var scriptPath = Path.Combine(tempDir, $"ssh-{Guid.NewGuid():N}.command");
-            var scriptContent = BuildMacOsLaunchScript(host, secret);
+            var token = Guid.NewGuid().ToString("N");
+            var scriptPath = Path.Combine(tempDir, $"ssh-{token}.command");
+            var askPassPath = !string.IsNullOrEmpty(secret)
+                ? Path.Combine(tempDir, $"askpass-{token}.sh")
+                : null;
+
+            var (scriptContent, askPassContent) = BuildMacOsLaunchScripts(host, secret, askPassPath);
+            if (askPassPath is not null && askPassContent is not null)
+            {
+                File.WriteAllText(askPassPath, askPassContent, new UTF8Encoding(false));
+                if (!OperatingSystem.IsWindows())
+                {
+                    File.SetUnixFileMode(
+                        askPassPath,
+                        UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+                }
+            }
+
             File.WriteAllText(scriptPath, scriptContent, new UTF8Encoding(false));
 
             // 仅当前用户可读可执行（0700），防止同机其他用户读取临时凭据脚本
@@ -263,6 +257,7 @@ public sealed class NativeTerminalLauncherService
             if (process is null)
             {
                 TryDeleteFile(scriptPath);
+                if (askPassPath is not null) TryDeleteFile(askPassPath);
                 return new TerminalLaunchResult(false, $"无法启动终端：{label}");
             }
 
