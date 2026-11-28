@@ -443,21 +443,43 @@ internal sealed class Viewer : IAppInstance
 
     private Border BuildLoadingOverlay()
     {
-        var stack = new StackPanel { Spacing = 6, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-        stack.Children.Add(new TextBlock { Text = "正在加载远程图片…", FontSize = 13, Foreground = Brushes.White, HorizontalAlignment = HorizontalAlignment.Center });
+        var title = new TextBlock { Text = "正在加载图片…", FontSize = 12.5, FontWeight = FontWeight.Medium, HorizontalAlignment = HorizontalAlignment.Center };
+        title.Bind(TextBlock.ForegroundProperty, title.GetResourceObservable("TextBrush"));
+        _loadingSubtext.Bind(TextBlock.ForegroundProperty, _loadingSubtext.GetResourceObservable("MutedBrush"));
+
+        var stack = new StackPanel { Spacing = 4, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        stack.Children.Add(title);
         stack.Children.Add(_loadingSubtext);
+
+        var card = new Border
+        {
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            CornerRadius = new CornerRadius(10),
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(18, 12),
+            Child = stack
+        };
+        card.Bind(Border.BackgroundProperty, card.GetResourceObservable("SurfaceBrush"));
+        card.Bind(Border.BorderBrushProperty, card.GetResourceObservable("BorderBrushToken"));
+
         return new Border
         {
             IsVisible = false,
-            Background = new SolidColorBrush(Color.Parse("#A6171B24")),
-            Child = stack
+            Background = Brushes.Transparent,
+            IsHitTestVisible = false,
+            Child = card
         };
     }
 
     private Border BuildErrorOverlay()
     {
-        var stack = new StackPanel { Spacing = 10, MaxWidth = 440, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-        stack.Children.Add(new TextBlock { Text = "无法显示图片", FontSize = 15, FontWeight = FontWeight.SemiBold, Foreground = new SolidColorBrush(Color.Parse("#FF8995")), HorizontalAlignment = HorizontalAlignment.Center });
+        var title = new TextBlock { Text = "无法显示图片", FontSize = 14, FontWeight = FontWeight.SemiBold, HorizontalAlignment = HorizontalAlignment.Center };
+        title.Bind(TextBlock.ForegroundProperty, title.GetResourceObservable("DangerTextBrush"));
+        _errorText.Bind(TextBlock.ForegroundProperty, _errorText.GetResourceObservable("TextBrush"));
+
+        var stack = new StackPanel { Spacing = 10, MaxWidth = 420, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        stack.Children.Add(title);
         stack.Children.Add(_errorText);
         var retry = new Button
         {
@@ -473,12 +495,25 @@ internal sealed class Viewer : IAppInstance
         };
         retry.Click += (_, _) => _ = LoadAsync(refresh: true);
         stack.Children.Add(retry);
+
+        var card = new Border
+        {
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            CornerRadius = new CornerRadius(12),
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(24, 18),
+            Child = stack
+        };
+        card.Bind(Border.BackgroundProperty, card.GetResourceObservable("SurfaceBrush"));
+        card.Bind(Border.BorderBrushProperty, card.GetResourceObservable("BorderBrushToken"));
+
         return new Border
         {
             IsVisible = false,
-            Background = new SolidColorBrush(Color.Parse("#E0171B24")),
+            Background = Brushes.Transparent,
             Padding = new Thickness(24),
-            Child = stack
+            Child = card
         };
     }
 

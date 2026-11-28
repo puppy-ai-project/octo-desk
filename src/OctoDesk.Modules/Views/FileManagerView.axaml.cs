@@ -182,6 +182,9 @@ public partial class FileManagerView : UserControl
         FileGridBox.SizeChanged += (_, _) => ScheduleThumbnailScan();
         FileListBox.AddHandler(ScrollViewer.ScrollChangedEvent, OnFileAreaScrollChanged);
         FileGridBox.AddHandler(ScrollViewer.ScrollChangedEvent, OnFileAreaScrollChanged);
+        AddHandler(KeyDownEvent, OnFileListArrowKeyTunnel, RoutingStrategies.Tunnel);
+        AttachedToVisualTree += OnViewAttachedToVisualTree;
+        DetachedFromVisualTree += OnViewDetachedFromVisualTree;
         if (NewWindowShortcutLabel is not null)
         {
             NewWindowShortcutLabel.Text = NewWindowShortcutText;
@@ -399,6 +402,134 @@ public partial class FileManagerView : UserControl
         {
             SettingsChangedCommand.Execute(null);
         }
+    }
+
+    private TopLevel? _hookedTopLevel;
+
+    private void OnViewAttachedToVisualTree(object? sender, VisualTreeAttachmentEventArgs e)
+    {
+        var topLevel = TopLevel.GetTopLevel(this);
+        if (topLevel is not null && !ReferenceEquals(_hookedTopLevel, topLevel))
+        {
+            _hookedTopLevel?.RemoveHandler(KeyDownEvent, OnTopLevelArrowKeyTunnel);
+            _hookedTopLevel = topLevel;
+            _hookedTopLevel.AddHandler(KeyDownEvent, OnTopLevelArrowKeyTunnel, RoutingStrategies.Tunnel);
+        }
+    }
+
+    private void OnViewDetachedFromVisualTree(object? sender, VisualTreeAttachmentEventArgs e)
+    {
+        if (_hookedTopLevel is not null)
+        {
+            _hookedTopLevel.RemoveHandler(KeyDownEvent, OnTopLevelArrowKeyTunnel);
+            _hookedTopLevel = null;
+        }
+    }
+
+    private void OnTopLevelArrowKeyTunnel(object? sender, KeyEventArgs e)
+    {
+        if (e.Handled || !IsEffectivelyVisible) return;
+        if (_renamingEntry is not null || e.Source is TextBox) return;
+        if (e.Key is not (Key.Left or Key.Right or Key.Up or Key.Down)) return;
+
+        // 仅当本文件管理器所在虚拟窗口处于焦点状态，或焦点位于本视图内部时才响应方向键
+        var isFocusedWindow = DataContext?.GetType().GetProperty("IsFocused")?.GetValue(DataContext) as bool? ?? false;
+        var focusInsideSelf = e.Source is Visual v && (ReferenceEquals(v, this) || v.FindAncestorOfType<FileManagerView>() == this);
+        if (!isFocusedWindow && !focusInsideSelf) return;
+
+        OnFileListArrowKeyTunnel(sender, e);
+    }
+
+    private void OnFileListArrowKeyTunnel(object? sender, KeyEventArgs e)
+    {
+        if (e.Handled || _renamingEntry is not null || e.Source is TextBox) return;
+        if (e.Key is not (Key.Left or Key.Right or Key.Up or Key.Down)) return;
+        if (DisplayFiles.Count == 0) return;
+
+        var activeList = GetActiveListBox();
+        if (activeList is null) return;
+
+        var currentIndex = SelectedFile is not null
+            ? IndexOfDisplayEntry(SelectedFile)
+            : -1;
+
+        int nextIndex;
+        if (currentIndex < 0)
+        {
+            nextIndex = 0;
+        }
+        else if (IsGridView)
+        {
+            var cols = EstimateGridColumns(activeList);
+            nextIndex = e.Key switch
+            {
+                Key.Left => Math.Max(0, currentIndex - 1),
+                Key.Right => Math.Min(DisplayFiles.Count - 1, currentIndex + 1),
+                Key.Up => Math.Max(0, currentIndex - cols),
+                Key.Down => Math.Min(DisplayFiles.Count - 1, currentIndex + cols),
+                _ => currentIndex
+            };
+        }
+        else
+        {
+            nextIndex = e.Key switch
+            {
+                Key.Left or Key.Up => Math.Max(0, currentIndex - 1),
+                Key.Right or Key.Down => Math.Min(DisplayFiles.Count - 1, currentIndex + 1),
+                _ => currentIndex
+            };
+        }
+
+        if (e.KeyModifiers.HasFlag(KeyModifiers.Shift))
+        {
+            var anchor = _selectionAnchorIndex >= 0 && _selectionAnchorIndex < DisplayFiles.Count
+                ? _selectionAnchorIndex
+                : Math.Max(0, currentIndex);
+            _selectionAnchorIndex = anchor;
+            var start = Math.Min(anchor, nextIndex);
+            var end = Math.Max(anchor, nextIndex);
+            var range = Enumerable.Range(start, end - start + 1).ToArray();
+            ApplySelectedIndices(range, nextIndex, scrollIntoView: true);
+        }
+        else
+        {
+            _selectionAnchorIndex = nextIndex;
+            ApplySelectedIndices([nextIndex], nextIndex, scrollIntoView: true);
+        }
+
+        activeList.Focus();
+        e.Handled = true;
+    }
+
+    private int EstimateGridColumns(ListBox gridBox)
+    {
+        // 优先从已渲染的前两项实际几何位置精确推断列数
+        var first = gridBox.ContainerFromIndex(0);
+        if (first is not null && first.Bounds.Width > 10)
+        {
+            var cols = 1;
+            var firstPos = first.TranslatePoint(default, gridBox);
+            if (firstPos.HasValue)
+            {
+                for (var i = 1; i < Math.Min(DisplayFiles.Count, 32); i++)
+                {
+                    var item = gridBox.ContainerFromIndex(i);
+                    var pos = item?.TranslatePoint(default, gridBox);
+                    if (pos.HasValue && Math.Abs(pos.Value.Y - firstPos.Value.Y) < 6)
+                    {
+                        cols++;
+                    }
+                    else
+                    {
+                        break;
+                    }
+                }
+
+                return Math.Max(1, cols);
+            }
+        }
+
+        return Math.Max(1, (int)Math.Floor(Math.Max(1, gridBox.Bounds.Width - 20) / 106.0));
     }
 
     private void OnFileListKeyDown(object? sender, KeyEventArgs e)

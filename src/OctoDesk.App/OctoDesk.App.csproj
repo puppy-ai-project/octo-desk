@@ -29,7 +29,7 @@
     <EmbeddedResource Include="$(IntermediateOutputPath)default-app/default-apps.json" LogicalName="default.catalog" />
     <EmbeddedResource Include="$(IntermediateOutputPath)default-app/default-apps.sig" LogicalName="default.catalog.signature" />
     <EmbeddedResource Include="$(IntermediateOutputPath)default-app/publisher.spki" LogicalName="default.publisher" />
-    <EmbeddedResource Include="$(IntermediateOutputPath)default-app/ImageViewer-1.1.7.octoapp" LogicalName="default.octoapp" />
+    <EmbeddedResource Include="$(IntermediateOutputPath)default-app/ImageViewer-1.1.9.octoapp" LogicalName="default.octoapp" />
   </ItemGroup>
   <Target Name="PackDefaultApp" BeforeTargets="PrepareResources" DependsOnTargets="ResolveProjectReferences">
     <Exec Command="dotnet &quot;../../tools/OctoDesk.Pack/bin/$(Configuration)/net10.0/OctoDesk.Pack.dll&quot; &quot;../../apps/OctoDesk.Apps.ImageViewer&quot; $(Configuration) &quot;$(IntermediateOutputPath)default-app&quot;" />
