@@ -38,7 +38,10 @@ public interface ITextFileContext : IAppInstanceContext
     Task<byte[]> ReadRangeAsync(string path, long offset, int count, CancellationToken token);
     Task SaveAsync(string path, byte[] content, string? originalSha256, DateTime? expectedModifiedUtc, CancellationToken token);
     Task<bool> ConfirmAsync(string message, CancellationToken token);
-    Task<string?> AskPathAsync(string message, string initialPath, CancellationToken token);
+    long MaxExternalEditBytes => 50L << 20;
+    string ExternalEditorDisplayName => "系统默认";
     Task OpenInExternalEditorAsync(string path, CancellationToken token)
         => throw new NotSupportedException("当前宿主不支持外部编辑器。");
+    Task<string> DownloadFileAsync(string path, CancellationToken token)
+        => throw new NotSupportedException("当前宿主不支持下载文件。");
 }

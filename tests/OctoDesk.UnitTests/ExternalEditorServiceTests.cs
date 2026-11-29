@@ -94,6 +94,22 @@ public sealed class ExternalEditorServiceTests
     }
 
     [Fact]
+    public void ResolveShortDisplayName_StripsPathAndExtension()
+    {
+        Assert.Equal("Sublime Text", ExternalEditorRegistryAndLauncher.ResolveShortDisplayName(
+            new ExternalEditorSettings(ExternalEditorRegistryAndLauncher.CustomEditorId, "/Applications/Sublime Text.app/", true, 50),
+            []));
+
+        Assert.Equal("Code", ExternalEditorRegistryAndLauncher.ResolveShortDisplayName(
+            new ExternalEditorSettings(ExternalEditorRegistryAndLauncher.CustomEditorId, @"C:\Users\dev\AppData\Local\Programs\Microsoft VS Code\Code.exe", true, 50),
+            []));
+
+        Assert.Equal("系统默认", ExternalEditorRegistryAndLauncher.ResolveShortDisplayName(
+            new ExternalEditorSettings(ExternalEditorRegistryAndLauncher.SystemDefaultId, "", true, 50),
+            []));
+    }
+
+    [Fact]
     public async Task RestoreRecoverySessions_AndReconnect_ResumesPendingSnapshotUpload()
     {
         var tempRoot = Path.Combine(Path.GetTempPath(), "octodesk-ext-edit-test-" + Guid.NewGuid().ToString("N"));

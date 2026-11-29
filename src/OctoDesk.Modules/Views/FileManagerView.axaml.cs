@@ -110,6 +110,9 @@ public partial class FileManagerView : UserControl
     public static readonly StyledProperty<string> PasteMenuHeaderProperty =
         AvaloniaProperty.Register<FileManagerView, string>(nameof(PasteMenuHeader), "粘贴");
 
+    public static readonly StyledProperty<string> ExternalEditorShortNameProperty =
+        AvaloniaProperty.Register<FileManagerView, string>(nameof(ExternalEditorShortName), "系统默认");
+
     public static readonly StyledProperty<ICommand?> CompressTargetCommandProperty =
         AvaloniaProperty.Register<FileManagerView, ICommand?>(nameof(CompressTargetCommand));
 
@@ -261,6 +264,7 @@ public partial class FileManagerView : UserControl
     public ICommand? PasteEntriesCommand { get => GetValue(PasteEntriesCommandProperty); set => SetValue(PasteEntriesCommandProperty, value); }
     public bool CanPasteEntries { get => GetValue(CanPasteEntriesProperty); set => SetValue(CanPasteEntriesProperty, value); }
     public string PasteMenuHeader { get => GetValue(PasteMenuHeaderProperty); set => SetValue(PasteMenuHeaderProperty, value); }
+    public string ExternalEditorShortName { get => GetValue(ExternalEditorShortNameProperty); set => SetValue(ExternalEditorShortNameProperty, value); }
     public ICommand? CompressTargetCommand { get => GetValue(CompressTargetCommandProperty); set => SetValue(CompressTargetCommandProperty, value); }
     public ICommand? ExtractArchiveCommand { get => GetValue(ExtractArchiveCommandProperty); set => SetValue(ExtractArchiveCommandProperty, value); }
     public bool IsRemoteDragActive { get => GetValue(IsRemoteDragActiveProperty); set => SetValue(IsRemoteDragActiveProperty, value); }
@@ -795,6 +799,11 @@ public partial class FileManagerView : UserControl
                 var isMultiSelect = selectedCount > 1;
 
                 if (TextToolsMenuItem != null) TextToolsMenuItem.IsVisible = !isMultiSelect && !entry.IsDirectory;
+                if (ExternalEditorNameText is not null)
+                {
+                    var shortName = string.IsNullOrWhiteSpace(ExternalEditorShortName) ? "系统默认" : ExternalEditorShortName;
+                    ExternalEditorNameText.Text = $"({shortName})";
+                }
                 if (OpenAssociatedMenuItem is not null)
                     OpenAssociatedMenuItem.IsVisible = !isMultiSelect && !entry.IsDirectory && OpenEntryCommand?.CanExecute(entry) == true;
 

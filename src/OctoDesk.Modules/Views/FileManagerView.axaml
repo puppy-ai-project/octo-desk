@@ -8,7 +8,18 @@
     <ContextMenu x:Key="ItemContextMenu">
       <MenuItem Header="文本与文件工具" x:Name="TextToolsMenuItem">
         <MenuItem Header="查看文件（只读）" Tag="view" Click="OnTextIntentClick" />
-        <MenuItem Header="使用外部编辑器编辑" Tag="edit" Click="OnTextIntentClick" />
+        <MenuItem Tag="edit" Click="OnTextIntentClick">
+          <MenuItem.Header>
+            <StackPanel Orientation="Horizontal" Spacing="5">
+              <TextBlock Text="使用外部编辑器编辑" VerticalAlignment="Center" />
+              <TextBlock x:Name="ExternalEditorNameText"
+                         Text="(系统默认)"
+                         Foreground="{DynamicResource MutedBrush}"
+                         FontSize="11.5"
+                         VerticalAlignment="Center" />
+            </StackPanel>
+          </MenuItem.Header>
+        </MenuItem>
         <MenuItem Header="跟随实时日志" Tag="follow" Click="OnTextIntentClick" />
       </MenuItem>
       <MenuItem x:Name="OpenAssociatedMenuItem" Header="使用默认应用打开" Click="OnOpenAssociatedClick" />

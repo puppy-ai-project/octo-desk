@@ -356,6 +356,7 @@
                                              PasteEntriesCommand="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).PasteEntriesCommand}"
                                              CanPasteEntries="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).HasInternalClipboard}"
                                              PasteMenuHeader="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).PasteMenuHeader}"
+                                             ExternalEditorShortName="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).ExternalEditorShortName}"
                                              CompressTargetCommand="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).CompressTargetCommand}"
                                              ExtractArchiveCommand="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).ExtractArchiveCommand}"
                                              IsInlineRenaming="{Binding IsInlineRenaming, Mode=TwoWay}"
@@ -1646,6 +1647,38 @@
                             <TextBlock Text="MB（最大 50 MB）" FontSize="12" Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center" />
                             <Button Classes="primary" Content="应用" Height="32" Padding="14,0" Command="{Binding ApplyExternalEditorMaxSizeCommand}" />
                           </StackPanel>
+                        </StackPanel>
+                      </Border>
+
+                      <!-- 下载存储路径 -->
+                      <Border Background="{DynamicResource SurfaceSecondaryBrush}"
+                              BorderBrush="{DynamicResource BorderBrushToken}"
+                              BorderThickness="1"
+                              CornerRadius="10"
+                              Padding="16">
+                        <StackPanel Spacing="10">
+                          <StackPanel Spacing="3">
+                            <TextBlock Text="下载存储路径" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" />
+                            <TextBlock Text="从文件管理器、文件查看器或实时日志窗口下载远端文件时，默认保存到此宿主机目录。" FontSize="12" Foreground="{DynamicResource MutedBrush}" TextWrapping="Wrap" />
+                          </StackPanel>
+
+                          <Grid ColumnDefinitions="*,8,Auto,8,Auto">
+                            <TextBox Grid.Column="0"
+                                     Classes="mac-input"
+                                     IsReadOnly="True"
+                                     Text="{Binding DownloadDirectoryPath}"
+                                     Watermark="选择下载存储目录" />
+                            <Button Grid.Column="2"
+                                    Content="选择目录..."
+                                    Height="32"
+                                    Padding="12,0"
+                                    Command="{Binding BrowseDownloadDirectoryCommand}" />
+                            <Button Grid.Column="4"
+                                    Content="恢复默认"
+                                    Height="32"
+                                    Padding="12,0"
+                                    Command="{Binding ResetDownloadDirectoryCommand}" />
+                          </Grid>
                         </StackPanel>
                       </Border>
 

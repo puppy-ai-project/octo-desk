@@ -13,6 +13,50 @@ public sealed class ExternalEditorRegistryAndLauncher
     public static IReadOnlyList<EditorDescriptor> DiscoverEditors()
         => DiscoverEditorsForPlatform(OperatingSystem.IsMacOS(), OperatingSystem.IsWindows(), path => File.Exists(path) || Directory.Exists(path));
 
+    /// <summary>
+    /// 提取外部编辑器的简短显示名称（仅保留末段名称，不含前导路径与 .app/.exe 等扩展名）。
+    /// </summary>
+    public static string ResolveShortDisplayName(
+        ExternalEditorSettings settings,
+        IReadOnlyList<EditorDescriptor>? discovered = null)
+    {
+        var customPath = settings.CustomEditorPath?.Trim() ?? string.Empty;
+        if (!string.IsNullOrWhiteSpace(customPath))
+        {
+            return ExtractAppName(customPath);
+        }
+
+        if (string.IsNullOrWhiteSpace(settings.EditorId)
+            || string.Equals(settings.EditorId, SystemDefaultId, StringComparison.OrdinalIgnoreCase))
+        {
+            return "系统默认";
+        }
+
+        var editors = discovered ?? DiscoverEditors();
+        var match = editors.FirstOrDefault(e => string.Equals(e.Id, settings.EditorId, StringComparison.OrdinalIgnoreCase));
+        if (match is not null)
+        {
+            if (!string.IsNullOrWhiteSpace(match.PathOrBundle))
+            {
+                return ExtractAppName(match.PathOrBundle);
+            }
+            return match.DisplayName;
+        }
+
+        return ExtractAppName(settings.EditorId);
+    }
+
+    private static string ExtractAppName(string pathOrName)
+    {
+        var trimmed = pathOrName.Trim().TrimEnd('/', '\\');
+        if (string.IsNullOrEmpty(trimmed)) return "系统默认";
+
+        var sepIndex = Math.Max(trimmed.LastIndexOf('/'), trimmed.LastIndexOf('\\'));
+        var leaf = sepIndex >= 0 ? trimmed[(sepIndex + 1)..] : trimmed;
+        var withoutExt = Path.GetFileNameWithoutExtension(leaf);
+        return string.IsNullOrWhiteSpace(withoutExt) ? leaf : withoutExt;
+    }
+
     public static IReadOnlyList<EditorDescriptor> DiscoverEditorsForPlatform(
         bool isMacOs,
         bool isWindows,

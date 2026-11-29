@@ -291,6 +291,9 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
         PreferencesFeedback = $"已保存：外部编辑最大文件上限为 {ExternalEditorMaxSizeMb} MB。";
     }
 
+    public string ExternalEditorShortName
+        => ExternalEditorRegistryAndLauncher.ResolveShortDisplayName(_externalEditorService.Settings, AvailableExternalEditors);
+
     private void SyncExternalEditorSettings()
     {
         _externalEditorService.Settings = new ExternalEditorSettings(
@@ -298,6 +301,7 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
             CustomExternalEditorPath,
             ExternalEditorAutoSync,
             ExternalEditorMaxSizeMb);
+        OnPropertyChanged(nameof(ExternalEditorShortName));
     }
 
     [RelayCommand]
@@ -575,21 +579,51 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
     }
 
     [RelayCommand]
-    public void ExportPreferences()
+    public async Task ExportPreferencesAsync()
     {
+        var defaultFileName = $"octodesk-preferences-{DateTime.Now:yyyyMMdd-HHmmss}.json";
+        if (PickSaveJsonFileHandler is not null)
+        {
+            var picked = await PickSaveJsonFileHandler("导出偏好设置", defaultFileName, GetDefaultLocalPickerDirectory());
+            if (string.IsNullOrWhiteSpace(picked)) return;
+            var fullPath = picked.EndsWith(".json", StringComparison.OrdinalIgnoreCase) ? picked : picked + ".json";
+            try
+            {
+                File.WriteAllText(fullPath, SerializePreferences());
+                ImportPreferencesPath = fullPath;
+                PreferencesFeedback = $"已导出偏好设置到：{fullPath}";
+            }
+            catch (Exception ex)
+            {
+                PreferencesFeedback = $"导出失败：{ex.Message}";
+            }
+            return;
+        }
+
         _localFilePickerMode = LocalFilePickerMode.ExportPreferences;
         IsLocalFilePickerSaveMode = true;
         OnPropertyChanged(nameof(LocalFilePickerConfirmText));
         LocalFilePickerTitle = "导出偏好设置 — 选择保存位置";
-        LocalFilePickerFileName = $"octodesk-preferences-{DateTime.Now:yyyyMMdd-HHmmss}.json";
+        LocalFilePickerFileName = defaultFileName;
         LocalFilePickerError = null;
         NavigateLocalFilePicker(GetDefaultLocalPickerDirectory());
         IsLocalFilePickerOpen = true;
     }
 
     [RelayCommand]
-    public void BrowseImportPreferencesFile()
+    public async Task BrowseImportPreferencesFileAsync()
     {
+        if (PickOpenJsonFileHandler is not null)
+        {
+            var picked = await PickOpenJsonFileHandler("选择偏好设置备份 (.json)", GetDefaultLocalPickerDirectory());
+            if (!string.IsNullOrWhiteSpace(picked))
+            {
+                ImportPreferencesPath = picked.Trim();
+                PreferencesFeedback = $"已选择配置文件：{ImportPreferencesPath}，点击「导入配置」即可应用。";
+            }
+            return;
+        }
+
         _localFilePickerMode = LocalFilePickerMode.ImportPreferences;
         IsLocalFilePickerSaveMode = false;
         OnPropertyChanged(nameof(LocalFilePickerConfirmText));
@@ -600,7 +634,63 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
         IsLocalFilePickerOpen = true;
     }
 
+    [ObservableProperty]
+    private string _downloadDirectoryPath = GetDefaultDownloadDirectory();
+
+    partial void OnDownloadDirectoryPathChanged(string value)
+    {
+        if (!_isLoadingPreferences) SaveLocalPreferences();
+    }
+
     public Func<string, Task<string?>>? PickHostApplicationHandler { get; set; }
+    public Func<string, string?, Task<string?>>? PickHostDirectoryHandler { get; set; }
+    public Func<string, string, string?, Task<string?>>? PickSaveJsonFileHandler { get; set; }
+    public Func<string, string?, Task<string?>>? PickOpenJsonFileHandler { get; set; }
+
+    public static string GetDefaultDownloadDirectory()
+    {
+        var userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        var downloadsDir = Path.Combine(userProfile, "Downloads");
+        return Directory.Exists(downloadsDir) ? downloadsDir : userProfile;
+    }
+
+    public string ResolveEffectiveDownloadDirectory()
+    {
+        var configured = DownloadDirectoryPath?.Trim();
+        if (!string.IsNullOrWhiteSpace(configured))
+        {
+            try
+            {
+                Directory.CreateDirectory(configured);
+                return configured;
+            }
+            catch
+            {
+                // 若配置的目录不可创建，则回退默认下载目录
+            }
+        }
+
+        return GetDefaultDownloadDirectory();
+    }
+
+    [RelayCommand]
+    public async Task BrowseDownloadDirectoryAsync()
+    {
+        if (PickHostDirectoryHandler is null) return;
+        var picked = await PickHostDirectoryHandler("选择下载存储路径", ResolveEffectiveDownloadDirectory());
+        if (!string.IsNullOrWhiteSpace(picked))
+        {
+            DownloadDirectoryPath = picked.Trim();
+            PreferencesFeedback = $"已设置下载存储路径：{DownloadDirectoryPath}";
+        }
+    }
+
+    [RelayCommand]
+    public void ResetDownloadDirectory()
+    {
+        DownloadDirectoryPath = GetDefaultDownloadDirectory();
+        PreferencesFeedback = $"已恢复默认下载存储路径：{DownloadDirectoryPath}";
+    }
 
     [RelayCommand]
     public async Task BrowseCustomTerminalAsync()
@@ -936,7 +1026,8 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
                 ExternalEditorId,
                 CustomExternalEditorPath,
                 ExternalEditorAutoSync,
-                ExternalEditorMaxSizeMb),
+                ExternalEditorMaxSizeMb,
+                DownloadDirectoryPath),
             new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
     }
 
@@ -966,6 +1057,10 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
             ExternalEditorMaxSizeMb = editMaxMb;
             ExternalEditorMaxSizeMbText = editMaxMb.ToString();
             SyncExternalEditorSettings();
+
+            DownloadDirectoryPath = string.IsNullOrWhiteSpace(doc.DownloadDirectoryPath)
+                ? GetDefaultDownloadDirectory()
+                : doc.DownloadDirectoryPath.Trim();
 
             var themeChanged = IsDarkTheme != doc.IsDarkTheme;
             IsDarkTheme = doc.IsDarkTheme;
@@ -1025,7 +1120,8 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
         string? ExternalEditorId = ExternalEditorRegistryAndLauncher.SystemDefaultId,
         string? CustomExternalEditorPath = "",
         bool ExternalEditorAutoSync = true,
-        int ExternalEditorMaxSizeMb = 50);
+        int ExternalEditorMaxSizeMb = 50,
+        string? DownloadDirectoryPath = "");
 
     // ===== 通用消息弹窗（DialogHost） =====
     [ObservableProperty]
@@ -2467,16 +2563,23 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
         => DownloadRemoteEntryToLocalAsync;
 
     /// <summary>
-    /// 将当前服务器中的文件或目录下载到宿主机（默认 ~/Downloads），支持多条并发、进度/速率与取消。
+    /// 将当前服务器中的文件或目录下载到宿主机（使用偏好设置中配置的下载存储路径），支持多条并发、进度/速率与取消。
     /// </summary>
     [RelayCommand]
     public void DownloadRemoteEntry(RemoteFileEntry? entry)
     {
         if (entry is null) return;
-        var userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        var downloadsDir = Path.Combine(userProfile, "Downloads");
-        var localBaseDir = Directory.Exists(downloadsDir) ? downloadsDir : userProfile;
+        var localBaseDir = ResolveEffectiveDownloadDirectory();
         _ = DownloadRemoteEntryToLocalAsync(entry, localBaseDir, preferredLocalName: null);
+    }
+
+    internal string QueueRemoteFileDownload(WorkspaceTabViewModel tab, Guid targetSessionId, string remotePath)
+    {
+        var localBaseDir = ResolveEffectiveDownloadDirectory();
+        var fileName = remotePath.Split('/', StringSplitOptions.RemoveEmptyEntries).LastOrDefault() ?? "download.file";
+        var entry = new RemoteFileEntry(fileName, IsDirectory: false, SizeDisplay: "—", ModifiedDisplay: string.Empty, Permissions: string.Empty, Owner: string.Empty);
+        _ = QueueDownloadAsync(tab, targetSessionId, remotePath, entry, localBaseDir, preferredLocalName: null);
+        return localBaseDir;
     }
 
     /// <summary>

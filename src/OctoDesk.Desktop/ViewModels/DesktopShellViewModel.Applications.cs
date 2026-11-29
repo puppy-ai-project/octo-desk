@@ -239,21 +239,36 @@ public sealed partial class DesktopShellViewModel
             return shell._sshSessionManager.SaveTextAsync(session, path, content, hash, expectedModifiedUtc, token);
         }
         public Task<bool> ConfirmAsync(string message, CancellationToken token) => ConfirmAsync(message, new TextBlock(), token);
-        public Task<string?> AskPathAsync(string message, string initialPath, CancellationToken token)
-        {
-            var input = new TextBox { Text = initialPath };
-            return ConfirmAsync(message, input, token).ContinueWith(t => t.Result ? input.Text : null, TaskScheduler.FromCurrentSynchronizationContext());
-        }
+        public long MaxExternalEditBytes => Math.Clamp(shell.ExternalEditorMaxSizeMb, 1, 50) * 1024L * 1024L;
+        public string ExternalEditorDisplayName => shell.ExternalEditorShortName;
         public async Task OpenInExternalEditorAsync(string path, CancellationToken token)
         {
+            try
+            {
+                CheckSession();
+                await shell._externalEditorService.OpenForEditAsync(
+                    tab.Host.HostId,
+                    tab.WorkspaceId,
+                    session,
+                    tab.Name,
+                    path,
+                    token);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                PostToUi(() => shell.ShowDialog("无法外部编辑", ex.Message));
+                throw;
+            }
+        }
+        public Task<string> DownloadFileAsync(string path, CancellationToken token)
+        {
             CheckSession();
-            await shell._externalEditorService.OpenForEditAsync(
-                tab.Host.HostId,
-                tab.WorkspaceId,
-                session,
-                tab.Name,
-                path,
-                token);
+            var destDir = shell.QueueRemoteFileDownload(tab, session, path);
+            return Task.FromResult(destDir);
         }
         private void CheckSession()
         {

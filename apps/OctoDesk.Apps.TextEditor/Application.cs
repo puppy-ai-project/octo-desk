@@ -68,39 +68,7 @@ internal sealed class Workspace : IAppInstance
         Grid.SetColumn(tabScroll, 0);
         _titleBarContent.Children.Add(tabScroll);
 
-        var openBtn = new Button
-        {
-            Classes = { "toolbar-icon" },
-            Width = 26,
-            Height = 24,
-            CornerRadius = new CornerRadius(6),
-            Margin = new Thickness(6, 0, 2, 0),
-            VerticalAlignment = VerticalAlignment.Center,
-            Cursor = new Cursor(StandardCursorType.Hand),
-            Content = new Viewbox
-            {
-                Width = 13,
-                Height = 13,
-                Child = CreatePath("M12 5v14M5 12h14", "TextBrush", 2.0)
-            }
-        };
-        ToolTip.SetTip(openBtn, "打开远程文件");
-        openBtn.Click += async (_, _) => await OpenAsync(null, "open");
-        Grid.SetColumn(openBtn, 1);
-        _titleBarContent.Children.Add(openBtn);
-
         // 2. 空状态引导页
-        var emptyOpenBtn = new Button
-        {
-            Classes = { "primary" },
-            Content = "打开远程文件",
-            Height = 32,
-            Padding = new Thickness(16, 0),
-            HorizontalAlignment = HorizontalAlignment.Center,
-            Cursor = new Cursor(StandardCursorType.Hand)
-        };
-        emptyOpenBtn.Click += async (_, _) => await OpenAsync(null, "open");
-
         var emptyTitle = new TextBlock
         {
             Text = "未打开任何文档",
@@ -112,7 +80,7 @@ internal sealed class Workspace : IAppInstance
 
         var emptySub = new TextBlock
         {
-            Text = "支持查看代码与配置、大文件分页浏览、实时日志跟随与外部编辑器同步",
+            Text = "在文件管理器中选择文件即可只读查看、分页浏览或跟随实时日志",
             FontSize = 12,
             HorizontalAlignment = HorizontalAlignment.Center,
             TextWrapping = TextWrapping.Wrap,
@@ -133,8 +101,7 @@ internal sealed class Workspace : IAppInstance
                 {
                     new Viewbox { Width = 36, Height = 36, HorizontalAlignment = HorizontalAlignment.Center, Child = CreatePath("M6 2.5L14.2 2.5L19.5 7.8L19.5 19.5C19.5 20.6 18.6 21.5 17.5 21.5L6 21.5C4.9 21.5 4 20.6 4 19.5L4 4.5C4 3.4 4.9 2.5 6 2.5ZM14 2.5L14 8L19.5 8M7.5 12.5L16 12.5M7.5 16L13.5 16", "AccentBrush", 1.7) },
                     emptyTitle,
-                    emptySub,
-                    emptyOpenBtn
+                    emptySub
                 }
             }
         };
@@ -162,8 +129,7 @@ internal sealed class Workspace : IAppInstance
     {
         try
         {
-            path ??= await _context.PickFileAsync([], _life.Token);
-            if (path == null || _life.IsCancellationRequested)
+            if (string.IsNullOrWhiteSpace(path) || _life.IsCancellationRequested)
             {
                 UpdateEmptyState();
                 return;

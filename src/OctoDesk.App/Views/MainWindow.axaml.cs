@@ -38,6 +38,9 @@ public partial class MainWindow : CustomWindow
     {
         _viewModel = viewModel;
         _viewModel.PickHostApplicationHandler = PickHostApplicationAsync;
+        _viewModel.PickHostDirectoryHandler = PickHostDirectoryAsync;
+        _viewModel.PickSaveJsonFileHandler = PickSaveJsonFileAsync;
+        _viewModel.PickOpenJsonFileHandler = PickOpenJsonFileAsync;
         DataContext = viewModel;
         InitializeComponent();
         AddHandler(PointerPressedEvent, OnWindowTunnelPointerPressed, RoutingStrategies.Tunnel, handledEventsToo: true);
@@ -112,6 +115,87 @@ public partial class MainWindow : CustomWindow
         var picked = stdout.Trim();
         if (string.IsNullOrWhiteSpace(picked)) return null;
         return picked.Length > 1 ? picked.TrimEnd('/') : picked;
+    }
+
+    private async Task<string?> PickHostDirectoryAsync(string title, string? initialDirectory)
+    {
+        if (StorageProvider is null || !StorageProvider.CanPickFolder) return null;
+
+        IStorageFolder? suggestedFolder = null;
+        if (!string.IsNullOrWhiteSpace(initialDirectory) && Directory.Exists(initialDirectory))
+        {
+            suggestedFolder = await StorageProvider.TryGetFolderFromPathAsync(new Uri(initialDirectory));
+        }
+
+        var folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
+        {
+            Title = title,
+            AllowMultiple = false,
+            SuggestedStartLocation = suggestedFolder
+        });
+
+        if (folders.Count == 0) return null;
+        var path = folders[0].TryGetLocalPath()
+                   ?? (folders[0].Path is { IsAbsoluteUri: true } u ? Uri.UnescapeDataString(u.LocalPath) : null);
+        if (string.IsNullOrWhiteSpace(path)) return null;
+        return path.Length > 1 ? path.TrimEnd('/', '\\') : path;
+    }
+
+    private async Task<string?> PickSaveJsonFileAsync(string title, string suggestedFileName, string? initialDirectory)
+    {
+        if (StorageProvider is null || !StorageProvider.CanSave) return null;
+
+        IStorageFolder? suggestedFolder = null;
+        if (!string.IsNullOrWhiteSpace(initialDirectory) && Directory.Exists(initialDirectory))
+        {
+            suggestedFolder = await StorageProvider.TryGetFolderFromPathAsync(new Uri(initialDirectory));
+        }
+
+        var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = title,
+            SuggestedFileName = suggestedFileName,
+            DefaultExtension = "json",
+            SuggestedStartLocation = suggestedFolder,
+            FileTypeChoices =
+            [
+                new FilePickerFileType("JSON 配置文件") { Patterns = ["*.json"] },
+                FilePickerFileTypes.All
+            ]
+        });
+
+        if (file is null) return null;
+        var path = file.TryGetLocalPath()
+                   ?? (file.Path is { IsAbsoluteUri: true } u ? Uri.UnescapeDataString(u.LocalPath) : null);
+        return string.IsNullOrWhiteSpace(path) ? null : path;
+    }
+
+    private async Task<string?> PickOpenJsonFileAsync(string title, string? initialDirectory)
+    {
+        if (StorageProvider is null || !StorageProvider.CanOpen) return null;
+
+        IStorageFolder? suggestedFolder = null;
+        if (!string.IsNullOrWhiteSpace(initialDirectory) && Directory.Exists(initialDirectory))
+        {
+            suggestedFolder = await StorageProvider.TryGetFolderFromPathAsync(new Uri(initialDirectory));
+        }
+
+        var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = title,
+            AllowMultiple = false,
+            SuggestedStartLocation = suggestedFolder,
+            FileTypeFilter =
+            [
+                new FilePickerFileType("JSON 配置文件") { Patterns = ["*.json"] },
+                FilePickerFileTypes.All
+            ]
+        });
+
+        if (files.Count == 0) return null;
+        var path = files[0].TryGetLocalPath()
+                   ?? (files[0].Path is { IsAbsoluteUri: true } u ? Uri.UnescapeDataString(u.LocalPath) : null);
+        return string.IsNullOrWhiteSpace(path) ? null : path;
     }
 
     private void OnWindowTunnelPointerPressed(object? sender, PointerPressedEventArgs e)

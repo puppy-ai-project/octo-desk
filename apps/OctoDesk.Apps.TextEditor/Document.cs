@@ -43,6 +43,7 @@ internal sealed class Document : DockPanel, IDisposable
     private readonly Slider _position = new() { Minimum = 0, Maximum = 100, VerticalAlignment = VerticalAlignment.Center };
 
     private readonly Button _externalEditBtn;
+    private readonly TextBlock _externalEditHint = new() { FontSize = 11, Opacity = 0.72, VerticalAlignment = VerticalAlignment.Center };
     private readonly Button _refreshBtn;
     private readonly Button _stopBtn;
     private readonly Button _findToggleBtn;
@@ -70,10 +71,12 @@ internal sealed class Document : DockPanel, IDisposable
     private long _generation;
     private readonly SortedDictionary<long, long> _lines = new() { [1] = 0 };
     private CancellationTokenSource? _prefetch;
+    private CancellationTokenSource? _pageLoadCts;
+    private long _pageLoadSeq;
     private IDisposable? _reservation;
     private string _newline = "";
     private TextFormat _format = TextFormat.Detect([]);
-    private bool _loading, _syncingEncoding;
+    private bool _loading, _syncingEncoding, _syncingPosition, _isDraggingSlider;
     private CancellationTokenSource? _follow;
     private CancellationTokenSource? _search;
     public bool Suspended { get; set; }
@@ -113,6 +116,24 @@ internal sealed class Document : DockPanel, IDisposable
             await _context.OpenInExternalEditorAsync(_path, _life.Token);
             UpdateStatus("已交由外部编辑器打开（修改保存后将自动同步）");
         }, isPrimary: true);
+        _externalEditHint.Text = $"({_context.ExternalEditorDisplayName})";
+        _externalEditBtn.Content = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 4,
+            VerticalAlignment = VerticalAlignment.Center,
+            Children =
+            {
+                new TextBlock { Text = "外部编辑", VerticalAlignment = VerticalAlignment.Center },
+                _externalEditHint
+            }
+        };
+
+        var downloadBtn = CreateActionButton("下载", "下载当前文件到偏好设置中配置的存储路径", async () =>
+        {
+            var destDir = await _context.DownloadFileAsync(_path, _life.Token);
+            UpdateStatus($"已开始下载至 {destDir}（可在任务中心查看进度）");
+        });
 
         _refreshBtn = CreateIconActionButton("M20 12a8 8 0 1 1-2.4-5.7M17.6 3.2v3.6H14", "刷新内容", () => LoadAsync(_mode));
         _stopBtn = CreateActionButton("停止", "停止实时日志或流式搜索", () =>
@@ -151,7 +172,7 @@ internal sealed class Document : DockPanel, IDisposable
             Orientation = Orientation.Horizontal,
             Spacing = 6,
             VerticalAlignment = VerticalAlignment.Center,
-            Children = { modeCapsule, CreateDivider(), _externalEditBtn, _refreshBtn, _stopBtn, wordWrapBox }
+            Children = { modeCapsule, CreateDivider(), _externalEditBtn, downloadBtn, _refreshBtn, _stopBtn, wordWrapBox }
         };
 
         _encoding.SelectionChanged += async (_, _) =>
@@ -357,10 +378,37 @@ internal sealed class Document : DockPanel, IDisposable
             try { await MoveAsync(target, scrollToEnd: step < 0); }
             catch (Exception ex) { UpdateStatus(ex.Message); }
         };
+        _position.AddHandler(PointerPressedEvent, (_, _) => _isDraggingSlider = true, Avalonia.Interactivity.RoutingStrategies.Tunnel, handledEventsToo: true);
+        _position.AddHandler(PointerReleasedEvent, async (_, _) =>
+        {
+            if (!_isDraggingSlider) return;
+            _isDraggingSlider = false;
+            if (!_pagingBar.IsVisible) return;
+            try { await MoveAsync((long)((decimal)_position.Value / 100 * MaxPageOffset), scrollToEnd: _position.Value >= 99.9); }
+            catch (OperationCanceledException) { }
+            catch (Exception ex) { UpdateStatus(ex.Message); }
+        }, Avalonia.Interactivity.RoutingStrategies.Tunnel, handledEventsToo: true);
+        _position.PointerCaptureLost += async (_, _) =>
+        {
+            if (!_isDraggingSlider) return;
+            _isDraggingSlider = false;
+            if (!_pagingBar.IsVisible) return;
+            try { await MoveAsync((long)((decimal)_position.Value / 100 * MaxPageOffset), scrollToEnd: _position.Value >= 99.9); }
+            catch (OperationCanceledException) { }
+            catch (Exception ex) { UpdateStatus(ex.Message); }
+        };
         _position.PropertyChanged += async (_, e) =>
         {
-            if (e.Property != Slider.ValueProperty || !_pagingBar.IsVisible || _loading) return;
-            try { await MoveAsync((long)((decimal)_position.Value / 100 * MaxPageOffset), scrollToEnd: _position.Value >= 99.9); }
+            if (e.Property != Slider.ValueProperty || !_pagingBar.IsVisible || _syncingPosition) return;
+            var targetOffset = (long)((decimal)_position.Value / 100 * MaxPageOffset);
+            if (_isDraggingSlider)
+            {
+                // 拖拽过程中仅实时预览偏移量与百分比，松开鼠标后再发起远端读取
+                _pagingInfo.Text = $"{targetOffset:N0} B · {_position.Value:0.0}%";
+                return;
+            }
+            try { await MoveAsync(targetOffset, scrollToEnd: _position.Value >= 99.9); }
+            catch (OperationCanceledException) { }
             catch (Exception ex) { UpdateStatus(ex.Message); }
         };
 
@@ -495,8 +543,19 @@ internal sealed class Document : DockPanel, IDisposable
 
     private void UpdateModeHighlights()
     {
+        var exceedsTextLimit = _size > SmallFileLimit;
         foreach (var (key, btn) in _modeButtons)
         {
+            if (string.Equals(key, "view", StringComparison.Ordinal))
+            {
+                btn.IsEnabled = !exceedsTextLimit;
+                btn.Opacity = exceedsTextLimit ? 0.45 : 1.0;
+                ToolTip.SetShowOnDisabled(btn, true);
+                ToolTip.SetTip(btn, exceedsTextLimit
+                    ? $"文件大小 ({FormatSize(_size)}) 超过文本全量查看上限 ({FormatSize(SmallFileLimit)})，请使用「分页」或「日志」模式查看"
+                    : "完整文本只读查看");
+            }
+
             var active = string.Equals(key, _mode, StringComparison.Ordinal);
             if (active)
             {
@@ -511,6 +570,16 @@ internal sealed class Document : DockPanel, IDisposable
                 btn.FontWeight = FontWeight.Normal;
             }
         }
+
+        var maxEditBytes = _context.MaxExternalEditBytes;
+        var exceedsEditLimit = _size > maxEditBytes;
+        _externalEditHint.Text = $"({_context.ExternalEditorDisplayName})";
+        _externalEditBtn.IsEnabled = !exceedsEditLimit;
+        _externalEditBtn.Opacity = exceedsEditLimit ? 0.45 : 1.0;
+        ToolTip.SetShowOnDisabled(_externalEditBtn, true);
+        ToolTip.SetTip(_externalEditBtn, exceedsEditLimit
+            ? $"文件大小 ({FormatSize(_size)}) 超过外部编辑上限 ({FormatSize(maxEditBytes)})，请使用只读浏览或在偏好设置中调整上限"
+            : "使用宿主机外部编辑器编辑并自动同步");
 
         _jumpExactLineBtn.IsVisible = _mode == "large";
         UpdateStopButtonVisibility();
@@ -556,6 +625,13 @@ internal sealed class Document : DockPanel, IDisposable
         _statusNewline.Text = string.IsNullOrEmpty(_newline) ? "" : _newline;
         _statusNewline.IsVisible = !string.IsNullOrEmpty(_newline);
         _statusSize.Text = FormatSize(_size);
+        var exceedsTextLimit = _size > SmallFileLimit;
+        var exceedsEditLimit = _size > _context.MaxExternalEditBytes;
+        if ((_modeButtons.TryGetValue("view", out var viewBtn) && viewBtn.IsEnabled == exceedsTextLimit)
+            || _externalEditBtn.IsEnabled == exceedsEditLimit)
+        {
+            UpdateModeHighlights();
+        }
 
         if (_pagingBar.IsVisible)
         {
@@ -574,6 +650,7 @@ internal sealed class Document : DockPanel, IDisposable
         if (_loading) return;
         IDisposable? newReservation = null;
         _loading = true;
+        _pageLoadCts?.Cancel();
         _follow?.Cancel();
         _search?.Cancel();
         UpdateStatus("读取中…");
@@ -658,20 +735,46 @@ internal sealed class Document : DockPanel, IDisposable
     private async Task MoveAsync(long offset, bool scrollToEnd = false)
     {
         if (_loading || _mode != "large") return;
-        _loading = true;
-        try { await ShowPageAsync(offset, scrollToEnd); UpdateStatus(); }
-        finally { _loading = false; }
+
+        // 频繁拖动/翻页防堆积：立即取消前一次未完成的远端分页读取，仅保留最新一次目标生效
+        _pageLoadCts?.Cancel();
+        _prefetch?.Cancel();
+        var cts = CancellationTokenSource.CreateLinkedTokenSource(_life.Token);
+        _pageLoadCts = cts;
+        var seq = ++_pageLoadSeq;
+
+        UpdateStatus("读取分页中…");
+        try
+        {
+            await ShowPageAsync(offset, scrollToEnd, cts.Token, seq);
+            if (seq == _pageLoadSeq && !cts.IsCancellationRequested)
+            {
+                UpdateStatus();
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // 被更新的拖动/翻页请求取代，静默忽略
+        }
+        finally
+        {
+            if (_pageLoadCts == cts) _pageLoadCts = null;
+            cts.Dispose();
+        }
     }
 
-    private async Task ShowPageAsync(long offset, bool scrollToEnd = false)
+    private async Task ShowPageAsync(long offset, bool scrollToEnd = false, CancellationToken token = default, long? expectedSeq = null)
     {
+        var effectiveToken = token == default ? _life.Token : token;
         _prefetch?.Cancel();
-        var stat = await _context.StatAsync(_path, _life.Token);
+        var stat = await _context.StatAsync(_path, effectiveToken);
+        effectiveToken.ThrowIfCancellationRequested();
         if (stat.Length != _size || stat.ModifiedUtc != _mtime) { InvalidatePages(); _size = stat.Length; _mtime = stat.ModifiedUtc; }
         offset = Math.Clamp(offset, 0, MaxPageOffset);
         var count = (int)Math.Min(Page, _size - offset);
         var extra = (int)Math.Min(4, _size - offset - count);
-        var data = await CachedRangeAsync(offset, count + extra, _life.Token);
+        var data = await CachedRangeAsync(offset, count + extra, effectiveToken);
+        effectiveToken.ThrowIfCancellationRequested();
         if (extra > 0)
         {
             int end = count;
@@ -681,13 +784,17 @@ internal sealed class Document : DockPanel, IDisposable
             data = data[..Math.Min(end, data.Length)];
         }
 
-        var text = await Task.Run(() => _format.DecodePage(data, offset, offset + data.Length >= _size), _life.Token);
+        var text = await Task.Run(() => _format.DecodePage(data, offset, offset + data.Length >= _size), effectiveToken);
+        effectiveToken.ThrowIfCancellationRequested();
+        if (expectedSeq.HasValue && expectedSeq.Value != _pageLoadSeq) return;
 
         _offset = offset;
         // 大文件未索引位置不伪造绝对行号（v2.0 §3.3）
         _viewer.Display(text, showLineNumbers: false, scrollToEnd: scrollToEnd);
         _ = PrefetchAsync(offset);
-        _position.Value = MaxPageOffset <= 0 ? 100 : 100d * offset / MaxPageOffset;
+        _syncingPosition = true;
+        try { _position.Value = MaxPageOffset <= 0 ? 100 : 100d * offset / MaxPageOffset; }
+        finally { _syncingPosition = false; }
     }
 
     private Task<byte[]> CachedRangeAsync(long offset, int count, CancellationToken token) =>
