@@ -134,6 +134,18 @@ public interface ISshSessionManager
         RemoteWorkspaceSettings settings,
         CancellationToken cancellationToken);
 
+    Task<OperationResult<string>> SaveRemoteWallpaperAsync(
+        Guid sessionId,
+        string localImagePath,
+        CancellationToken cancellationToken)
+        => throw new NotSupportedException("当前后端不支持上传远端桌面壁纸。");
+
+    Task DeleteRemoteWallpaperAsync(
+        Guid sessionId,
+        string? remotePath,
+        CancellationToken cancellationToken)
+        => Task.CompletedTask;
+
     Task<OperationResult<int>> UploadLocalPathAsync(
         Guid sessionId,
         Guid taskId,

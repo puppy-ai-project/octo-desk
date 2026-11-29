@@ -116,6 +116,7 @@ public sealed partial class VirtualWindowViewModel : ObservableObject
     public bool IsSystemMonitor => Kind == VirtualWindowKind.SystemMonitor;
     public bool IsServiceManager => Kind == VirtualWindowKind.ServiceManager;
     public bool IsEditTasks => Kind == VirtualWindowKind.EditTasks;
+    public bool IsServerPreferences => Kind == VirtualWindowKind.ServerPreferences;
 
     public void RecordPathVisit(string path, string hostName, bool pushHistory = true)
     {

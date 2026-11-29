@@ -36,6 +36,7 @@ public enum VirtualWindowKind
     SystemMonitor,
     ServiceManager,
     EditTasks,
+    ServerPreferences,
     Application
 }
 
@@ -212,7 +213,8 @@ public sealed record RemoteWorkspaceSettings(
     string SchemaVersion = "1.0",
     string FileManagerViewMode = "list",
     bool ShowHiddenFiles = true,
-    DateTimeOffset? UpdatedAt = null)
+    DateTimeOffset? UpdatedAt = null,
+    string? WallpaperRemotePath = null)
 {
     public bool IsGridView => string.Equals(FileManagerViewMode, "grid", StringComparison.OrdinalIgnoreCase);
 }

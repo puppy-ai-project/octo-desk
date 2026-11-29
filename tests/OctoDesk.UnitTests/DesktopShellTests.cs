@@ -809,4 +809,38 @@ public sealed partial class DesktopShellTests
         var cmdMarquee = FileSelectionHelper.ApplyMarqueeSelection([0, 2], [2, 3, 4], isToggleModifier: true, isAdditiveModifier: false);
         Assert.Equal([0, 3, 4], cmdMarquee);
     }
+
+    [Fact]
+    public void ServerPreferences_VirtualWindow_ShouldExistAndDefaultClosed()
+    {
+        var host = new HostProfile(Guid.NewGuid(), "srv-a", "10.0.0.1", 22, "root", ServerEnvironment.Production, "Default", "Linux", false);
+        var windows = VirtualWindowFactory.CreateDefaultWindows(host);
+        var pref = Assert.Single(windows, w => w.WindowKey == "server-preferences");
+        Assert.Equal(VirtualWindowKind.ServerPreferences, pref.Kind);
+        Assert.False(pref.IsOpen);
+    }
+
+    [Fact]
+    public void WorkspaceTab_RemoteWallpaperPath_ShouldRoundTripAndStayIsolatedPerServer()
+    {
+        var ownerWindowId = Guid.NewGuid();
+        var serverA = new HostProfile(Guid.NewGuid(), "srv-a", "10.0.0.1", 22, "root", ServerEnvironment.Production, "Default", "Linux", false);
+        var serverB = new HostProfile(Guid.NewGuid(), "srv-b", "10.0.0.2", 22, "root", ServerEnvironment.Staging, "Default", "Linux", false);
+
+        var tabA = new WorkspaceTabViewModel(serverA, ownerWindowId);
+        var tabB = new WorkspaceTabViewModel(serverB, ownerWindowId);
+
+        var remotePath = "/root/.octoDeskSSH/wallpaper.png";
+        tabA.ApplyRemoteSettings(new RemoteWorkspaceSettings(
+            FileManagerViewMode: "grid",
+            ShowHiddenFiles: false,
+            WallpaperRemotePath: remotePath));
+
+        Assert.Equal(remotePath, tabA.RemoteWallpaperPath);
+        Assert.Equal(remotePath, tabA.ToRemoteSettings().WallpaperRemotePath);
+
+        // 服务器 B 不受服务器 A 的壁纸路径污染
+        Assert.Null(tabB.RemoteWallpaperPath);
+        Assert.Null(tabB.ToRemoteSettings().WallpaperRemotePath);
+    }
 }

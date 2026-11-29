@@ -24,8 +24,8 @@
       <Color x:Key="SurfaceSidebarColor">#EEF1F6</Color>
       <Color x:Key="TabBarColor">#E8EDF4</Color>
       <Color x:Key="MenuBarColor">#F4F6FA</Color>
-      <Color x:Key="DockColor">#B8FFFFFF</Color>
-      <Color x:Key="DockGlassBorderColor">#A6FFFFFF</Color>
+      <Color x:Key="DockColor">#1E2533</Color>
+      <Color x:Key="DockGlassBorderColor">#58FFFFFF</Color>
       <Color x:Key="BorderColor">#D8DFE8</Color>
       <Color x:Key="TextColor">#172334</Color>
       <Color x:Key="MutedColor">#526174</Color>
@@ -69,8 +69,8 @@
       <Color x:Key="SurfaceSidebarColor">#1E232D</Color>
       <Color x:Key="TabBarColor">#191E28</Color>
       <Color x:Key="MenuBarColor">#1C212B</Color>
-      <Color x:Key="DockColor">#B8242B38</Color>
-      <Color x:Key="DockGlassBorderColor">#3DFFFFFF</Color>
+      <Color x:Key="DockColor">#141923</Color>
+      <Color x:Key="DockGlassBorderColor">#48FFFFFF</Color>
       <Color x:Key="BorderColor">#414B5B</Color>
       <Color x:Key="TextColor">#E8EDF5</Color>
       <Color x:Key="MutedColor">#A7B5C6</Color>
@@ -151,6 +151,6 @@
   <!-- 统一圆角与字号 -->
   <CornerRadius x:Key="RadiusControl">6</CornerRadius>
   <CornerRadius x:Key="RadiusWindow">12</CornerRadius>
-  <CornerRadius x:Key="RadiusDock">16</CornerRadius>
+  <CornerRadius x:Key="RadiusDock">20</CornerRadius>
   <CornerRadius x:Key="RadiusSquircle">11</CornerRadius>
 </ResourceDictionary>

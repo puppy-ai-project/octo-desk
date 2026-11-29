@@ -55,6 +55,7 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
         LoadLocalPreferences();
         SyncExternalEditorSettings();
         _externalEditorService.RestoreRecoverySessions();
+        _ = RefreshGlobalWallpaperAsync();
 
         WindowId = Guid.NewGuid();
         Workspaces = [];
@@ -199,6 +200,8 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
     partial void OnActiveWorkspaceChanged(WorkspaceTabViewModel? value)
     {
         RefreshActiveWorkspaceEditSessions();
+        ServerPreferencesFeedback = null;
+        NotifyEffectiveWallpaperChanged();
     }
 
     private void RefreshActiveWorkspaceEditSessions()
@@ -646,6 +649,166 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
     public Func<string, string?, Task<string?>>? PickHostDirectoryHandler { get; set; }
     public Func<string, string, string?, Task<string?>>? PickSaveJsonFileHandler { get; set; }
     public Func<string, string?, Task<string?>>? PickOpenJsonFileHandler { get; set; }
+    public Func<string, Task<string?>>? PickImageFileHandler { get; set; }
+
+    // ===== 桌面壁纸设置（全局默认跟随宿主机桌面；支持主窗口统一自定义；各服务器可在独立偏好设置中覆盖并保存到服务器） =====
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsGlobalWallpaperHostMode))]
+    [NotifyPropertyChangedFor(nameof(IsGlobalWallpaperCustomMode))]
+    [NotifyPropertyChangedFor(nameof(IsGlobalWallpaperGradientMode))]
+    private string _globalWallpaperMode = HostWallpaperService.ModeHostDesktop;
+
+    [ObservableProperty]
+    private string _globalWallpaperCustomPath = string.Empty;
+
+    [ObservableProperty]
+    private Bitmap? _globalWallpaperBitmap;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsServerPreferencesDesktopSection))]
+    [NotifyPropertyChangedFor(nameof(IsServerPreferencesFilesSection))]
+    private int _selectedServerPreferencesSectionIndex;
+
+    [ObservableProperty]
+    private string? _serverPreferencesFeedback;
+
+    public bool IsGlobalWallpaperHostMode => string.Equals(GlobalWallpaperMode, HostWallpaperService.ModeHostDesktop, StringComparison.OrdinalIgnoreCase);
+    public bool IsGlobalWallpaperCustomMode => string.Equals(GlobalWallpaperMode, HostWallpaperService.ModeCustomImage, StringComparison.OrdinalIgnoreCase);
+    public bool IsGlobalWallpaperGradientMode => string.Equals(GlobalWallpaperMode, HostWallpaperService.ModeDefaultGradient, StringComparison.OrdinalIgnoreCase);
+
+    public bool IsServerPreferencesDesktopSection => SelectedServerPreferencesSectionIndex == 0;
+    public bool IsServerPreferencesFilesSection => SelectedServerPreferencesSectionIndex == 1;
+
+    public Bitmap? EffectiveDesktopWallpaper => ActiveWorkspace?.RemoteWallpaperBitmap ?? GlobalWallpaperBitmap;
+    public bool HasEffectiveDesktopWallpaper => EffectiveDesktopWallpaper is not null;
+
+    private void NotifyEffectiveWallpaperChanged()
+    {
+        OnPropertyChanged(nameof(EffectiveDesktopWallpaper));
+        OnPropertyChanged(nameof(HasEffectiveDesktopWallpaper));
+    }
+
+    [RelayCommand]
+    public void SelectServerPreferencesSection(string? sectionIndex)
+    {
+        if (int.TryParse(sectionIndex, out var idx))
+        {
+            SelectedServerPreferencesSectionIndex = Math.Clamp(idx, 0, 1);
+        }
+    }
+
+    [RelayCommand]
+    public async Task SelectGlobalWallpaperHostAsync()
+    {
+        GlobalWallpaperMode = HostWallpaperService.ModeHostDesktop;
+        if (!_isLoadingPreferences) SaveLocalPreferences();
+        await RefreshGlobalWallpaperAsync();
+        PreferencesFeedback = "已设置为跟随宿主机桌面壁纸。";
+    }
+
+    [RelayCommand]
+    public async Task SelectGlobalWallpaperGradientAsync()
+    {
+        GlobalWallpaperMode = HostWallpaperService.ModeDefaultGradient;
+        if (!_isLoadingPreferences) SaveLocalPreferences();
+        await RefreshGlobalWallpaperAsync();
+        PreferencesFeedback = "已切换为默认纯净渐变背景。";
+    }
+
+    [RelayCommand]
+    public async Task BrowseGlobalWallpaperImageAsync()
+    {
+        if (PickImageFileHandler is null) return;
+        var picked = await PickImageFileHandler("选择统一桌面壁纸图片");
+        if (string.IsNullOrWhiteSpace(picked)) return;
+
+        GlobalWallpaperCustomPath = picked.Trim();
+        GlobalWallpaperMode = HostWallpaperService.ModeCustomImage;
+        if (!_isLoadingPreferences) SaveLocalPreferences();
+        await RefreshGlobalWallpaperAsync();
+        PreferencesFeedback = $"已设置全局桌面壁纸：{Path.GetFileName(GlobalWallpaperCustomPath)}";
+    }
+
+    public async Task RefreshGlobalWallpaperAsync()
+    {
+        Bitmap? loaded = null;
+        try
+        {
+            if (IsGlobalWallpaperHostMode)
+            {
+                loaded = await HostWallpaperService.LoadHostDesktopWallpaperAsync().ConfigureAwait(false);
+            }
+            else if (IsGlobalWallpaperCustomMode && !string.IsNullOrWhiteSpace(GlobalWallpaperCustomPath))
+            {
+                loaded = await HostWallpaperService.LoadLocalImageAsync(GlobalWallpaperCustomPath).ConfigureAwait(false);
+            }
+        }
+        catch
+        {
+            loaded = null;
+        }
+
+        PostToUi(() =>
+        {
+            GlobalWallpaperBitmap = loaded;
+            NotifyEffectiveWallpaperChanged();
+        });
+    }
+
+    [RelayCommand]
+    public async Task UploadServerWallpaperAsync(CancellationToken cancellationToken)
+    {
+        var tab = ActiveWorkspace;
+        if (tab is null || !tab.IsConnected || tab.SessionId == Guid.Empty)
+        {
+            ServerPreferencesFeedback = "服务器未连接，无法上传壁纸。";
+            return;
+        }
+
+        if (PickImageFileHandler is null) return;
+        var picked = await PickImageFileHandler($"选择 {tab.Name} 的专属桌面壁纸");
+        if (string.IsNullOrWhiteSpace(picked)) return;
+
+        ServerPreferencesFeedback = "正在上传壁纸到服务器…";
+        var uploadResult = await _sshSessionManager.SaveRemoteWallpaperAsync(tab.SessionId, picked, cancellationToken);
+        if (uploadResult.Status != OperationStatus.Ok || string.IsNullOrWhiteSpace(uploadResult.Data))
+        {
+            ServerPreferencesFeedback = uploadResult.Error ?? "上传壁纸失败。";
+            return;
+        }
+
+        tab.RemoteWallpaperPath = uploadResult.Data;
+        var saveResult = await _sshSessionManager.SaveRemoteSettingsAsync(tab.SessionId, tab.ToRemoteSettings(), cancellationToken);
+        var bitmap = await HostWallpaperService.LoadLocalImageAsync(picked, cancellationToken);
+        tab.RemoteWallpaperBitmap = bitmap;
+        NotifyEffectiveWallpaperChanged();
+
+        ServerPreferencesFeedback = saveResult.Status == OperationStatus.Ok
+            ? $"壁纸已保存到服务器：{uploadResult.Data}"
+            : $"壁纸已上传，但保存远端配置失败：{saveResult.Error}";
+    }
+
+    [RelayCommand]
+    public async Task ResetServerWallpaperAsync(CancellationToken cancellationToken)
+    {
+        var tab = ActiveWorkspace;
+        if (tab is null || !tab.IsConnected || tab.SessionId == Guid.Empty)
+        {
+            ServerPreferencesFeedback = "服务器未连接，无法重置壁纸。";
+            return;
+        }
+
+        var oldPath = tab.RemoteWallpaperPath;
+        await _sshSessionManager.DeleteRemoteWallpaperAsync(tab.SessionId, oldPath, cancellationToken);
+        tab.RemoteWallpaperPath = null;
+        tab.RemoteWallpaperBitmap = null;
+        NotifyEffectiveWallpaperChanged();
+
+        var saveResult = await _sshSessionManager.SaveRemoteSettingsAsync(tab.SessionId, tab.ToRemoteSettings(), cancellationToken);
+        ServerPreferencesFeedback = saveResult.Status == OperationStatus.Ok
+            ? "已恢复跟随全局桌面设置。"
+            : $"已恢复默认，但更新远端配置失败：{saveResult.Error}";
+    }
 
     public static string GetDefaultDownloadDirectory()
     {
@@ -1027,7 +1190,9 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
                 CustomExternalEditorPath,
                 ExternalEditorAutoSync,
                 ExternalEditorMaxSizeMb,
-                DownloadDirectoryPath),
+                DownloadDirectoryPath,
+                GlobalWallpaperMode,
+                GlobalWallpaperCustomPath),
             new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
     }
 
@@ -1061,6 +1226,15 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
             DownloadDirectoryPath = string.IsNullOrWhiteSpace(doc.DownloadDirectoryPath)
                 ? GetDefaultDownloadDirectory()
                 : doc.DownloadDirectoryPath.Trim();
+
+            GlobalWallpaperMode = string.IsNullOrWhiteSpace(doc.GlobalWallpaperMode)
+                ? HostWallpaperService.ModeHostDesktop
+                : doc.GlobalWallpaperMode.Trim();
+            GlobalWallpaperCustomPath = doc.GlobalWallpaperCustomPath?.Trim() ?? string.Empty;
+            if (notifyTheme)
+            {
+                _ = RefreshGlobalWallpaperAsync();
+            }
 
             var themeChanged = IsDarkTheme != doc.IsDarkTheme;
             IsDarkTheme = doc.IsDarkTheme;
@@ -1121,7 +1295,9 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
         string? CustomExternalEditorPath = "",
         bool ExternalEditorAutoSync = true,
         int ExternalEditorMaxSizeMb = 50,
-        string? DownloadDirectoryPath = "");
+        string? DownloadDirectoryPath = "",
+        string? GlobalWallpaperMode = HostWallpaperService.ModeHostDesktop,
+        string? GlobalWallpaperCustomPath = "");
 
     // ===== 通用消息弹窗（DialogHost） =====
     [ObservableProperty]
@@ -3405,6 +3581,51 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
         if (result.Status == OperationStatus.Ok && result.Data is not null)
         {
             tab.ApplyRemoteSettings(result.Data);
+            if (!string.IsNullOrWhiteSpace(tab.RemoteWallpaperPath))
+            {
+                _ = LoadRemoteWallpaperForTabAsync(tab, tab.SessionId, tab.RemoteWallpaperPath, cancellationToken);
+            }
+            else
+            {
+                tab.RemoteWallpaperBitmap = null;
+                if (ActiveWorkspace?.WorkspaceId == tab.WorkspaceId)
+                {
+                    NotifyEffectiveWallpaperChanged();
+                }
+            }
+        }
+    }
+
+    private async Task LoadRemoteWallpaperForTabAsync(
+        WorkspaceTabViewModel tab,
+        Guid sessionId,
+        string remotePath,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            await using var stream = await _sshSessionManager.ReadRegularFileAsync(sessionId, remotePath, 20L << 20, cancellationToken).ConfigureAwait(false);
+            using var ms = new MemoryStream();
+            await stream.CopyToAsync(ms, cancellationToken).ConfigureAwait(false);
+            var bitmap = HostWallpaperService.DecodeBitmapFromBytes(ms.ToArray());
+            if (bitmap is not null && tab.SessionId == sessionId)
+            {
+                PostToUi(() =>
+                {
+                    if (tab.SessionId == sessionId)
+                    {
+                        tab.RemoteWallpaperBitmap = bitmap;
+                        if (ActiveWorkspace?.WorkspaceId == tab.WorkspaceId)
+                        {
+                            NotifyEffectiveWallpaperChanged();
+                        }
+                    }
+                });
+            }
+        }
+        catch
+        {
+            // 远端壁纸不存在或读取失败时静默回退到全局桌面壁纸
         }
     }
 

@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using Avalonia.Media.Imaging;
 using CommunityToolkit.Mvvm.ComponentModel;
 using OctoDesk.Core.Models;
 
@@ -177,17 +178,30 @@ public sealed partial class WorkspaceTabViewModel : ObservableObject
         DiskSummary = snapshot.DiskRootPercent.HasValue ? $"{snapshot.DiskRootPercent.Value:0.#}%" : "未知";
     }
 
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasRemoteWallpaper))]
+    private string? _remoteWallpaperPath;
+
+    [ObservableProperty]
+    private Bitmap? _remoteWallpaperBitmap;
+
+    public bool HasRemoteWallpaper => !string.IsNullOrWhiteSpace(RemoteWallpaperPath);
+
     public void ApplyRemoteSettings(RemoteWorkspaceSettings settings)
     {
         IsFileGridView = settings.IsGridView;
         ShowHiddenFiles = settings.ShowHiddenFiles;
+        RemoteWallpaperPath = string.IsNullOrWhiteSpace(settings.WallpaperRemotePath)
+            ? null
+            : settings.WallpaperRemotePath.Trim();
     }
 
     public RemoteWorkspaceSettings ToRemoteSettings() => new(
         SchemaVersion: "1.0",
         FileManagerViewMode: IsFileGridView ? "grid" : "list",
         ShowHiddenFiles: ShowHiddenFiles,
-        UpdatedAt: DateTimeOffset.UtcNow);
+        UpdatedAt: DateTimeOffset.UtcNow,
+        WallpaperRemotePath: string.IsNullOrWhiteSpace(RemoteWallpaperPath) ? null : RemoteWallpaperPath.Trim());
 
     private void RebuildBreadcrumbs(string normalizedPath)
     {

@@ -1757,6 +1757,144 @@ public sealed partial class SshNetSessionManager : ISshSessionManager, IDisposab
         }
     }
 
+    private const long MaxRemoteWallpaperBytes = 20L * 1024 * 1024;
+    private static readonly HashSet<string> AllowedWallpaperExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".png", ".jpg", ".jpeg", ".webp", ".bmp"
+    };
+
+    public async Task<OperationResult<string>> SaveRemoteWallpaperAsync(
+        Guid sessionId,
+        string localImagePath,
+        CancellationToken cancellationToken)
+    {
+        var requestId = Guid.NewGuid();
+        var stopwatch = Stopwatch.StartNew();
+
+        if (!_sessions.TryGetValue(sessionId, out var session))
+        {
+            return FailureResult<string>(requestId, OperationStatus.Failed, "会话不存在或已断开。", 0);
+        }
+
+        if (session.SftpClient is null || !session.SftpClient.IsConnected)
+        {
+            return FailureResult<string>(requestId, OperationStatus.Failed, "SFTP 不可用，无法上传壁纸。", 0);
+        }
+
+        if (string.IsNullOrWhiteSpace(localImagePath) || !File.Exists(localImagePath))
+        {
+            return FailureResult<string>(requestId, OperationStatus.Failed, "所选本地图片文件不存在。", 0);
+        }
+
+        var ext = Path.GetExtension(localImagePath);
+        if (string.IsNullOrWhiteSpace(ext) || !AllowedWallpaperExtensions.Contains(ext))
+        {
+            return FailureResult<string>(requestId, OperationStatus.Failed, "仅支持 PNG、JPG、JPEG、WEBP、BMP 格式的壁纸图片。", 0);
+        }
+
+        var fileInfo = new FileInfo(localImagePath);
+        if (fileInfo.Length <= 0 || fileInfo.Length > MaxRemoteWallpaperBytes)
+        {
+            return FailureResult<string>(requestId, OperationStatus.Failed, "壁纸图片大小需在 20 MB 以内。", 0);
+        }
+
+        await session.SftpLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var (configDir, _) = ResolveRemoteSettingsPaths(session.SftpClient.WorkingDirectory);
+            var targetPath = $"{configDir}/wallpaper{ext.ToLowerInvariant()}";
+            var tempPath = $"{targetPath}.tmp.{Guid.NewGuid():N}";
+
+            await Task.Run(() =>
+            {
+                if (!session.SftpClient.Exists(configDir))
+                {
+                    session.SftpClient.CreateDirectory(configDir);
+                }
+
+                using (var input = File.OpenRead(localImagePath))
+                {
+                    session.SftpClient.UploadFile(input, tempPath, canOverride: true);
+                }
+
+                try
+                {
+                    // 清理同目录下其他扩展名的旧壁纸文件
+                    foreach (var oldExt in AllowedWallpaperExtensions)
+                    {
+                        var candidate = $"{configDir}/wallpaper{oldExt}";
+                        if (!string.Equals(candidate, targetPath, StringComparison.Ordinal) && session.SftpClient.Exists(candidate))
+                        {
+                            try { session.SftpClient.DeleteFile(candidate); } catch { }
+                        }
+                    }
+
+                    if (session.SftpClient.Exists(targetPath))
+                    {
+                        session.SftpClient.DeleteFile(targetPath);
+                    }
+
+                    session.SftpClient.RenameFile(tempPath, targetPath);
+                }
+                catch
+                {
+                    try { if (session.SftpClient.Exists(tempPath)) session.SftpClient.DeleteFile(tempPath); } catch { }
+                    throw;
+                }
+            }, cancellationToken).ConfigureAwait(false);
+
+            stopwatch.Stop();
+            return new OperationResult<string>(requestId, OperationStatus.Ok, 0, targetPath, null, stopwatch.ElapsedMilliseconds);
+        }
+        catch (Exception ex)
+        {
+            stopwatch.Stop();
+            return FailureResult<string>(requestId, OperationStatus.Failed, $"上传服务器壁纸失败：{ex.Message}", stopwatch.ElapsedMilliseconds);
+        }
+        finally
+        {
+            session.SftpLock.Release();
+        }
+    }
+
+    public async Task DeleteRemoteWallpaperAsync(
+        Guid sessionId,
+        string? remotePath,
+        CancellationToken cancellationToken)
+    {
+        if (!_sessions.TryGetValue(sessionId, out var session) || session.SftpClient is not { IsConnected: true })
+        {
+            return;
+        }
+
+        await session.SftpLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var (configDir, _) = ResolveRemoteSettingsPaths(session.SftpClient.WorkingDirectory);
+            await Task.Run(() =>
+            {
+                if (!string.IsNullOrWhiteSpace(remotePath) && remotePath.StartsWith(configDir + "/", StringComparison.Ordinal))
+                {
+                    try { if (session.SftpClient.Exists(remotePath)) session.SftpClient.DeleteFile(remotePath); } catch { }
+                }
+
+                foreach (var ext in AllowedWallpaperExtensions)
+                {
+                    var candidate = $"{configDir}/wallpaper{ext}";
+                    try { if (session.SftpClient.Exists(candidate)) session.SftpClient.DeleteFile(candidate); } catch { }
+                }
+            }, cancellationToken).ConfigureAwait(false);
+        }
+        catch
+        {
+            // 忽略远端清理失败
+        }
+        finally
+        {
+            session.SftpLock.Release();
+        }
+    }
+
     private static (string ConfigDir, string SettingsPath) ResolveRemoteSettingsPaths(string? workingDirectory)
     {
         var baseDir = string.IsNullOrWhiteSpace(workingDirectory) ? "/" : workingDirectory.TrimEnd('/');

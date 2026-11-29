@@ -41,6 +41,7 @@ public partial class MainWindow : CustomWindow
         _viewModel.PickHostDirectoryHandler = PickHostDirectoryAsync;
         _viewModel.PickSaveJsonFileHandler = PickSaveJsonFileAsync;
         _viewModel.PickOpenJsonFileHandler = PickOpenJsonFileAsync;
+        _viewModel.PickImageFileHandler = PickImageFileAsync;
         DataContext = viewModel;
         InitializeComponent();
         AddHandler(PointerPressedEvent, OnWindowTunnelPointerPressed, RoutingStrategies.Tunnel, handledEventsToo: true);
@@ -188,6 +189,35 @@ public partial class MainWindow : CustomWindow
             FileTypeFilter =
             [
                 new FilePickerFileType("JSON 配置文件") { Patterns = ["*.json"] },
+                FilePickerFileTypes.All
+            ]
+        });
+
+        if (files.Count == 0) return null;
+        var path = files[0].TryGetLocalPath()
+                   ?? (files[0].Path is { IsAbsoluteUri: true } u ? Uri.UnescapeDataString(u.LocalPath) : null);
+        return string.IsNullOrWhiteSpace(path) ? null : path;
+    }
+
+    private async Task<string?> PickImageFileAsync(string title)
+    {
+        if (StorageProvider is null || !StorageProvider.CanOpen) return null;
+
+        var picturesDir = Environment.GetFolderPath(Environment.SpecialFolder.MyPictures);
+        IStorageFolder? suggestedFolder = null;
+        if (!string.IsNullOrWhiteSpace(picturesDir) && Directory.Exists(picturesDir))
+        {
+            suggestedFolder = await StorageProvider.TryGetFolderFromPathAsync(new Uri(picturesDir));
+        }
+
+        var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = title,
+            AllowMultiple = false,
+            SuggestedStartLocation = suggestedFolder,
+            FileTypeFilter =
+            [
+                new FilePickerFileType("图片文件") { Patterns = ["*.png", "*.jpg", "*.jpeg", "*.webp", "*.bmp"] },
                 FilePickerFileTypes.All
             ]
         });

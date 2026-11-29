@@ -7,6 +7,7 @@
                        xmlns:models="using:OctoDesk.Core.Models"
                        xmlns:modules="using:OctoDesk.Modules.Views"
                        xmlns:terminal="using:OctoDesk.Terminal.Views"
+                       xmlns:dock="using:OctoDesk.App.Controls.Dock"
                        x:Class="OctoDesk.App.Views.MainWindow"
                        x:DataType="vm:DesktopShellViewModel"
                        Title="OctoDesk — Your servers. One desktop.">
@@ -23,13 +24,25 @@
               Padding="12,0"
               PointerPressed="OnChromePointerPressed">
         <Grid ColumnDefinitions="Auto,*,Auto">
-          <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" Margin="0,0,14,0">
-            <Button Classes="flat" Width="12" Height="12" CornerRadius="6" Background="{DynamicResource MacCloseBrush}"
-                    ToolTip.Tip="关闭窗口" Click="OnCloseTopWindowClick" />
-            <Button Classes="flat" Width="12" Height="12" CornerRadius="6" Background="{DynamicResource MacMinBrush}"
-                    ToolTip.Tip="最小化窗口" Click="OnMinimizeTopWindowClick" />
-            <Button Classes="flat" Width="12" Height="12" CornerRadius="6" Background="{DynamicResource MacMaxBrush}"
-                    ToolTip.Tip="最大化 / 还原" Click="OnMaximizeTopWindowClick" />
+          <StackPanel Grid.Column="0" Classes="traffic-lights" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" Margin="0,0,14,0">
+            <Button Classes="traffic-btn" Background="{DynamicResource MacCloseBrush}"
+                    ToolTip.Tip="关闭窗口" Click="OnCloseTopWindowClick">
+              <Canvas Width="12" Height="12">
+                <Path Data="{DynamicResource IconTrafficClose}" Stroke="#7A0000" StrokeThickness="1.5" StrokeLineCap="Round" />
+              </Canvas>
+            </Button>
+            <Button Classes="traffic-btn" Background="{DynamicResource MacMinBrush}"
+                    ToolTip.Tip="最小化窗口" Click="OnMinimizeTopWindowClick">
+              <Canvas Width="12" Height="12">
+                <Path Data="{DynamicResource IconTrafficMin}" Stroke="#8A5200" StrokeThickness="1.5" StrokeLineCap="Round" />
+              </Canvas>
+            </Button>
+            <Button Classes="traffic-btn" Background="{DynamicResource MacMaxBrush}"
+                    ToolTip.Tip="最大化 / 还原" Click="OnMaximizeTopWindowClick">
+              <Canvas Width="12" Height="12">
+                <Path Data="{DynamicResource IconTrafficMax}" Fill="#005B00" />
+              </Canvas>
+            </Button>
           </StackPanel>
 
           <ScrollViewer Grid.Column="1" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
@@ -178,69 +191,114 @@
 
       <!-- ==================== 3. 主虚拟桌面工作区 ==================== -->
       <Grid Grid.Row="2" x:Name="WorkspaceHostGrid">
-        <!-- 右侧 macOS 风格 Squircle 桌面图标 -->
+        <!-- 桌面壁纸层（服务器专属壁纸优先，否则跟随主窗口全局设置/宿主机桌面） -->
+        <Image Source="{Binding EffectiveDesktopWallpaper}"
+               IsVisible="{Binding HasEffectiveDesktopWallpaper}"
+               Stretch="UniformToFill"
+               IsHitTestVisible="False"
+               ZIndex="0" />
+
+        <!-- 右侧 macOS 风格分层质感 Squircle 桌面图标 -->
         <StackPanel HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,20,20,0" Spacing="12" ZIndex="5"
                     IsVisible="{Binding HasActiveWorkspace}">
           <Button Classes="flat" Command="{Binding OpenOrFocusWindowCommand}" CommandParameter="files"
-                  Background="Transparent" Padding="6" CornerRadius="10" Width="82">
+                  Background="Transparent" Padding="6" CornerRadius="10" Width="96">
             <StackPanel Spacing="5" HorizontalAlignment="Center">
-              <Border Width="46" Height="46" CornerRadius="11" HorizontalAlignment="Center"
-                      Background="{DynamicResource FolderBlueBrush}" BoxShadow="0 4 12 0 #30000000">
-                <Viewbox Width="24" Height="24" HorizontalAlignment="Center" VerticalAlignment="Center">
-                  <Path Data="{DynamicResource IconFolderFill}" Fill="#FFFFFF" />
+              <Border Width="46" Height="46" CornerRadius="12" HorizontalAlignment="Center"
+                      Background="{DynamicResource FolderBlueBrush}" BorderBrush="#48FFFFFF" BorderThickness="1"
+                      BoxShadow="0 5 14 0 #30000000">
+                <Viewbox Width="26" Height="26" HorizontalAlignment="Center" VerticalAlignment="Center">
+                  <Canvas Width="24" Height="24">
+                    <Path Data="M3,7.2 C3,5.8 4.1,4.8 5.5,4.8 L9.4,4.8 C10.1,4.8 10.8,5.1 11.3,5.6 L12.4,6.8 L18.5,6.8 C19.9,6.8 21,7.9 21,9.3 L21,17.2 C21,18.6 19.9,19.7 18.5,19.7 L5.5,19.7 C4.1,19.7 3,18.6 3,17.2 Z" Fill="#DDF2FF" />
+                    <Path Data="M3,9.8 C3,8.7 3.9,7.8 5,7.8 L19,7.8 C20.1,7.8 21,8.7 21,9.8 L21,17.4 C21,18.7 19.9,19.8 18.6,19.8 L5.4,19.8 C4.1,19.8 3,18.7 3,17.4 Z" Fill="#FFFFFF" />
+                  </Canvas>
                 </Viewbox>
               </Border>
-              <TextBlock Text="文件管理器" FontSize="11.5" FontWeight="Medium" HorizontalAlignment="Center" />
+              <Border Background="#7A141923" BorderBrush="#26FFFFFF" BorderThickness="0.75"
+                      CornerRadius="6" Padding="6,2" HorizontalAlignment="Center">
+                <TextBlock Text="文件管理器" FontSize="11.5" FontWeight="Medium" Foreground="#F8FAFC" HorizontalAlignment="Center" />
+              </Border>
             </StackPanel>
           </Button>
 
           <Button Classes="flat" Command="{Binding OpenOrFocusWindowCommand}" CommandParameter="terminal"
-                  Background="Transparent" Padding="6" CornerRadius="10" Width="82">
+                  Background="Transparent" Padding="6" CornerRadius="10" Width="96">
             <StackPanel Spacing="5" HorizontalAlignment="Center">
-              <Border Width="46" Height="46" CornerRadius="11" HorizontalAlignment="Center"
-                      Background="#1E2430" BoxShadow="0 4 12 0 #35000000">
-                <Viewbox Width="22" Height="22" HorizontalAlignment="Center" VerticalAlignment="Center">
-                  <Path Data="{DynamicResource IconTerminal}" Stroke="#67D6A2" StrokeThickness="2.2" StrokeLineCap="Round" StrokeJoin="Round" />
+              <Border Width="46" Height="46" CornerRadius="12" HorizontalAlignment="Center"
+                      Background="{DynamicResource IconBgTerminal}" BorderBrush="#38FFFFFF" BorderThickness="1"
+                      BoxShadow="0 5 14 0 #38000000">
+                <Viewbox Width="26" Height="26" HorizontalAlignment="Center" VerticalAlignment="Center">
+                  <Canvas Width="24" Height="24">
+                    <Border Canvas.Left="2.5" Canvas.Top="4" Width="19" Height="16" CornerRadius="3.5" Background="#16000000" BorderBrush="#38FFFFFF" BorderThickness="1" />
+                    <Path Data="M6.5,15 L10.5,11.5 L6.5,8" Stroke="#4ADE80" StrokeThickness="2.2" StrokeLineCap="Round" StrokeJoin="Round" />
+                    <Path Data="M12.5,15.5 L17.5,15.5" Stroke="#93C5FD" StrokeThickness="2.2" StrokeLineCap="Round" />
+                  </Canvas>
                 </Viewbox>
               </Border>
-              <TextBlock Text="终端" FontSize="11.5" FontWeight="Medium" HorizontalAlignment="Center" />
+              <Border Background="#7A141923" BorderBrush="#26FFFFFF" BorderThickness="0.75"
+                      CornerRadius="6" Padding="6,2" HorizontalAlignment="Center">
+                <TextBlock Text="终端" FontSize="11.5" FontWeight="Medium" Foreground="#F8FAFC" HorizontalAlignment="Center" />
+              </Border>
             </StackPanel>
           </Button>
 
           <Button Classes="flat" Command="{Binding OpenOrFocusWindowCommand}" CommandParameter="services"
-                  Background="Transparent" Padding="6" CornerRadius="10" Width="82">
+                  Background="Transparent" Padding="6" CornerRadius="10" Width="96">
             <StackPanel Spacing="5" HorizontalAlignment="Center">
-              <Border Width="46" Height="46" CornerRadius="11" HorizontalAlignment="Center"
-                      Background="#0284C7" BoxShadow="0 4 12 0 #30000000">
-                <Viewbox Width="22" Height="22" HorizontalAlignment="Center" VerticalAlignment="Center">
-                  <Path Data="{DynamicResource IconServer}" Stroke="#FFFFFF" StrokeThickness="1.9" StrokeLineCap="Round" StrokeJoin="Round" />
+              <Border Width="46" Height="46" CornerRadius="12" HorizontalAlignment="Center"
+                      Background="{DynamicResource IconBgServices}" BorderBrush="#48FFFFFF" BorderThickness="1"
+                      BoxShadow="0 5 14 0 #30000000">
+                <Viewbox Width="26" Height="26" HorizontalAlignment="Center" VerticalAlignment="Center">
+                  <Canvas Width="24" Height="24">
+                    <Border Canvas.Left="3" Canvas.Top="4" Width="18" Height="6.8" CornerRadius="2.2" Background="#F0F9FF" />
+                    <Border Canvas.Left="3" Canvas.Top="13.2" Width="18" Height="6.8" CornerRadius="2.2" Background="#CBEAFE" />
+                    <Ellipse Canvas.Left="5.5" Canvas.Top="6.1" Width="2.6" Height="2.6" Fill="#10B981" />
+                    <Ellipse Canvas.Left="5.5" Canvas.Top="15.3" Width="2.6" Height="2.6" Fill="#0284C7" />
+                    <Border Canvas.Left="10.5" Canvas.Top="6.6" Width="7.5" Height="1.6" CornerRadius="0.8" Background="#7DD3FC" />
+                    <Border Canvas.Left="10.5" Canvas.Top="15.8" Width="7.5" Height="1.6" CornerRadius="0.8" Background="#38BDF8" />
+                  </Canvas>
                 </Viewbox>
               </Border>
-              <TextBlock Text="服务管理" FontSize="11.5" FontWeight="Medium" HorizontalAlignment="Center" />
+              <Border Background="#7A141923" BorderBrush="#26FFFFFF" BorderThickness="0.75"
+                      CornerRadius="6" Padding="6,2" HorizontalAlignment="Center">
+                <TextBlock Text="服务管理" FontSize="11.5" FontWeight="Medium" Foreground="#F8FAFC" HorizontalAlignment="Center" />
+              </Border>
             </StackPanel>
           </Button>
 
           <Button Classes="flat" Command="{Binding OpenOrFocusWindowCommand}" CommandParameter="monitor"
-                  Background="Transparent" Padding="6" CornerRadius="10" Width="82">
+                  Background="Transparent" Padding="6" CornerRadius="10" Width="96">
             <StackPanel Spacing="5" HorizontalAlignment="Center">
-              <Border Width="46" Height="46" CornerRadius="11" HorizontalAlignment="Center"
-                      Background="#16A34A" BoxShadow="0 4 12 0 #30000000">
-                <Viewbox Width="22" Height="22" HorizontalAlignment="Center" VerticalAlignment="Center">
-                  <Path Data="{DynamicResource IconMonitor}" Stroke="#FFFFFF" StrokeThickness="2.1" StrokeLineCap="Round" StrokeJoin="Round" />
+              <Border Width="46" Height="46" CornerRadius="12" HorizontalAlignment="Center"
+                      Background="{DynamicResource IconBgMonitor}" BorderBrush="#48FFFFFF" BorderThickness="1"
+                      BoxShadow="0 5 14 0 #30000000">
+                <Viewbox Width="26" Height="26" HorizontalAlignment="Center" VerticalAlignment="Center">
+                  <Canvas Width="24" Height="24">
+                    <Path Data="M3,14 L7,14 L9.8,6.5 L14.2,17.5 L17,11.5 L21,11.5 L21,20 L3,20 Z" Fill="#35FFFFFF" />
+                    <Path Data="M3,14 L7,14 L9.8,6.5 L14.2,17.5 L17,11.5 L21,11.5" Stroke="#FFFFFF" StrokeThickness="2.2" StrokeLineCap="Round" StrokeJoin="Round" />
+                  </Canvas>
                 </Viewbox>
               </Border>
-              <TextBlock Text="活动监视器" FontSize="11.5" FontWeight="Medium" HorizontalAlignment="Center" />
+              <Border Background="#7A141923" BorderBrush="#26FFFFFF" BorderThickness="0.75"
+                      CornerRadius="6" Padding="6,2" HorizontalAlignment="Center">
+                <TextBlock Text="活动监视器" FontSize="11.5" FontWeight="Medium" Foreground="#F8FAFC" HorizontalAlignment="Center" />
+              </Border>
             </StackPanel>
           </Button>
 
           <Button Classes="flat" Command="{Binding OpenOrFocusWindowCommand}" CommandParameter="edit-tasks"
-                  Background="Transparent" Padding="6" CornerRadius="10" Width="82">
+                  Background="Transparent" Padding="6" CornerRadius="10" Width="96">
             <StackPanel Spacing="5" HorizontalAlignment="Center">
               <Grid Width="46" Height="46" HorizontalAlignment="Center">
-                <Border Width="46" Height="46" CornerRadius="11"
-                        Background="#7C3AED" BoxShadow="0 4 12 0 #30000000">
-                  <Viewbox Width="22" Height="22" HorizontalAlignment="Center" VerticalAlignment="Center">
-                    <Path Data="{DynamicResource IconEditTasks}" Stroke="#FFFFFF" StrokeThickness="1.9" StrokeLineCap="Round" StrokeJoin="Round" />
+                <Border Width="46" Height="46" CornerRadius="12"
+                        Background="{DynamicResource IconBgEditTasks}" BorderBrush="#48FFFFFF" BorderThickness="1"
+                        BoxShadow="0 5 14 0 #30000000">
+                  <Viewbox Width="26" Height="26" HorizontalAlignment="Center" VerticalAlignment="Center">
+                    <Canvas Width="24" Height="24">
+                      <Path Data="M5.5,3.5 L14.2,3.5 L18.5,7.8 L18.5,19.5 C18.5,20.3 17.8,21 17,21 L5.5,21 C4.7,21 4,20.3 4,19.5 L4,5 C4,4.2 4.7,3.5 5.5,3.5 Z" Fill="#F5F3FF" />
+                      <Path Data="M7.5,10.5 L14.5,10.5 M7.5,14 L12.5,14 M7.5,17.5 L10.5,17.5" Stroke="#C4B5FD" StrokeThickness="1.7" StrokeLineCap="Round" />
+                      <Path Data="M18.6,8.8 L20.6,10.8 L14.2,17.2 L11.4,18 L12.2,15.2 Z" Fill="#FBBF24" Stroke="#7C3AED" StrokeThickness="0.9" StrokeJoin="Round" />
+                    </Canvas>
                   </Viewbox>
                 </Border>
                 <Border IsVisible="{Binding HasActiveWorkspaceEditSessions}"
@@ -252,7 +310,10 @@
                              HorizontalAlignment="Center" VerticalAlignment="Center" />
                 </Border>
               </Grid>
-              <TextBlock Text="文件编辑任务" FontSize="11.5" FontWeight="Medium" HorizontalAlignment="Center" />
+              <Border Background="#7A141923" BorderBrush="#26FFFFFF" BorderThickness="0.75"
+                      CornerRadius="6" Padding="6,2" HorizontalAlignment="Center">
+                <TextBlock Text="文件编辑任务" FontSize="11.5" FontWeight="Medium" Foreground="#F8FAFC" HorizontalAlignment="Center" />
+              </Border>
             </StackPanel>
           </Button>
         </StackPanel>
@@ -302,18 +363,30 @@
                                   PointerMoved="OnVirtualWindowHeaderPointerMoved"
                                   PointerReleased="OnVirtualWindowHeaderPointerReleased">
                             <Grid ColumnDefinitions="Auto,*,Auto">
-                              <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
-                                <Button Classes="flat" Width="11" Height="11" CornerRadius="6" Background="{DynamicResource MacCloseBrush}"
+                              <StackPanel Grid.Column="0" Classes="traffic-lights" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                <Button Classes="traffic-btn" Background="{DynamicResource MacCloseBrush}"
                                         Command="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).CloseVirtualWindowCommand}"
                                         CommandParameter="{Binding}"
-                                        ToolTip.Tip="关闭虚拟窗口" />
-                                <Button Classes="flat" Width="11" Height="11" CornerRadius="6" Background="{DynamicResource MacMinBrush}"
+                                        ToolTip.Tip="关闭虚拟窗口">
+                                  <Canvas Width="12" Height="12">
+                                    <Path Data="{DynamicResource IconTrafficClose}" Stroke="#7A0000" StrokeThickness="1.5" StrokeLineCap="Round" />
+                                  </Canvas>
+                                </Button>
+                                <Button Classes="traffic-btn" Background="{DynamicResource MacMinBrush}"
                                         Command="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).MinimizeWindowCommand}"
                                         CommandParameter="{Binding}"
-                                        ToolTip.Tip="最小化至 Dock" />
-                                <Button Classes="flat" Width="11" Height="11" CornerRadius="6" Background="{DynamicResource MacMaxBrush}"
+                                        ToolTip.Tip="最小化至 Dock">
+                                  <Canvas Width="12" Height="12">
+                                    <Path Data="{DynamicResource IconTrafficMin}" Stroke="#8A5200" StrokeThickness="1.5" StrokeLineCap="Round" />
+                                  </Canvas>
+                                </Button>
+                                <Button Classes="traffic-btn" Background="{DynamicResource MacMaxBrush}"
                                         Click="OnVirtualWindowMaximizeClick"
-                                        ToolTip.Tip="最大化 / 还原" />
+                                        ToolTip.Tip="最大化 / 还原">
+                                  <Canvas Width="12" Height="12">
+                                    <Path Data="{DynamicResource IconTrafficMax}" Fill="#005B00" />
+                                  </Canvas>
+                                </Button>
                               </StackPanel>
 
                               <Grid Grid.Column="1" VerticalAlignment="Center">
@@ -547,28 +620,209 @@
                         </ItemsControl>
                       </ScrollViewer>
                     </Grid>
+
+                    <!-- 当前服务器偏好设置（样式与主窗口偏好设置一致：左菜单 + 右内容；配置保存到服务器 ~/.octoDeskSSH/） -->
+                    <Grid IsVisible="{Binding IsServerPreferences}" ColumnDefinitions="176,*">
+                      <Border Grid.Column="0"
+                              Background="{DynamicResource SurfaceSidebarBrush}"
+                              BorderBrush="{DynamicResource BorderBrushToken}"
+                              BorderThickness="0,0,1,0"
+                              Padding="10,14">
+                        <StackPanel Spacing="4">
+                          <TextBlock Text="当前服务器设置"
+                                     FontSize="11.5"
+                                     FontWeight="SemiBold"
+                                     Foreground="{DynamicResource MutedBrush}"
+                                     Margin="10,0,0,8" />
+
+                          <Button Classes="sidebar-nav"
+                                  HorizontalAlignment="Stretch"
+                                  HorizontalContentAlignment="Stretch"
+                                  Padding="0"
+                                  CornerRadius="8"
+                                  Command="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).SelectServerPreferencesSectionCommand}"
+                                  CommandParameter="0">
+                            <Grid>
+                              <Border CornerRadius="8"
+                                      Background="{DynamicResource SidebarActiveBgBrush}"
+                                      BorderBrush="{DynamicResource SidebarActiveBorderBrush}"
+                                      BorderThickness="1"
+                                      IsVisible="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).IsServerPreferencesDesktopSection}" />
+                              <Border CornerRadius="8" Padding="10,8">
+                                <Grid ColumnDefinitions="Auto,Auto,*">
+                                  <Border Grid.Column="0" Width="3" Height="16" CornerRadius="1.5"
+                                          Background="{DynamicResource AccentBrush}"
+                                          IsVisible="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).IsServerPreferencesDesktopSection}"
+                                          Margin="0,0,8,0" />
+                                  <Viewbox Grid.Column="1" Width="15" Height="15" Margin="0,0,8,0" VerticalAlignment="Center">
+                                    <Path Data="{DynamicResource IconFileImage}" Stroke="{DynamicResource AccentBrush}" StrokeThickness="1.8" StrokeLineCap="Round" StrokeJoin="Round" />
+                                  </Viewbox>
+                                  <TextBlock Grid.Column="2" Text="桌面外观" FontSize="13" FontWeight="Medium" Foreground="{DynamicResource TextBrush}" VerticalAlignment="Center" />
+                                </Grid>
+                              </Border>
+                            </Grid>
+                          </Button>
+
+                          <Button Classes="sidebar-nav"
+                                  HorizontalAlignment="Stretch"
+                                  HorizontalContentAlignment="Stretch"
+                                  Padding="0"
+                                  CornerRadius="8"
+                                  Command="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).SelectServerPreferencesSectionCommand}"
+                                  CommandParameter="1">
+                            <Grid>
+                              <Border CornerRadius="8"
+                                      Background="{DynamicResource SidebarActiveBgBrush}"
+                                      BorderBrush="{DynamicResource SidebarActiveBorderBrush}"
+                                      BorderThickness="1"
+                                      IsVisible="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).IsServerPreferencesFilesSection}" />
+                              <Border CornerRadius="8" Padding="10,8">
+                                <Grid ColumnDefinitions="Auto,Auto,*">
+                                  <Border Grid.Column="0" Width="3" Height="16" CornerRadius="1.5"
+                                          Background="{DynamicResource AccentBrush}"
+                                          IsVisible="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).IsServerPreferencesFilesSection}"
+                                          Margin="0,0,8,0" />
+                                  <Viewbox Grid.Column="1" Width="15" Height="15" Margin="0,0,8,0" VerticalAlignment="Center">
+                                    <Path Data="{DynamicResource IconFolderFill}" Fill="{DynamicResource FolderBlueBrush}" />
+                                  </Viewbox>
+                                  <TextBlock Grid.Column="2" Text="文件管理" FontSize="13" FontWeight="Medium" Foreground="{DynamicResource TextBrush}" VerticalAlignment="Center" />
+                                </Grid>
+                              </Border>
+                            </Grid>
+                          </Button>
+                        </StackPanel>
+                      </Border>
+
+                      <ScrollViewer Grid.Column="1"
+                                    VerticalScrollBarVisibility="Auto"
+                                    HorizontalScrollBarVisibility="Disabled">
+                        <Grid Margin="18,16,20,18">
+                          <!-- 1. 当前服务器桌面壁纸设置 -->
+                          <StackPanel IsVisible="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).IsServerPreferencesDesktopSection}"
+                                      Spacing="14">
+                            <Border Background="{DynamicResource SurfaceSecondaryBrush}"
+                                    BorderBrush="{DynamicResource BorderBrushToken}"
+                                    BorderThickness="1"
+                                    CornerRadius="10"
+                                    Padding="16">
+                              <StackPanel Spacing="12">
+                                <StackPanel Spacing="3">
+                                  <TextBlock Text="当前服务器桌面壁纸" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" />
+                                  <TextBlock Text="选择的图片将上传并保存到当前服务器的 ~/.octoDeskSSH/ 目录，配置同步写入 ~/.octoDeskSSH/setting.json。"
+                                             FontSize="12" Foreground="{DynamicResource MutedBrush}" TextWrapping="Wrap" />
+                                </StackPanel>
+
+                                <!-- 壁纸实时预览 -->
+                                <Border Height="148"
+                                        CornerRadius="8"
+                                        ClipToBounds="True"
+                                        Background="{DynamicResource SurfaceBrush}"
+                                        BorderBrush="{DynamicResource BorderBrushToken}"
+                                        BorderThickness="1">
+                                  <Grid>
+                                    <Image Source="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).EffectiveDesktopWallpaper}"
+                                           IsVisible="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).HasEffectiveDesktopWallpaper}"
+                                           Stretch="UniformToFill" />
+                                    <TextBlock Text="当前使用默认渐变背景"
+                                               IsVisible="{Binding !$parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).HasEffectiveDesktopWallpaper}"
+                                               FontSize="12"
+                                               Foreground="{DynamicResource MutedBrush}"
+                                               HorizontalAlignment="Center"
+                                               VerticalAlignment="Center" />
+                                    <Border HorizontalAlignment="Left" VerticalAlignment="Bottom"
+                                            Margin="10" CornerRadius="6" Padding="8,3"
+                                            Background="#AA0F172A">
+                                      <TextBlock FontSize="11" Foreground="#F8FAFC"
+                                                 Text="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).ActiveWorkspace.RemoteWallpaperPath, TargetNullValue='当前跟随主窗口全局桌面设置'}" />
+                                    </Border>
+                                  </Grid>
+                                </Border>
+
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                  <Button Classes="primary"
+                                          Content="选择图片并保存到服务器..."
+                                          Height="32"
+                                          Padding="14,0"
+                                          Command="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).UploadServerWallpaperCommand}" />
+                                  <Button Content="恢复跟随全局桌面"
+                                          Height="32"
+                                          Padding="12,0"
+                                          IsVisible="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).ActiveWorkspace.HasRemoteWallpaper, FallbackValue=False}"
+                                          Command="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).ResetServerWallpaperCommand}" />
+                                </StackPanel>
+
+                                <TextBlock Text="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).ServerPreferencesFeedback}"
+                                           IsVisible="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).ServerPreferencesFeedback, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                                           FontSize="12"
+                                           Foreground="{DynamicResource AccentBrush}"
+                                           TextWrapping="Wrap" />
+                              </StackPanel>
+                            </Border>
+                          </StackPanel>
+
+                          <!-- 2. 当前服务器文件管理偏好 -->
+                          <StackPanel IsVisible="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).IsServerPreferencesFilesSection}"
+                                      Spacing="14">
+                            <Border Background="{DynamicResource SurfaceSecondaryBrush}"
+                                    BorderBrush="{DynamicResource BorderBrushToken}"
+                                    BorderThickness="1"
+                                    CornerRadius="10"
+                                    Padding="16">
+                              <StackPanel Spacing="12">
+                                <StackPanel Spacing="3">
+                                  <TextBlock Text="文件管理器默认设置" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" />
+                                  <TextBlock Text="以下配置保存在当前服务器的 ~/.octoDeskSSH/setting.json 中，下次连接自动生效。"
+                                             FontSize="12" Foreground="{DynamicResource MutedBrush}" TextWrapping="Wrap" />
+                                </StackPanel>
+
+                                <CheckBox Content="默认显示隐藏文件（以 . 开头）"
+                                          IsChecked="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).ActiveWorkspace.ShowHiddenFiles, Mode=TwoWay, FallbackValue=True}"
+                                          Command="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).SaveActiveWorkspaceSettingsCommand}" />
+
+                                <CheckBox Content="默认使用网格视图浏览目录"
+                                          IsChecked="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).ActiveWorkspace.IsFileGridView, Mode=TwoWay, FallbackValue=False}"
+                                          Command="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).SaveActiveWorkspaceSettingsCommand}" />
+                              </StackPanel>
+                            </Border>
+                          </StackPanel>
+                        </Grid>
+                      </ScrollViewer>
+                    </Grid>
                           </Grid>
                         </Grid>
 
                         <!-- 文件管理器专用：macOS Finder 一体化窗口栏红黄绿控制按钮（悬浮在左侧边栏顶部） -->
                         <StackPanel IsVisible="{Binding IsFileManager}"
+                                    Classes="traffic-lights"
                                     Orientation="Horizontal"
-                                    Spacing="7"
+                                    Spacing="8"
                                     HorizontalAlignment="Left"
                                     VerticalAlignment="Top"
-                                    Margin="13,14,0,0"
+                                    Margin="13,13,0,0"
                                     ZIndex="5">
-                          <Button Classes="flat" Width="11" Height="11" CornerRadius="6" Background="{DynamicResource MacCloseBrush}"
+                          <Button Classes="traffic-btn" Background="{DynamicResource MacCloseBrush}"
                                   Command="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).CloseVirtualWindowCommand}"
                                   CommandParameter="{Binding}"
-                                  ToolTip.Tip="关闭虚拟窗口" />
-                          <Button Classes="flat" Width="11" Height="11" CornerRadius="6" Background="{DynamicResource MacMinBrush}"
+                                  ToolTip.Tip="关闭虚拟窗口">
+                            <Canvas Width="12" Height="12">
+                              <Path Data="{DynamicResource IconTrafficClose}" Stroke="#7A0000" StrokeThickness="1.5" StrokeLineCap="Round" />
+                            </Canvas>
+                          </Button>
+                          <Button Classes="traffic-btn" Background="{DynamicResource MacMinBrush}"
                                   Command="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).MinimizeWindowCommand}"
                                   CommandParameter="{Binding}"
-                                  ToolTip.Tip="最小化至 Dock" />
-                          <Button Classes="flat" Width="11" Height="11" CornerRadius="6" Background="{DynamicResource MacMaxBrush}"
+                                  ToolTip.Tip="最小化至 Dock">
+                            <Canvas Width="12" Height="12">
+                              <Path Data="{DynamicResource IconTrafficMin}" Stroke="#8A5200" StrokeThickness="1.5" StrokeLineCap="Round" />
+                            </Canvas>
+                          </Button>
+                          <Button Classes="traffic-btn" Background="{DynamicResource MacMaxBrush}"
                                   Click="OnVirtualWindowMaximizeClick"
-                                  ToolTip.Tip="最大化 / 还原" />
+                                  ToolTip.Tip="最大化 / 还原">
+                            <Canvas Width="12" Height="12">
+                              <Path Data="{DynamicResource IconTrafficMax}" Fill="#005B00" />
+                            </Canvas>
+                          </Button>
                         </StackPanel>
                       </Grid>
                     </Border>
@@ -1236,132 +1490,132 @@
           </Border>
         </Border>
 
-        <!-- ==================== 4. 底部 macOS 悬浮毛玻璃 Dock（位于未连接遮罩与弹窗下层） ==================== -->
-        <Border HorizontalAlignment="Center"
-                VerticalAlignment="Bottom"
-                Margin="0,0,0,12"
-                Height="60"
-                CornerRadius="{DynamicResource RadiusDock}"
-                BorderBrush="{DynamicResource DockGlassBorderBrush}"
-                BorderThickness="1"
-                BoxShadow="0 12 32 0 #26000000"
-                IsHitTestVisible="{Binding ActiveWorkspace.IsConnected, FallbackValue=False}"
-                ZIndex="30">
-          <Grid>
-            <ExperimentalAcrylicBorder IsHitTestVisible="False"
-                                       CornerRadius="{DynamicResource RadiusDock}">
-              <ExperimentalAcrylicBorder.Material>
-                <ExperimentalAcrylicMaterial BackgroundSource="Digger"
-                                             TintColor="{DynamicResource DockColor}"
-                                             TintOpacity="0.72"
-                                             MaterialOpacity="0.62"
-                                             FallbackColor="{DynamicResource DockColor}" />
-              </ExperimentalAcrylicBorder.Material>
-            </ExperimentalAcrylicBorder>
-            <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center" Margin="12,0">
-              <Button Classes="dock-item" Background="{DynamicResource PrimaryButtonBrush}"
-                      Command="{Binding LaunchViewerCommand}" IsVisible="{Binding DefaultAppInstalled}" ToolTip.Tip="{Binding DefaultAppName}">
-                <Viewbox Width="22" Height="22">
-                  <Path Data="{DynamicResource IconFileImage}" Stroke="White" StrokeThickness="1.8" />
-                </Viewbox>
-              </Button>
-              <Button Classes="dock-item" ToolTip.Tip="应用管理与运行窗口" Background="{DynamicResource SurfaceBrush}">
-                <Viewbox Width="20" Height="20"><Path Data="{DynamicResource IconViewGrid}" Stroke="{DynamicResource TextBrush}" StrokeThickness="1.8" /></Viewbox>
-                <Button.Flyout>
-                  <Flyout>
-                    <StackPanel Spacing="8" MinWidth="190">
-                      <TextBlock Text="应用程序" FontWeight="SemiBold" />
-                      <TextBlock Text="{Binding DefaultAppName}" IsVisible="{Binding DefaultAppInstalled}" />
-                      <TextBox IsVisible="{Binding DefaultAppInstalled}" Text="{Binding UpdatePackagePath}" Watermark="本地 .octoapp 更新包路径" />
-                      <Button IsVisible="{Binding DefaultAppInstalled}" Content="验证并更新" Command="{Binding UpdateDefaultAppCommand}" />
-                      <Button Content="打开文件查看器" IsVisible="{Binding EditorInstalled}" Command="{Binding LaunchEditorCommand}" />
-                      <Button Content="{Binding ManageEditorLabel}" Command="{Binding ManageEditorCommand}" />
-                      <Button Content="验证并更新文件查看器" IsVisible="{Binding EditorInstalled}" Command="{Binding UpdateEditorCommand}" />
-                      <Button Content="{Binding ManageDefaultAppLabel}" Command="{Binding ManageDefaultAppCommand}" />
-                      <ItemsControl ItemsSource="{Binding RunningApplicationWindows}">
-                        <ItemsControl.ItemTemplate>
-                          <DataTemplate x:DataType="vm:VirtualWindowViewModel">
-                            <Button Content="{Binding Title}" Command="{Binding RestoreApplicationCommand}" />
-                          </DataTemplate>
-                        </ItemsControl.ItemTemplate>
-                      </ItemsControl>
-                    </StackPanel>
-                  </Flyout>
-                </Button.Flyout>
-              </Button>
+        <!-- ==================== 4. 底部 macOS 悬浮毛玻璃 Dock（纯 SkiaSharp 真实壁纸采样模糊，位于未连接遮罩与弹窗下层） ==================== -->
+        <dock:DockControl x:Name="WorkspaceDockControl"
+                          HorizontalAlignment="Center"
+                          VerticalAlignment="Bottom"
+                          Margin="0,0,0,14"
+                          Height="72"
+                          WallpaperSource="{Binding EffectiveDesktopWallpaper}"
+                          BackdropHost="{Binding #WorkspaceHostGrid}"
+                          FallbackDesktopColor="{DynamicResource DesktopColor}"
+                          IsHitTestVisible="{Binding ActiveWorkspace.IsConnected, FallbackValue=False}"
+                          ZIndex="30">
+          <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center" Margin="14,0">
               <Button Classes="dock-item" Command="{Binding ToggleServerManagerCommand}"
-                      Background="#475569"
-                      ToolTip.Tip="服务器管理">
-                <Viewbox Width="20" Height="20" HorizontalAlignment="Center" VerticalAlignment="Center">
-                  <Path Data="{DynamicResource IconViewGrid}" Stroke="#FFFFFF" StrokeThickness="1.9" StrokeLineCap="Round" StrokeJoin="Round" />
+                      Background="{DynamicResource IconBgServerManager}"
+                      Tag="服务器管理">
+                <Viewbox Width="29" Height="29" HorizontalAlignment="Center" VerticalAlignment="Center">
+                  <Canvas Width="24" Height="24">
+                    <Border Canvas.Left="3.5" Canvas.Top="4" Width="17" Height="4.6" CornerRadius="1.8" Background="#F1F5F9" />
+                    <Border Canvas.Left="3.5" Canvas.Top="9.7" Width="17" Height="4.6" CornerRadius="1.8" Background="#CBD5E1" />
+                    <Border Canvas.Left="3.5" Canvas.Top="15.4" Width="17" Height="4.6" CornerRadius="1.8" Background="#94A3B8" />
+                    <Ellipse Canvas.Left="5.5" Canvas.Top="5.3" Width="2" Height="2" Fill="#22C55E" />
+                    <Ellipse Canvas.Left="5.5" Canvas.Top="11" Width="2" Height="2" Fill="#38BDF8" />
+                    <Ellipse Canvas.Left="5.5" Canvas.Top="16.7" Width="2" Height="2" Fill="#F59E0B" />
+                  </Canvas>
                 </Viewbox>
               </Button>
 
-              <Border Width="1" Height="30" Background="{DynamicResource BorderBrushToken}" Opacity="0.75" />
+              <Border Width="1" Height="38" Background="#48FFFFFF" />
 
               <Button Classes="dock-item" Command="{Binding OpenOrFocusWindowCommand}" CommandParameter="files"
                       Background="{DynamicResource FolderBlueBrush}"
-                      ToolTip.Tip="文件管理器">
-                <Viewbox Width="22" Height="22" HorizontalAlignment="Center" VerticalAlignment="Center">
-                  <Path Data="{DynamicResource IconFolderFill}" Fill="#FFFFFF" />
+                      Tag="文件管理器">
+                <Viewbox Width="30" Height="30" HorizontalAlignment="Center" VerticalAlignment="Center">
+                  <Canvas Width="24" Height="24">
+                    <Path Data="M3,7.2 C3,5.8 4.1,4.8 5.5,4.8 L9.4,4.8 C10.1,4.8 10.8,5.1 11.3,5.6 L12.4,6.8 L18.5,6.8 C19.9,6.8 21,7.9 21,9.3 L21,17.2 C21,18.6 19.9,19.7 18.5,19.7 L5.5,19.7 C4.1,19.7 3,18.6 3,17.2 Z" Fill="#DDF2FF" />
+                    <Path Data="M3,9.8 C3,8.7 3.9,7.8 5,7.8 L19,7.8 C20.1,7.8 21,8.7 21,9.8 L21,17.4 C21,18.7 19.9,19.8 18.6,19.8 L5.4,19.8 C4.1,19.8 3,18.7 3,17.4 Z" Fill="#FFFFFF" />
+                  </Canvas>
                 </Viewbox>
               </Button>
 
               <Button Classes="dock-item" Command="{Binding OpenOrFocusWindowCommand}" CommandParameter="terminal"
-                      Background="#1E2430"
-                      ToolTip.Tip="终端">
-                <Viewbox Width="20" Height="20" HorizontalAlignment="Center" VerticalAlignment="Center">
-                  <Path Data="{DynamicResource IconTerminal}" Stroke="#67D6A2" StrokeThickness="2.2" StrokeLineCap="Round" StrokeJoin="Round" />
+                      Background="{DynamicResource IconBgTerminal}"
+                      Tag="终端">
+                <Viewbox Width="30" Height="30" HorizontalAlignment="Center" VerticalAlignment="Center">
+                  <Canvas Width="24" Height="24">
+                    <Border Canvas.Left="2.5" Canvas.Top="4" Width="19" Height="16" CornerRadius="3.5" Background="#16000000" BorderBrush="#38FFFFFF" BorderThickness="1" />
+                    <Path Data="M6.5,15 L10.5,11.5 L6.5,8" Stroke="#4ADE80" StrokeThickness="2.2" StrokeLineCap="Round" StrokeJoin="Round" />
+                    <Path Data="M12.5,15.5 L17.5,15.5" Stroke="#93C5FD" StrokeThickness="2.2" StrokeLineCap="Round" />
+                  </Canvas>
                 </Viewbox>
               </Button>
 
               <Button Classes="dock-item" Command="{Binding OpenOrFocusWindowCommand}" CommandParameter="services"
-                      Background="#0284C7"
-                      ToolTip.Tip="服务管理">
-                <Viewbox Width="20" Height="20" HorizontalAlignment="Center" VerticalAlignment="Center">
-                  <Path Data="{DynamicResource IconServer}" Stroke="#FFFFFF" StrokeThickness="1.9" StrokeLineCap="Round" StrokeJoin="Round" />
+                      Background="{DynamicResource IconBgServices}"
+                      Tag="服务管理">
+                <Viewbox Width="30" Height="30" HorizontalAlignment="Center" VerticalAlignment="Center">
+                  <Canvas Width="24" Height="24">
+                    <Border Canvas.Left="3" Canvas.Top="4" Width="18" Height="6.8" CornerRadius="2.2" Background="#F0F9FF" />
+                    <Border Canvas.Left="3" Canvas.Top="13.2" Width="18" Height="6.8" CornerRadius="2.2" Background="#CBEAFE" />
+                    <Ellipse Canvas.Left="5.5" Canvas.Top="6.1" Width="2.6" Height="2.6" Fill="#10B981" />
+                    <Ellipse Canvas.Left="5.5" Canvas.Top="15.3" Width="2.6" Height="2.6" Fill="#0284C7" />
+                    <Border Canvas.Left="10.5" Canvas.Top="6.6" Width="7.5" Height="1.6" CornerRadius="0.8" Background="#7DD3FC" />
+                    <Border Canvas.Left="10.5" Canvas.Top="15.8" Width="7.5" Height="1.6" CornerRadius="0.8" Background="#38BDF8" />
+                  </Canvas>
                 </Viewbox>
               </Button>
 
               <Button Classes="dock-item" Command="{Binding OpenOrFocusWindowCommand}" CommandParameter="monitor"
-                      Background="#16A34A"
-                      ToolTip.Tip="活动监视器">
-                <Viewbox Width="20" Height="20" HorizontalAlignment="Center" VerticalAlignment="Center">
-                  <Path Data="{DynamicResource IconMonitor}" Stroke="#FFFFFF" StrokeThickness="2.1" StrokeLineCap="Round" StrokeJoin="Round" />
+                      Background="{DynamicResource IconBgMonitor}"
+                      Tag="活动监视器">
+                <Viewbox Width="30" Height="30" HorizontalAlignment="Center" VerticalAlignment="Center">
+                  <Canvas Width="24" Height="24">
+                    <Path Data="M3,14 L7,14 L9.8,6.5 L14.2,17.5 L17,11.5 L21,11.5 L21,20 L3,20 Z" Fill="#35FFFFFF" />
+                    <Path Data="M3,14 L7,14 L9.8,6.5 L14.2,17.5 L17,11.5 L21,11.5" Stroke="#FFFFFF" StrokeThickness="2.2" StrokeLineCap="Round" StrokeJoin="Round" />
+                  </Canvas>
                 </Viewbox>
               </Button>
 
               <Grid>
                 <Button Classes="dock-item" Command="{Binding OpenOrFocusWindowCommand}" CommandParameter="edit-tasks"
-                        Background="#7C3AED"
-                        ToolTip.Tip="文件编辑任务">
-                  <Viewbox Width="20" Height="20" HorizontalAlignment="Center" VerticalAlignment="Center">
-                    <Path Data="{DynamicResource IconEditTasks}" Stroke="#FFFFFF" StrokeThickness="1.9" StrokeLineCap="Round" StrokeJoin="Round" />
+                        Background="{DynamicResource IconBgEditTasks}"
+                        Tag="文件编辑任务">
+                  <Viewbox Width="30" Height="30" HorizontalAlignment="Center" VerticalAlignment="Center">
+                    <Canvas Width="24" Height="24">
+                      <Path Data="M5.5,3.5 L14.2,3.5 L18.5,7.8 L18.5,19.5 C18.5,20.3 17.8,21 17,21 L5.5,21 C4.7,21 4,20.3 4,19.5 L4,5 C4,4.2 4.7,3.5 5.5,3.5 Z" Fill="#F5F3FF" />
+                      <Path Data="M7.5,10.5 L14.5,10.5 M7.5,14 L12.5,14 M7.5,17.5 L10.5,17.5" Stroke="#C4B5FD" StrokeThickness="1.7" StrokeLineCap="Round" />
+                      <Path Data="M18.6,8.8 L20.6,10.8 L14.2,17.2 L11.4,18 L12.2,15.2 Z" Fill="#FBBF24" Stroke="#7C3AED" StrokeThickness="0.9" StrokeJoin="Round" />
+                    </Canvas>
                   </Viewbox>
                 </Button>
                 <Border IsVisible="{Binding HasActiveWorkspaceEditSessions}"
                         IsHitTestVisible="False"
                         HorizontalAlignment="Right" VerticalAlignment="Top"
-                        Margin="0,-3,-3,0" MinWidth="16" Height="16" Padding="4,0"
-                        CornerRadius="8" Background="{DynamicResource DangerBrush}">
+                        Margin="0,-3,-3,0" MinWidth="18" Height="18" Padding="5,0"
+                        CornerRadius="9" Background="{DynamicResource DangerBrush}">
                   <TextBlock Text="{Binding ActiveWorkspaceEditSessionCount}"
-                             FontSize="9.5" FontWeight="Bold" Foreground="#FFFFFF"
+                             FontSize="10.5" FontWeight="Bold" Foreground="#FFFFFF"
                              HorizontalAlignment="Center" VerticalAlignment="Center" />
                 </Border>
               </Grid>
 
-              <Border Width="1" Height="30" Background="{DynamicResource BorderBrushToken}" Opacity="0.75" />
+              <Border Width="1" Height="38" Background="#48FFFFFF" />
 
               <Button Classes="dock-item" Command="{Binding ToggleTaskCenterCommand}"
-                      Background="#0284C7"
-                      ToolTip.Tip="全局传输任务中心">
-                <Viewbox Width="20" Height="20" HorizontalAlignment="Center" VerticalAlignment="Center">
-                  <Path Data="{DynamicResource IconTransfer}" Stroke="#FFFFFF" StrokeThickness="2" StrokeLineCap="Round" StrokeJoin="Round" />
+                      Background="{DynamicResource IconBgTransfer}"
+                      Tag="全局传输任务中心">
+                <Viewbox Width="29" Height="29" HorizontalAlignment="Center" VerticalAlignment="Center">
+                  <Canvas Width="24" Height="24">
+                    <Path Data="M8,18.5 L8,5.5 M8,5.5 L4.5,9 M8,5.5 L11.5,9" Stroke="#FFFFFF" StrokeThickness="2.2" StrokeLineCap="Round" StrokeJoin="Round" />
+                    <Path Data="M16,5.5 L16,18.5 M16,18.5 L12.5,15 M16,18.5 L19.5,15" Stroke="#BAE6FD" StrokeThickness="2.2" StrokeLineCap="Round" StrokeJoin="Round" />
+                  </Canvas>
                 </Viewbox>
               </Button>
-            </StackPanel>
-          </Grid>
-        </Border>
+
+              <Button Classes="dock-item" Command="{Binding OpenOrFocusWindowCommand}" CommandParameter="server-preferences"
+                      Background="{DynamicResource IconBgPreferences}"
+                      Tag="偏好设置">
+                <Viewbox Width="29" Height="29" HorizontalAlignment="Center" VerticalAlignment="Center">
+                  <Canvas Width="24" Height="24">
+                    <Path Data="{DynamicResource IconSettings}" Stroke="#FFFFFF" StrokeThickness="1.9" StrokeLineCap="Round" StrokeJoin="Round" />
+                    <Ellipse Canvas.Left="9" Canvas.Top="9" Width="6" Height="6" Fill="#E2E8F0" />
+                  </Canvas>
+                </Viewbox>
+              </Button>
+          </StackPanel>
+        </dock:DockControl>
 
         <!-- ==================== 5. 偏好设置模态浮层（左菜单 + 右内容，支持 Esc 关闭） ==================== -->
         <Grid IsVisible="{Binding IsPreferencesOpen}"
@@ -1833,6 +2087,60 @@
                           </Border>
                         </Button>
                       </Grid>
+
+                      <!-- 全局默认桌面壁纸（统一作用于未单独设置壁纸的服务器；默认跟随宿主机桌面） -->
+                      <Border Background="{DynamicResource SurfaceSecondaryBrush}"
+                              BorderBrush="{DynamicResource BorderBrushToken}"
+                              BorderThickness="1"
+                              CornerRadius="10"
+                              Padding="16">
+                        <StackPanel Spacing="12">
+                          <StackPanel Spacing="3">
+                            <TextBlock Text="全局服务器桌面壁纸" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" />
+                            <TextBlock Text="统一设置所有服务器的默认桌面背景（默认跟随宿主机当前桌面）。各服务器也可在自身 Dock「偏好设置」中单独设置并保存到对应服务器。"
+                                       FontSize="12" Foreground="{DynamicResource MutedBrush}" TextWrapping="Wrap" />
+                          </StackPanel>
+
+                          <Border Height="118"
+                                  CornerRadius="8"
+                                  ClipToBounds="True"
+                                  Background="{DynamicResource SurfaceBrush}"
+                                  BorderBrush="{DynamicResource BorderBrushToken}"
+                                  BorderThickness="1">
+                            <Grid>
+                              <Image Source="{Binding GlobalWallpaperBitmap}"
+                                     IsVisible="{Binding GlobalWallpaperBitmap, Converter={x:Static ObjectConverters.IsNotNull}}"
+                                     Stretch="UniformToFill" />
+                              <TextBlock Text="默认纯净渐变背景"
+                                         IsVisible="{Binding GlobalWallpaperBitmap, Converter={x:Static ObjectConverters.IsNull}}"
+                                         FontSize="12"
+                                         Foreground="{DynamicResource MutedBrush}"
+                                         HorizontalAlignment="Center"
+                                         VerticalAlignment="Center" />
+                            </Grid>
+                          </Border>
+
+                          <WrapPanel Orientation="Horizontal">
+                            <Button Margin="0,0,8,6" Height="30" Padding="12,0"
+                                    Content="跟随宿主机桌面（默认）"
+                                    Command="{Binding SelectGlobalWallpaperHostCommand}" />
+                            <Button Margin="0,0,8,6" Height="30" Padding="12,0"
+                                    Classes="primary"
+                                    Content="选择自定义图片..."
+                                    Command="{Binding BrowseGlobalWallpaperImageCommand}" />
+                            <Button Margin="0,0,8,6" Height="30" Padding="12,0"
+                                    Content="使用默认渐变"
+                                    Command="{Binding SelectGlobalWallpaperGradientCommand}" />
+                          </WrapPanel>
+
+                          <TextBlock Text="{Binding GlobalWallpaperCustomPath, StringFormat='当前自定义图片：{0}'}"
+                                     IsVisible="{Binding IsGlobalWallpaperCustomMode}"
+                                     FontFamily="SF Mono, Menlo, Consolas, monospace"
+                                     FontSize="11"
+                                     Foreground="{DynamicResource MutedBrush}"
+                                     TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+                      </Border>
                     </StackPanel>
 
                     <!-- 3. 关于页 -->

@@ -51,10 +51,54 @@
   <StreamGeometry x:Key="IconTransfer">M7,4 L7,20 M7,4 L3.5,7.5 M7,4 L10.5,7.5 M17,20 L17,4 M17,20 L13.5,16.5 M17,20 L20.5,16.5</StreamGeometry>
   <StreamGeometry x:Key="IconExport">M12,3 L12,15 M12,15 L7.5,10.5 M12,15 L16.5,10.5 M4,17 L4,19 C4,20.1 4.9,21 6,21 L18,21 C19.1,21 20,20.1 20,19 L20,17</StreamGeometry>
 
-  <!-- 统一图标语义色 -->
+  <!-- macOS 红黄绿窗口按钮悬停符号（12x12 坐标系） -->
+  <StreamGeometry x:Key="IconTrafficClose">M3.4,3.4 L8.6,8.6 M8.6,3.4 L3.4,8.6</StreamGeometry>
+  <StreamGeometry x:Key="IconTrafficMin">M2.6,6 L9.4,6</StreamGeometry>
+  <StreamGeometry x:Key="IconTrafficMax">M2.8,7.6 L2.8,2.8 L7.6,2.8 Z M9.2,4.4 L9.2,9.2 L4.4,9.2 Z</StreamGeometry>
+
+  <!-- 统一图标语义色与 macOS 质感渐变底色 -->
   <LinearGradientBrush x:Key="FolderBlueBrush" StartPoint="0%,0%" EndPoint="0%,100%">
-    <GradientStop Offset="0.0" Color="#63B6FF" />
-    <GradientStop Offset="1.0" Color="#2C89F4" />
+    <GradientStop Offset="0.0" Color="#6BC5FF" />
+    <GradientStop Offset="1.0" Color="#1F7DF5" />
+  </LinearGradientBrush>
+  <LinearGradientBrush x:Key="IconBgPhotoViewer" StartPoint="0%,0%" EndPoint="0%,100%">
+    <GradientStop Offset="0.0" Color="#60A5FA" />
+    <GradientStop Offset="0.55" Color="#2563EB" />
+    <GradientStop Offset="1.0" Color="#1D4ED8" />
+  </LinearGradientBrush>
+  <LinearGradientBrush x:Key="IconBgApps" StartPoint="0%,0%" EndPoint="0%,100%">
+    <GradientStop Offset="0.0" Color="#FFFFFF" />
+    <GradientStop Offset="1.0" Color="#E2E8F0" />
+  </LinearGradientBrush>
+  <LinearGradientBrush x:Key="IconBgServerManager" StartPoint="0%,0%" EndPoint="0%,100%">
+    <GradientStop Offset="0.0" Color="#64748B" />
+    <GradientStop Offset="1.0" Color="#334155" />
+  </LinearGradientBrush>
+  <LinearGradientBrush x:Key="IconBgTerminal" StartPoint="0%,0%" EndPoint="0%,100%">
+    <GradientStop Offset="0.0" Color="#334155" />
+    <GradientStop Offset="0.35" Color="#1E293B" />
+    <GradientStop Offset="1.0" Color="#0F172A" />
+  </LinearGradientBrush>
+  <LinearGradientBrush x:Key="IconBgServices" StartPoint="0%,0%" EndPoint="0%,100%">
+    <GradientStop Offset="0.0" Color="#38BDF8" />
+    <GradientStop Offset="1.0" Color="#0369A1" />
+  </LinearGradientBrush>
+  <LinearGradientBrush x:Key="IconBgMonitor" StartPoint="0%,0%" EndPoint="0%,100%">
+    <GradientStop Offset="0.0" Color="#34D399" />
+    <GradientStop Offset="1.0" Color="#059669" />
+  </LinearGradientBrush>
+  <LinearGradientBrush x:Key="IconBgEditTasks" StartPoint="0%,0%" EndPoint="0%,100%">
+    <GradientStop Offset="0.0" Color="#A78BFA" />
+    <GradientStop Offset="1.0" Color="#6D28D9" />
+  </LinearGradientBrush>
+  <LinearGradientBrush x:Key="IconBgTransfer" StartPoint="0%,0%" EndPoint="0%,100%">
+    <GradientStop Offset="0.0" Color="#22D3EE" />
+    <GradientStop Offset="1.0" Color="#0284C7" />
+  </LinearGradientBrush>
+  <LinearGradientBrush x:Key="IconBgPreferences" StartPoint="0%,0%" EndPoint="0%,100%">
+    <GradientStop Offset="0.0" Color="#CBD5E1" />
+    <GradientStop Offset="0.5" Color="#94A3B8" />
+    <GradientStop Offset="1.0" Color="#475569" />
   </LinearGradientBrush>
   <SolidColorBrush x:Key="ImageIconBrush" Color="#10B981" />
   <SolidColorBrush x:Key="CodeIconBrush" Color="#2563EB" />
