@@ -714,7 +714,24 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
     private WorkspaceTabViewModel? _pendingDeleteWorkspace;
     private VirtualWindowViewModel? _pendingDeleteWindow;
     private string? _pendingDeleteDirectory;
-    private RemoteFileEntry? _pendingDeleteEntry;
+    private IReadOnlyList<RemoteFileEntry>? _pendingDeleteEntries;
+
+    // ===== 应用内部文件剪贴板（不写入操作系统剪贴板，支持同机与跨服务器复制/剪切） =====
+    private sealed record InternalFileClipboard(
+        Guid SourceWorkspaceId,
+        Guid SourceSessionId,
+        string SourceHostName,
+        string SourceDirectory,
+        IReadOnlyList<RemoteFileEntry> Entries,
+        bool IsCut);
+
+    private InternalFileClipboard? _internalClipboard;
+
+    [ObservableProperty]
+    private bool _hasInternalClipboard;
+
+    [ObservableProperty]
+    private string _pasteMenuHeader = "粘贴";
 
     // ===== 首次主机指纹确认弹窗 =====
     [ObservableProperty]
@@ -1379,12 +1396,315 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
     }
 
     /// <summary>
-    /// 请求永久删除文件或目录：弹出高危二次确认框，要求用户输入 1 后才允许删除，并明确提示不可恢复。
+    /// 将选中的单个或多个远端文件/目录记录到应用内部剪贴板（不写入系统剪贴板），用于同机或跨服务器复制。
     /// </summary>
     [RelayCommand]
-    public void RequestDeleteEntry(RemoteFileEntry? entry)
+    public void CopyEntries(object? target) => SetInternalClipboard(target, isCut: false);
+
+    /// <summary>
+    /// 将选中的单个或多个远端文件/目录记录到应用内部剪贴板（不写入系统剪贴板），用于同机或跨服务器剪切（目标校验成功后才删源）。
+    /// </summary>
+    [RelayCommand]
+    public void CutEntries(object? target) => SetInternalClipboard(target, isCut: true);
+
+    private void SetInternalClipboard(object? target, bool isCut)
     {
-        if (ActiveWorkspace is null || !ActiveWorkspace.IsConnected || entry is null)
+        if (ActiveWorkspace is null || !ActiveWorkspace.IsConnected || ActiveWorkspace.SessionId == Guid.Empty || target is null)
+        {
+            return;
+        }
+
+        IReadOnlyList<RemoteFileEntry> entries = target switch
+        {
+            IReadOnlyList<RemoteFileEntry> list => list
+                .Where(e => e is not null)
+                .DistinctBy(e => e.Name, StringComparer.Ordinal)
+                .ToArray(),
+            RemoteFileEntry single => [single],
+            _ => []
+        };
+
+        if (entries.Count == 0)
+        {
+            return;
+        }
+
+        var tab = ActiveWorkspace;
+        var window = GetActiveFileManagerWindow(tab);
+        var currentDir = window?.CurrentPath ?? tab.CurrentPath;
+
+        _internalClipboard = new InternalFileClipboard(
+            tab.WorkspaceId,
+            tab.SessionId,
+            tab.Name,
+            currentDir,
+            entries,
+            isCut);
+        HasInternalClipboard = true;
+        var actionText = isCut ? "移动粘贴" : "粘贴";
+        PasteMenuHeader = entries.Count == 1
+            ? $"{actionText} \"{entries[0].Name}\""
+            : $"{actionText} {entries.Count} 项";
+    }
+
+    /// <summary>
+    /// 将应用内部剪贴板中的文件/目录粘贴到当前文件管理器目录（自动区分同机操作与跨服务器有界流式传输）。
+    /// </summary>
+    [RelayCommand]
+    public async Task PasteEntriesAsync(CancellationToken cancellationToken)
+    {
+        var clip = _internalClipboard;
+        if (clip is null || clip.Entries.Count == 0)
+        {
+            return;
+        }
+
+        var targetTab = ActiveWorkspace;
+        if (targetTab is null || !targetTab.IsConnected || targetTab.SessionId == Guid.Empty)
+        {
+            ShowDialog("无法粘贴", "请先连接目标服务器后再执行粘贴。");
+            return;
+        }
+
+        var targetWindow = GetActiveFileManagerWindow(targetTab);
+        var targetDir = targetWindow?.CurrentPath ?? targetTab.CurrentPath;
+        var existingNames = new HashSet<string>(
+            (targetWindow?.Files ?? targetTab.Files).Select(f => f.Name),
+            StringComparer.Ordinal);
+
+        // 1. 同服务器复制 / 移动
+        if (clip.SourceSessionId == targetTab.SessionId)
+        {
+            var succeeded = 0;
+            var failures = new List<string>();
+            var sameDir = string.Equals(clip.SourceDirectory.TrimEnd('/'), targetDir.TrimEnd('/'), StringComparison.Ordinal);
+
+            foreach (var entry in clip.Entries)
+            {
+                if (clip.IsCut && sameDir)
+                {
+                    continue;
+                }
+
+                var targetName = FileNameConflictResolver.ResolveUniqueName(entry.Name, entry.IsDirectory, existingNames.Contains);
+                existingNames.Add(targetName);
+
+                var res = await _sshSessionManager.CopyOrMoveSameSessionAsync(
+                    targetTab.SessionId,
+                    clip.SourceDirectory,
+                    entry.Name,
+                    targetDir,
+                    targetName,
+                    clip.IsCut,
+                    cancellationToken);
+
+                if (res.Status == OperationStatus.Ok)
+                {
+                    succeeded++;
+                }
+                else
+                {
+                    failures.Add($"{entry.Name}：{res.Error ?? "操作失败"}");
+                }
+            }
+
+            if (clip.IsCut && failures.Count == 0)
+            {
+                ClearInternalClipboard();
+            }
+
+            if (succeeded > 0)
+            {
+                if (targetTab.IsConnected && string.Equals(targetWindow?.CurrentPath ?? targetTab.CurrentPath, targetDir, StringComparison.Ordinal))
+                {
+                    await LoadDirectoryForWindowAsync(targetTab, targetWindow, targetDir, pushHistory: false, cancellationToken);
+                }
+
+                // 若同机有其他打开的文件管理器窗口停留在源目录，也同步刷新
+                if (clip.IsCut && !sameDir && _windowsByWorkspace.TryGetValue(targetTab.WorkspaceId, out var wins))
+                {
+                    foreach (var w in wins.Where(w => w.IsFileManager && !ReferenceEquals(w, targetWindow) &&
+                                                      string.Equals(w.CurrentPath.TrimEnd('/'), clip.SourceDirectory.TrimEnd('/'), StringComparison.Ordinal)))
+                    {
+                        await LoadDirectoryForWindowAsync(targetTab, w, w.CurrentPath, pushHistory: false, cancellationToken);
+                    }
+                }
+            }
+
+            if (failures.Count > 0)
+            {
+                ShowDialog(clip.IsCut ? "部分移动失败" : "部分复制失败", string.Join("\n", failures.Take(8)));
+            }
+
+            return;
+        }
+
+        // 2. 跨服务器复制 / 移动（有界流式传输，剪切模式必须在目标校验成功后才删除源文件）
+        var sourceTab = Workspaces.FirstOrDefault(w => w.WorkspaceId == clip.SourceWorkspaceId);
+        if (sourceTab is null || !sourceTab.IsConnected || sourceTab.SessionId != clip.SourceSessionId)
+        {
+            ShowDialog("无法跨服务器粘贴", $"源服务器「{clip.SourceHostName}」已断开连接，无法读取源文件。");
+            return;
+        }
+
+        if (clip.IsCut)
+        {
+            // 先清空剪贴板防止重复触发同一批跨机剪切，真正删除源仍在目标校验成功后执行
+            ClearInternalClipboard();
+        }
+
+        foreach (var entry in clip.Entries)
+        {
+            var targetName = FileNameConflictResolver.ResolveUniqueName(entry.Name, entry.IsDirectory, existingNames.Contains);
+            existingNames.Add(targetName);
+
+            var taskId = Guid.NewGuid();
+            var srcFullPath = clip.SourceDirectory == "/" ? "/" + entry.Name : $"{clip.SourceDirectory.TrimEnd('/')}/{entry.Name}";
+            var transferItem = new UploadTransferItem(
+                taskId,
+                targetTab.WorkspaceId,
+                destinationHostName: targetTab.Name,
+                itemName: targetName,
+                destinationPath: targetDir,
+                isDirectory: entry.IsDirectory,
+                direction: clip.IsCut ? TransferDirection.CrossServerMove : TransferDirection.CrossServerCopy,
+                sourceHostName: clip.SourceHostName,
+                sourcePath: srcFullPath);
+
+            var cts = new CancellationTokenSource();
+            _uploadCtsMap[taskId] = cts;
+
+            Transfers.Insert(0, transferItem);
+            IsDesktopTransferDismissed = false;
+            OnPropertyChanged(nameof(ActiveTransferCount));
+            OnPropertyChanged(nameof(HasNoTransfers));
+            OnPropertyChanged(nameof(ShowDesktopTransferOverlay));
+
+            _ = ExecuteCrossServerTransferTaskAsync(
+                sourceTab,
+                targetTab,
+                targetWindow,
+                clip.SourceSessionId,
+                targetTab.SessionId,
+                clip.SourceDirectory,
+                entry,
+                targetDir,
+                targetName,
+                clip.IsCut,
+                transferItem,
+                cts);
+        }
+    }
+
+    private void ClearInternalClipboard()
+    {
+        _internalClipboard = null;
+        HasInternalClipboard = false;
+        PasteMenuHeader = "粘贴";
+    }
+
+    private async Task ExecuteCrossServerTransferTaskAsync(
+        WorkspaceTabViewModel sourceTab,
+        WorkspaceTabViewModel targetTab,
+        VirtualWindowViewModel? targetWindow,
+        Guid sourceSessionId,
+        Guid targetSessionId,
+        string sourceDirectory,
+        RemoteFileEntry entry,
+        string destinationDirectory,
+        string targetName,
+        bool deleteSourceAfterVerified,
+        UploadTransferItem transferItem,
+        CancellationTokenSource cts)
+    {
+        var progress = new Progress<UploadProgressReport>(report =>
+        {
+            Dispatcher.UIThread.Post(() => transferItem.ApplyProgress(report));
+        });
+
+        try
+        {
+            var result = await _sshSessionManager.TransferBetweenSessionsAsync(
+                sourceSessionId,
+                targetSessionId,
+                transferItem.TaskId,
+                sourceDirectory,
+                entry.Name,
+                entry.IsDirectory,
+                destinationDirectory,
+                targetName,
+                deleteSourceAfterVerified,
+                progress,
+                cts.Token);
+
+            await Dispatcher.UIThread.InvokeAsync(async () =>
+            {
+                if (result.Status == OperationStatus.Ok)
+                {
+                    transferItem.MarkCompleted(Math.Max(1, result.Data));
+                    if (targetTab.IsConnected && string.Equals(targetWindow?.CurrentPath ?? targetTab.CurrentPath, destinationDirectory, StringComparison.Ordinal))
+                    {
+                        await LoadDirectoryForWindowAsync(targetTab, targetWindow, destinationDirectory, pushHistory: false, CancellationToken.None);
+                    }
+
+                    if (deleteSourceAfterVerified && sourceTab.IsConnected && _windowsByWorkspace.TryGetValue(sourceTab.WorkspaceId, out var srcWins))
+                    {
+                        foreach (var w in srcWins.Where(w => w.IsFileManager &&
+                                                             string.Equals(w.CurrentPath.TrimEnd('/'), sourceDirectory.TrimEnd('/'), StringComparison.Ordinal)))
+                        {
+                            await LoadDirectoryForWindowAsync(sourceTab, w, w.CurrentPath, pushHistory: false, CancellationToken.None);
+                        }
+                    }
+                }
+                else if (result.Status == OperationStatus.Cancelled)
+                {
+                    transferItem.MarkCancelled();
+                }
+                else
+                {
+                    transferItem.MarkFailed(result.Error ?? "跨服务器传输失败");
+                }
+            });
+        }
+        catch (Exception ex)
+        {
+            await Dispatcher.UIThread.InvokeAsync(() =>
+                transferItem.MarkFailed($"传输异常：{ex.Message}"));
+        }
+        finally
+        {
+            _uploadCtsMap.TryRemove(transferItem.TaskId, out _);
+            cts.Dispose();
+            await Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                OnPropertyChanged(nameof(ActiveTransferCount));
+                OnPropertyChanged(nameof(ShowDesktopTransferOverlay));
+            });
+        }
+    }
+
+    /// <summary>
+    /// 请求永久删除单个或多个文件/目录：弹出高危二次确认框，要求用户输入 1 后才允许删除，并明确提示不可恢复。
+    /// </summary>
+    [RelayCommand]
+    public void RequestDeleteEntry(object? target)
+    {
+        if (ActiveWorkspace is null || !ActiveWorkspace.IsConnected || target is null)
+        {
+            return;
+        }
+
+        IReadOnlyList<RemoteFileEntry> entries = target switch
+        {
+            IReadOnlyList<RemoteFileEntry> list => list
+                .Where(e => e is not null)
+                .DistinctBy(e => e.Name, StringComparer.Ordinal)
+                .ToArray(),
+            RemoteFileEntry single => [single],
+            _ => []
+        };
+
+        if (entries.Count == 0)
         {
             return;
         }
@@ -1392,25 +1712,48 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
         var targetTab = ActiveWorkspace;
         var targetWindow = GetActiveFileManagerWindow(targetTab);
         var currentDir = targetWindow?.CurrentPath ?? targetTab.CurrentPath;
-        var fullPath = currentDir == "/" ? "/" + entry.Name : $"{currentDir}/{entry.Name}";
 
         _pendingActionUnit = null;
         _pendingActionType = null;
         _pendingDeleteWorkspace = targetTab;
         _pendingDeleteWindow = targetWindow;
         _pendingDeleteDirectory = currentDir;
-        _pendingDeleteEntry = entry;
+        _pendingDeleteEntries = entries;
 
         DialogConfirmInput = string.Empty;
         DialogConfirmButtonText = "确认永久删除";
         IsDialogConfirmMode = true;
         IsDialogInputConfirmMode = true;
-        DialogTitle = entry.IsDirectory ? "永久删除目录确认" : "永久删除文件确认";
-        DialogMessage =
-            $"目标服务器：{targetTab.Name}（{targetTab.AddressDisplay}）\n" +
-            $"删除路径：{fullPath}\n\n" +
-            "警告：此操作将直接从服务器永久删除该目标，删除后不可恢复（无回收站）。\n" +
-            "请在下方输入 1 后点击「确认永久删除」。";
+
+        if (entries.Count == 1)
+        {
+            var entry = entries[0];
+            var fullPath = currentDir == "/" ? "/" + entry.Name : $"{currentDir}/{entry.Name}";
+            DialogTitle = entry.IsDirectory ? "永久删除目录确认" : "永久删除文件确认";
+            DialogMessage =
+                $"目标服务器：{targetTab.Name}（{targetTab.AddressDisplay}）\n" +
+                $"删除路径：{fullPath}\n\n" +
+                "警告：此操作将直接从服务器永久删除该目标，删除后不可恢复（无回收站）。\n" +
+                "请在下方输入 1 后点击「确认永久删除」。";
+        }
+        else
+        {
+            const int maxPreview = 5;
+            var previewNames = string.Join("、", entries.Take(maxPreview).Select(e => e.Name));
+            if (entries.Count > maxPreview)
+            {
+                previewNames += $" 等共 {entries.Count} 项";
+            }
+
+            DialogTitle = $"永久删除所选 {entries.Count} 项确认";
+            DialogMessage =
+                $"目标服务器：{targetTab.Name}（{targetTab.AddressDisplay}）\n" +
+                $"所在目录：{currentDir}\n" +
+                $"待删除项：{previewNames}\n\n" +
+                $"警告：此操作将直接从服务器永久删除这 {entries.Count} 个目标，删除后不可恢复（无回收站）。\n" +
+                "请在下方输入 1 后点击「确认永久删除」。";
+        }
+
         IsDialogOpen = true;
     }
 
@@ -2154,7 +2497,7 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
 
         _pendingActionUnit = SelectedService.UnitName;
         _pendingActionType = actionName;
-        _pendingDeleteEntry = null;
+        _pendingDeleteEntries = null;
         IsDialogInputConfirmMode = false;
         DialogConfirmInput = string.Empty;
         DialogConfirmButtonText = "确认执行";
@@ -2182,29 +2525,43 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
         IsDialogInputConfirmMode = false;
         DialogConfirmInput = string.Empty;
 
-        // 1. 永久删除文件/目录确认分支
-        if (wasInputConfirm && _pendingDeleteEntry is not null && _pendingDeleteWorkspace is not null && _pendingDeleteDirectory is not null)
+        // 1. 永久删除单个或多个文件/目录确认分支
+        if (wasInputConfirm && _pendingDeleteEntries is { Count: > 0 } entries && _pendingDeleteWorkspace is not null && _pendingDeleteDirectory is not null)
         {
             var tab = _pendingDeleteWorkspace;
             var window = _pendingDeleteWindow;
             var dir = _pendingDeleteDirectory;
-            var entry = _pendingDeleteEntry;
             _pendingDeleteWorkspace = null;
             _pendingDeleteWindow = null;
             _pendingDeleteDirectory = null;
-            _pendingDeleteEntry = null;
+            _pendingDeleteEntries = null;
 
-            var delResult = await _sshSessionManager.DeleteEntryAsync(tab.SessionId, dir, entry.Name, cancellationToken);
-            if (delResult.Status == OperationStatus.Ok)
+            var deletedCount = 0;
+            var failures = new List<string>();
+            foreach (var entry in entries)
             {
-                if (tab.IsConnected && string.Equals(window?.CurrentPath ?? tab.CurrentPath, dir, StringComparison.Ordinal))
+                var delResult = await _sshSessionManager.DeleteEntryAsync(tab.SessionId, dir, entry.Name, cancellationToken);
+                if (delResult.Status == OperationStatus.Ok)
                 {
-                    await LoadDirectoryForWindowAsync(tab, window, dir, pushHistory: false, cancellationToken);
+                    deletedCount++;
+                }
+                else
+                {
+                    failures.Add($"{entry.Name}：{delResult.Error ?? "无法删除，请检查权限"}");
                 }
             }
-            else
+
+            if (deletedCount > 0 && tab.IsConnected && string.Equals(window?.CurrentPath ?? tab.CurrentPath, dir, StringComparison.Ordinal))
             {
-                ShowDialog("删除失败", delResult.Error ?? "无法删除目标，请检查权限。");
+                await LoadDirectoryForWindowAsync(tab, window, dir, pushHistory: false, cancellationToken);
+            }
+
+            if (failures.Count > 0)
+            {
+                var title = deletedCount > 0
+                    ? $"部分删除失败（成功 {deletedCount} 项，失败 {failures.Count} 项）"
+                    : "删除失败";
+                ShowDialog(title, string.Join("\n", failures.Take(8)));
             }
 
             return;
@@ -2449,7 +2806,7 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
         _pendingDeleteWorkspace = null;
         _pendingDeleteWindow = null;
         _pendingDeleteDirectory = null;
-        _pendingDeleteEntry = null;
+        _pendingDeleteEntries = null;
         DialogTitle = title;
         DialogMessage = message;
         IsDialogOpen = true;
@@ -2467,7 +2824,7 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
         _pendingDeleteWorkspace = null;
         _pendingDeleteWindow = null;
         _pendingDeleteDirectory = null;
-        _pendingDeleteEntry = null;
+        _pendingDeleteEntries = null;
         IsDialogOpen = false;
     }
 

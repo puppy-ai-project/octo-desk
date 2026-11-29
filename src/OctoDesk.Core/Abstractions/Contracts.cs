@@ -63,6 +63,30 @@ public interface ISshSessionManager
         string entryName,
         CancellationToken cancellationToken);
 
+    Task<OperationResult<string>> CopyOrMoveSameSessionAsync(
+        Guid sessionId,
+        string sourceDirectory,
+        string entryName,
+        string destinationDirectory,
+        string targetName,
+        bool isMove,
+        CancellationToken cancellationToken)
+        => throw new NotSupportedException("当前后端不支持同机复制或移动。");
+
+    Task<OperationResult<int>> TransferBetweenSessionsAsync(
+        Guid sourceSessionId,
+        Guid targetSessionId,
+        Guid taskId,
+        string sourceDirectory,
+        string entryName,
+        bool isDirectory,
+        string destinationDirectory,
+        string targetName,
+        bool deleteSourceAfterVerified,
+        IProgress<UploadProgressReport>? progress,
+        CancellationToken cancellationToken)
+        => throw new NotSupportedException("当前后端不支持跨服务器文件传输。");
+
     Task<OperationResult<string>> CompressPathAsync(
         Guid sessionId,
         Guid taskId,

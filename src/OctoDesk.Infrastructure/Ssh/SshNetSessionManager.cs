@@ -769,6 +769,324 @@ public sealed partial class SshNetSessionManager : ISshSessionManager, IDisposab
     }
 
     /// <summary>
+    /// 同服务器内复制或移动文件/目录（严格防命令注入，并禁止将目录复制/移动到自身或子目录中）。
+    /// </summary>
+    public async Task<OperationResult<string>> CopyOrMoveSameSessionAsync(
+        Guid sessionId,
+        string sourceDirectory,
+        string entryName,
+        string destinationDirectory,
+        string targetName,
+        bool isMove,
+        CancellationToken cancellationToken)
+    {
+        var requestId = Guid.NewGuid();
+        var stopwatch = Stopwatch.StartNew();
+
+        if (!_sessions.TryGetValue(sessionId, out var session) || !session.SshClient.IsConnected)
+        {
+            return FailureResult<string>(requestId, OperationStatus.Failed, "SSH 会话未连接。", 0);
+        }
+
+        if (!IsValidSinglePathSegment(entryName) || !IsValidSinglePathSegment(targetName))
+        {
+            return FailureResult<string>(requestId, OperationStatus.Failed, "源或目标文件名无效。", 0);
+        }
+
+        var normalizedSrcDir = NormalizeUnixDirectory(sourceDirectory);
+        var normalizedDstDir = NormalizeUnixDirectory(destinationDirectory);
+        var srcPath = CombineUnixPath(normalizedSrcDir, entryName);
+        var dstPath = CombineUnixPath(normalizedDstDir, targetName);
+
+        if (string.IsNullOrWhiteSpace(srcPath) || srcPath == "/")
+        {
+            return FailureResult<string>(requestId, OperationStatus.Failed, "禁止复制或移动根目录。", 0);
+        }
+
+        if (string.Equals(normalizedDstDir, srcPath, StringComparison.Ordinal) ||
+            normalizedDstDir.StartsWith(srcPath.TrimEnd('/') + "/", StringComparison.Ordinal))
+        {
+            return FailureResult<string>(requestId, OperationStatus.Failed, "不能将目录复制或移动到自身或其子目录中。", 0);
+        }
+
+        if (string.Equals(srcPath, dstPath, StringComparison.Ordinal))
+        {
+            stopwatch.Stop();
+            return new OperationResult<string>(requestId, OperationStatus.Ok, 0, dstPath, null, stopwatch.ElapsedMilliseconds);
+        }
+
+        var opVerb = isMove ? "mv" : "cp -a";
+        var command = $"LC_ALL=C {opVerb} -- {EscapePosixSingleQuoted(srcPath)} {EscapePosixSingleQuoted(dstPath)}";
+        try
+        {
+            var (exitCode, stdout, stderr) = await RunExecDetailedAsync(session, command, cancellationToken).ConfigureAwait(false);
+            stopwatch.Stop();
+
+            if (exitCode != 0)
+            {
+                var detail = string.IsNullOrWhiteSpace(stderr) ? stdout : stderr;
+                var label = isMove ? "移动" : "复制";
+                return new OperationResult<string>(
+                    requestId,
+                    OperationStatus.Failed,
+                    exitCode,
+                    null,
+                    string.IsNullOrWhiteSpace(detail) ? $"{label}失败（退出码 {exitCode}）。" : detail.Trim(),
+                    stopwatch.ElapsedMilliseconds);
+            }
+
+            return new OperationResult<string>(requestId, OperationStatus.Ok, 0, dstPath, null, stopwatch.ElapsedMilliseconds);
+        }
+        catch (Exception ex)
+        {
+            stopwatch.Stop();
+            var label = isMove ? "移动" : "复制";
+            return FailureResult<string>(requestId, OperationStatus.Failed, $"{label}失败：{ex.Message}", stopwatch.ElapsedMilliseconds);
+        }
+    }
+
+    /// <summary>
+    /// 跨服务器有界流式复制/移动文件或目录（64 KB 有界缓冲，不落盘宿主机）；
+    /// 当 deleteSourceAfterVerified 为 true（剪切/移动）时，必须在目标端全部文件写入并完成大小校验成功后，才允许删除源服务器文件。
+    /// </summary>
+    public async Task<OperationResult<int>> TransferBetweenSessionsAsync(
+        Guid sourceSessionId,
+        Guid targetSessionId,
+        Guid taskId,
+        string sourceDirectory,
+        string entryName,
+        bool isDirectory,
+        string destinationDirectory,
+        string targetName,
+        bool deleteSourceAfterVerified,
+        IProgress<UploadProgressReport>? progress,
+        CancellationToken cancellationToken)
+    {
+        var requestId = Guid.NewGuid();
+        var stopwatch = Stopwatch.StartNew();
+
+        if (!_sessions.TryGetValue(sourceSessionId, out var sourceSession) || sourceSession.SftpClient is not { IsConnected: true } srcClient)
+        {
+            return FailureResult<int>(requestId, OperationStatus.Failed, "源服务器 SFTP 会话已断开。", 0);
+        }
+
+        if (!_sessions.TryGetValue(targetSessionId, out var targetSession) || targetSession.SftpClient is not { IsConnected: true } dstClient)
+        {
+            return FailureResult<int>(requestId, OperationStatus.Failed, "目标服务器 SFTP 会话已断开。", 0);
+        }
+
+        if (!IsValidSinglePathSegment(entryName) || !IsValidSinglePathSegment(targetName))
+        {
+            return FailureResult<int>(requestId, OperationStatus.Failed, "源或目标名称无效。", 0);
+        }
+
+        var normalizedSrcDir = NormalizeUnixDirectory(sourceDirectory);
+        var normalizedDstDir = NormalizeUnixDirectory(destinationDirectory);
+        var srcRoot = CombineUnixPath(normalizedSrcDir, entryName);
+        var dstRoot = CombineUnixPath(normalizedDstDir, targetName);
+
+        // 按确定性顺序获取双端 SFTP 锁，杜绝双向并发传输时的死锁
+        var firstLock = sourceSessionId.CompareTo(targetSessionId) <= 0 ? sourceSession.SftpLock : targetSession.SftpLock;
+        var secondLock = ReferenceEquals(firstLock, sourceSession.SftpLock) ? targetSession.SftpLock : sourceSession.SftpLock;
+        var acquiredFirst = false;
+        var acquiredSecond = false;
+
+        try
+        {
+            await firstLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+            acquiredFirst = true;
+            if (!ReferenceEquals(firstLock, secondLock))
+            {
+                await secondLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+                acquiredSecond = true;
+            }
+
+            var filesToTransfer = new List<(string SrcFile, string DstFile, long Size)>();
+            var dirsToCreate = new List<string>();
+
+            await Task.Run(() =>
+            {
+                if (!isDirectory)
+                {
+                    var attr = srcClient.GetAttributes(srcRoot);
+                    if (!attr.IsRegularFile)
+                    {
+                        throw new IOException("仅支持跨服务器传输普通文件或目录。");
+                    }
+
+                    filesToTransfer.Add((srcRoot, dstRoot, Math.Max(0, attr.Size)));
+                }
+                else
+                {
+                    dirsToCreate.Add(dstRoot);
+                    var queue = new Queue<(string Src, string Dst)>();
+                    queue.Enqueue((srcRoot, dstRoot));
+
+                    while (queue.Count > 0)
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        var (curSrc, curDst) = queue.Dequeue();
+                        foreach (var item in srcClient.ListDirectory(curSrc))
+                        {
+                            if (item.Name is "." or "..") continue;
+                            if (item.IsSymbolicLink) continue;
+
+                            var childDst = CombineUnixPath(curDst, item.Name);
+                            if (item.IsDirectory)
+                            {
+                                dirsToCreate.Add(childDst);
+                                queue.Enqueue((item.FullName, childDst));
+                            }
+                            else if (item.IsRegularFile)
+                            {
+                                filesToTransfer.Add((item.FullName, childDst, Math.Max(0, item.Length)));
+                            }
+                        }
+                    }
+                }
+            }, cancellationToken).ConfigureAwait(false);
+
+            var totalBytes = filesToTransfer.Sum(f => f.Size);
+            long transferredBytes = 0;
+            var totalFiles = filesToTransfer.Count;
+            var completedFiles = 0;
+            var lastReportTick = Environment.TickCount64;
+            var buffer = new byte[65536];
+
+            // 1. 在目标服务器创建目录结构
+            await Task.Run(() =>
+            {
+                foreach (var dir in dirsToCreate)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (!dstClient.Exists(dir))
+                    {
+                        dstClient.CreateDirectory(dir);
+                    }
+                }
+            }, cancellationToken).ConfigureAwait(false);
+
+            // 2. 逐文件 64 KB 有界流式传输 + 逐文件目标大小校验
+            foreach (var (srcFile, dstFile, expectedSize) in filesToTransfer)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+
+                await using var input = srcClient.OpenRead(srcFile);
+                await using (var output = dstClient.Create(dstFile))
+                {
+                    while (true)
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        var read = await input.ReadAsync(buffer.AsMemory(0, buffer.Length), cancellationToken).ConfigureAwait(false);
+                        if (read == 0) break;
+
+                        await output.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
+                        transferredBytes += read;
+
+                        var now = Environment.TickCount64;
+                        if (now - lastReportTick >= 120)
+                        {
+                            lastReportTick = now;
+                            var elapsedSec = Math.Max(0.1, stopwatch.Elapsed.TotalSeconds);
+                            progress?.Report(new UploadProgressReport(
+                                taskId,
+                                deleteSourceAfterVerified ? "跨机流式移动中…" : "跨机流式复制中…",
+                                transferredBytes,
+                                Math.Max(totalBytes, transferredBytes),
+                                transferredBytes / elapsedSec,
+                                completedFiles,
+                                Math.Max(1, totalFiles),
+                                Path.GetFileName(srcFile)));
+                        }
+                    }
+
+                    await output.FlushAsync(cancellationToken).ConfigureAwait(false);
+                }
+
+                // 强制目标校验：确认目标文件存在且字节数与源文件严格一致
+                var verifiedSize = await Task.Run(() =>
+                {
+                    var dstAttr = dstClient.GetAttributes(dstFile);
+                    return dstAttr.IsRegularFile ? dstAttr.Size : -1L;
+                }, cancellationToken).ConfigureAwait(false);
+
+                if (verifiedSize != expectedSize)
+                {
+                    throw new IOException($"目标文件校验失败：{Path.GetFileName(dstFile)}（期望 {expectedSize} B，实际 {verifiedSize} B），已保留源文件。");
+                }
+
+                completedFiles++;
+            }
+
+            // 释放双端 SFTP 锁后再执行源端删除，避免持锁阻塞其他操作
+            if (acquiredSecond)
+            {
+                secondLock.Release();
+                acquiredSecond = false;
+            }
+            if (acquiredFirst)
+            {
+                firstLock.Release();
+                acquiredFirst = false;
+            }
+
+            // 3. 剪切/移动模式：仅在全部文件目标校验成功后才删除源服务器文件
+            if (deleteSourceAfterVerified)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                progress?.Report(new UploadProgressReport(
+                    taskId,
+                    "目标校验通过，正在清理源文件…",
+                    totalBytes,
+                    Math.Max(1, totalBytes),
+                    transferredBytes / Math.Max(0.1, stopwatch.Elapsed.TotalSeconds),
+                    completedFiles,
+                    Math.Max(1, totalFiles),
+                    entryName));
+
+                var deleteResult = await DeleteEntryAsync(sourceSessionId, normalizedSrcDir, entryName, cancellationToken).ConfigureAwait(false);
+                if (deleteResult.Status != OperationStatus.Ok)
+                {
+                    stopwatch.Stop();
+                    return FailureResult<int>(
+                        requestId,
+                        OperationStatus.Failed,
+                        $"文件已成功复制到目标服务器，但删除源文件失败：{deleteResult.Error}",
+                        stopwatch.ElapsedMilliseconds);
+                }
+            }
+
+            stopwatch.Stop();
+            progress?.Report(new UploadProgressReport(
+                taskId,
+                deleteSourceAfterVerified ? "跨机移动完成（已校验）" : "跨机复制完成",
+                totalBytes,
+                Math.Max(1, totalBytes),
+                transferredBytes / Math.Max(0.1, stopwatch.Elapsed.TotalSeconds),
+                completedFiles,
+                Math.Max(1, totalFiles),
+                entryName));
+
+            return new OperationResult<int>(requestId, OperationStatus.Ok, 0, Math.Max(1, completedFiles), null, stopwatch.ElapsedMilliseconds);
+        }
+        catch (OperationCanceledException)
+        {
+            stopwatch.Stop();
+            return FailureResult<int>(requestId, OperationStatus.Cancelled, "跨服务器传输已取消（源文件未删除）。", stopwatch.ElapsedMilliseconds);
+        }
+        catch (Exception ex)
+        {
+            stopwatch.Stop();
+            return FailureResult<int>(requestId, OperationStatus.Failed, $"跨服务器传输失败：{ex.Message}", stopwatch.ElapsedMilliseconds);
+        }
+        finally
+        {
+            if (acquiredSecond) secondLock.Release();
+            if (acquiredFirst) firstLock.Release();
+        }
+    }
+
+    /// <summary>
     /// 在目标服务器上流式压缩指定文件/目录或当前整个目录为 .tar.gz（先写入临时文件并排除自身，实时上报进度，支持取消）。
     /// </summary>
     public async Task<OperationResult<string>> CompressPathAsync(

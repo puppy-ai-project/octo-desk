@@ -95,6 +95,21 @@ public partial class FileManagerView : UserControl
     public static readonly StyledProperty<ICommand?> DeleteEntryCommandProperty =
         AvaloniaProperty.Register<FileManagerView, ICommand?>(nameof(DeleteEntryCommand));
 
+    public static readonly StyledProperty<ICommand?> CopyEntriesCommandProperty =
+        AvaloniaProperty.Register<FileManagerView, ICommand?>(nameof(CopyEntriesCommand));
+
+    public static readonly StyledProperty<ICommand?> CutEntriesCommandProperty =
+        AvaloniaProperty.Register<FileManagerView, ICommand?>(nameof(CutEntriesCommand));
+
+    public static readonly StyledProperty<ICommand?> PasteEntriesCommandProperty =
+        AvaloniaProperty.Register<FileManagerView, ICommand?>(nameof(PasteEntriesCommand));
+
+    public static readonly StyledProperty<bool> CanPasteEntriesProperty =
+        AvaloniaProperty.Register<FileManagerView, bool>(nameof(CanPasteEntries));
+
+    public static readonly StyledProperty<string> PasteMenuHeaderProperty =
+        AvaloniaProperty.Register<FileManagerView, string>(nameof(PasteMenuHeader), "粘贴");
+
     public static readonly StyledProperty<ICommand?> CompressTargetCommandProperty =
         AvaloniaProperty.Register<FileManagerView, ICommand?>(nameof(CompressTargetCommand));
 
@@ -233,6 +248,11 @@ public partial class FileManagerView : UserControl
     public Func<RemoteFileEntry, string, Task<bool>>? RenameEntryHandler { get => GetValue(RenameEntryHandlerProperty); set => SetValue(RenameEntryHandlerProperty, value); }
     public Func<bool, Task<RemoteFileEntry?>>? CreateEntryHandler { get => GetValue(CreateEntryHandlerProperty); set => SetValue(CreateEntryHandlerProperty, value); }
     public ICommand? DeleteEntryCommand { get => GetValue(DeleteEntryCommandProperty); set => SetValue(DeleteEntryCommandProperty, value); }
+    public ICommand? CopyEntriesCommand { get => GetValue(CopyEntriesCommandProperty); set => SetValue(CopyEntriesCommandProperty, value); }
+    public ICommand? CutEntriesCommand { get => GetValue(CutEntriesCommandProperty); set => SetValue(CutEntriesCommandProperty, value); }
+    public ICommand? PasteEntriesCommand { get => GetValue(PasteEntriesCommandProperty); set => SetValue(PasteEntriesCommandProperty, value); }
+    public bool CanPasteEntries { get => GetValue(CanPasteEntriesProperty); set => SetValue(CanPasteEntriesProperty, value); }
+    public string PasteMenuHeader { get => GetValue(PasteMenuHeaderProperty); set => SetValue(PasteMenuHeaderProperty, value); }
     public ICommand? CompressTargetCommand { get => GetValue(CompressTargetCommandProperty); set => SetValue(CompressTargetCommandProperty, value); }
     public ICommand? ExtractArchiveCommand { get => GetValue(ExtractArchiveCommandProperty); set => SetValue(ExtractArchiveCommandProperty, value); }
     public bool IsRemoteDragActive { get => GetValue(IsRemoteDragActiveProperty); set => SetValue(IsRemoteDragActiveProperty, value); }
@@ -794,6 +814,21 @@ public partial class FileManagerView : UserControl
                     ExtractItemMenuItem.IsVisible = !isMultiSelect && !entry.IsDirectory && entry.IsArchive;
                 }
 
+                if (CopyItemMenuItem is not null)
+                {
+                    CopyItemMenuItem.Header = isMultiSelect ? $"复制所选 {selectedCount} 项" : "复制";
+                }
+
+                if (CutItemMenuItem is not null)
+                {
+                    CutItemMenuItem.Header = isMultiSelect ? $"剪切所选 {selectedCount} 项" : "剪切";
+                }
+
+                if (DeleteItemMenuItem is not null)
+                {
+                    DeleteItemMenuItem.Header = isMultiSelect ? $"删除所选 {selectedCount} 项" : "删除";
+                }
+
                 itemMenu.Open(targetControl);
                 e.Handled = true;
             }
@@ -808,14 +843,69 @@ public partial class FileManagerView : UserControl
                     CompressCurrentDirMenuItem.Header = $"压缩 \"{dirLabel}\"";
                 }
 
+                if (PasteEmptyAreaMenuItem is not null)
+                {
+                    PasteEmptyAreaMenuItem.IsEnabled = CanPasteEntries;
+                    PasteEmptyAreaMenuItem.Header = string.IsNullOrWhiteSpace(PasteMenuHeader) ? "粘贴" : PasteMenuHeader;
+                }
+
                 emptyMenu.Open(targetControl);
                 e.Handled = true;
             }
         }
     }
 
+    private void OnCopySelectedContextClick(object? sender, RoutedEventArgs e)
+    {
+        if (_selectedEntries.Count > 1)
+        {
+            var payload = _selectedEntries.ToArray();
+            if (CopyEntriesCommand?.CanExecute(payload) == true) CopyEntriesCommand.Execute(payload);
+            return;
+        }
+
+        if (SelectedFile is not null && CopyEntriesCommand?.CanExecute(SelectedFile) == true)
+        {
+            CopyEntriesCommand.Execute(SelectedFile);
+        }
+    }
+
+    private void OnCutSelectedContextClick(object? sender, RoutedEventArgs e)
+    {
+        if (_selectedEntries.Count > 1)
+        {
+            var payload = _selectedEntries.ToArray();
+            if (CutEntriesCommand?.CanExecute(payload) == true) CutEntriesCommand.Execute(payload);
+            return;
+        }
+
+        if (SelectedFile is not null && CutEntriesCommand?.CanExecute(SelectedFile) == true)
+        {
+            CutEntriesCommand.Execute(SelectedFile);
+        }
+    }
+
+    private void OnPasteContextClick(object? sender, RoutedEventArgs e)
+    {
+        if (CanPasteEntries && PasteEntriesCommand?.CanExecute(null) == true)
+        {
+            PasteEntriesCommand.Execute(null);
+        }
+    }
+
     private void OnDeleteSelectedContextClick(object? sender, RoutedEventArgs e)
     {
+        if (_selectedEntries.Count > 1)
+        {
+            var payload = _selectedEntries.ToArray();
+            if (DeleteEntryCommand?.CanExecute(payload) == true)
+            {
+                DeleteEntryCommand.Execute(payload);
+            }
+
+            return;
+        }
+
         if (SelectedFile is not null && DeleteEntryCommand?.CanExecute(SelectedFile) == true)
         {
             DeleteEntryCommand.Execute(SelectedFile);

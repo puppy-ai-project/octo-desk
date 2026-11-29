@@ -11,7 +11,9 @@ public enum TransferDirection
     UploadToServer,
     DownloadToLocal,
     Compress,
-    Extract
+    Extract,
+    CrossServerCopy,
+    CrossServerMove
 }
 
 /// <summary>
@@ -84,6 +86,8 @@ public sealed class UploadTransferItem : INotifyPropertyChanged
         TransferDirection.DownloadToLocal => "下载",
         TransferDirection.Compress => "压缩",
         TransferDirection.Extract => "解压",
+        TransferDirection.CrossServerCopy => "跨机复制",
+        TransferDirection.CrossServerMove => "跨机移动",
         _ => "上传"
     };
 
