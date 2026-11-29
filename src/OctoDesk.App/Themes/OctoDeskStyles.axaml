@@ -195,51 +195,6 @@
     <Setter Property="Template">
       <ControlTemplate>
         <Grid ClipToBounds="False">
-          <!-- macOS Dock 悬浮上方气泡提示（圆角胶囊 + 居中向下小三角，悬停瞬时平滑浮现） -->
-          <StackPanel x:Name="DockTooltipBubble"
-                      IsHitTestVisible="False"
-                      HorizontalAlignment="Center"
-                      VerticalAlignment="Top"
-                      Margin="-90,-42,-90,0"
-                      Opacity="0"
-                      ZIndex="50">
-            <StackPanel.Transitions>
-              <Transitions>
-                <DoubleTransition Property="Opacity" Duration="0:0:0.12" />
-              </Transitions>
-            </StackPanel.Transitions>
-            <Border CornerRadius="13"
-                    BorderBrush="{DynamicResource DockGlassBorderBrush}"
-                    BorderThickness="1"
-                    HorizontalAlignment="Center"
-                    BoxShadow="0 6 18 0 #26000000">
-              <Grid>
-                <ExperimentalAcrylicBorder IsHitTestVisible="False"
-                                           CornerRadius="13">
-                  <ExperimentalAcrylicBorder.Material>
-                    <ExperimentalAcrylicMaterial BackgroundSource="Digger"
-                                                 TintColor="{DynamicResource DockColor}"
-                                                 TintOpacity="0.60"
-                                                 MaterialOpacity="0.55"
-                                                 FallbackColor="{DynamicResource DockColor}" />
-                  </ExperimentalAcrylicBorder.Material>
-                </ExperimentalAcrylicBorder>
-                <TextBlock Text="{Binding Tag, RelativeSource={RelativeSource TemplatedParent}}"
-                           Margin="11,4"
-                           FontSize="11.5"
-                           FontWeight="Medium"
-                           Foreground="{DynamicResource TextBrush}"
-                           TextWrapping="NoWrap"
-                           HorizontalAlignment="Center"
-                           VerticalAlignment="Center" />
-              </Grid>
-            </Border>
-            <Canvas Width="12" Height="6" HorizontalAlignment="Center" Margin="0,-1,0,0">
-              <Path Data="M0,0 L6,6 L12,0 Z" Fill="{DynamicResource DockBrush}" />
-              <Path Data="M0.5,0 L6,5.5 L11.5,0" Stroke="{DynamicResource DockGlassBorderBrush}" StrokeThickness="1" StrokeLineCap="Round" StrokeJoin="Round" />
-            </Canvas>
-          </StackPanel>
-
           <Border x:Name="DockIconBg"
                   Background="{TemplateBinding Background}"
                   CornerRadius="{TemplateBinding CornerRadius}"
@@ -288,9 +243,6 @@
   </Style>
   <Style Selector="Button.dock-item:pointerover">
     <Setter Property="RenderTransform" Value="translateY(-4px) scale(1.09)" />
-  </Style>
-  <Style Selector="Button.dock-item:pointerover /template/ StackPanel#DockTooltipBubble">
-    <Setter Property="Opacity" Value="1" />
   </Style>
   <Style Selector="Button.dock-item:pointerover /template/ Border#DockHoverSheen">
     <Setter Property="Opacity" Value="1" />

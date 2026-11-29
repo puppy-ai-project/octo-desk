@@ -45,7 +45,21 @@ public partial class MainWindow : CustomWindow
         DataContext = viewModel;
         InitializeComponent();
         AddHandler(PointerPressedEvent, OnWindowTunnelPointerPressed, RoutingStrategies.Tunnel, handledEventsToo: true);
+        _viewModel.PropertyChanged += OnViewModelPropertyChanged;
         Opened += OnMainWindowOpened;
+        Closed += (_, _) =>
+        {
+            _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
+            WorkspaceDockTooltipPresenter?.HideImmediately();
+        };
+    }
+
+    private void OnViewModelPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (string.Equals(e.PropertyName, nameof(DesktopShellViewModel.ActiveWorkspace), StringComparison.Ordinal))
+        {
+            WorkspaceDockTooltipPresenter?.HideImmediately();
+        }
     }
 
     private async Task<string?> PickHostApplicationAsync(string title)

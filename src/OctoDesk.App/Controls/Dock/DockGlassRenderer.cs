@@ -105,7 +105,10 @@ public static class DockGlassRenderer
             hostSizeDip,
             dockRectInHostDip,
             safeDpi,
-            options))
+            options.BlurSigma,
+            options.Saturation,
+            options.RenderScale,
+            3.0))
         {
             if (blurredBackdrop is not null)
             {
@@ -177,23 +180,27 @@ public static class DockGlassRenderer
     }
 
     /// <summary>
-    /// 按 RenderScale 在扩展采样的离屏画布中执行防黑边高斯模糊与饱和度增强，返回与 Dock 区域精确对齐的 SKImage。
+    /// 按 RenderScale 在扩展采样的离屏画布中执行防黑边高斯模糊与饱和度增强，返回与目标区域精确对齐的 SKImage。
+    /// 供 Dock 本体与 DockTooltip 共用，避免重复建设背景采样引擎。
     /// </summary>
-    private static SKImage? RenderBlurredBackdropImage(
+    internal static SKImage? RenderBlurredBackdropImage(
         SKImage? wallpaperImage,
         SKColor fallbackDesktopColor,
         Size hostSizeDip,
-        Rect dockRectInHostDip,
+        Rect targetRectInHostDip,
         double dpiScale,
-        DockGlassOptions options)
+        double blurSigmaDip,
+        double saturation,
+        double renderScale,
+        double samplePaddingMultiplier = 3.0)
     {
-        var blurScale = Math.Clamp(dpiScale * Math.Clamp(options.RenderScale, 0.25, 1.0), 0.5, 2.0);
-        var sigmaDip = Math.Max(0.0, options.BlurSigma);
+        var blurScale = Math.Clamp(dpiScale * Math.Clamp(renderScale, 0.25, 1.0), 0.5, 2.0);
+        var sigmaDip = Math.Max(0.0, blurSigmaDip);
         // 扩展采样区域（>= 3 * sigma），配合 Clamp 平铺杜绝模糊边缘黑边
-        var padDip = Math.Ceiling(sigmaDip * 3.0) + 4.0;
+        var padDip = Math.Ceiling(sigmaDip * Math.Max(1.0, samplePaddingMultiplier)) + 4.0;
 
-        var expandedDipW = dockRectInHostDip.Width + padDip * 2.0;
-        var expandedDipH = dockRectInHostDip.Height + padDip * 2.0;
+        var expandedDipW = targetRectInHostDip.Width + padDip * 2.0;
+        var expandedDipH = targetRectInHostDip.Height + padDip * 2.0;
         var expandedPxW = Math.Max(2, (int)Math.Ceiling(expandedDipW * blurScale));
         var expandedPxH = Math.Max(2, (int)Math.Ceiling(expandedDipH * blurScale));
 
@@ -214,10 +221,10 @@ public static class DockGlassRenderer
 
             // 将壁纸像素坐标系映射到扩展采样画布像素坐标系：
             // hostDip = imgPx * scale + offset
-            // samplePx = (hostDip - (dockRect.Origin - padDip)) * blurScale
+            // samplePx = (hostDip - (targetRect.Origin - padDip)) * blurScale
             var totalScale = (float)(scale * blurScale);
-            var tx = (float)((offsetX - (dockRectInHostDip.X - padDip)) * blurScale);
-            var ty = (float)((offsetY - (dockRectInHostDip.Y - padDip)) * blurScale);
+            var tx = (float)((offsetX - (targetRectInHostDip.X - padDip)) * blurScale);
+            var ty = (float)((offsetY - (targetRectInHostDip.Y - padDip)) * blurScale);
             var shaderMatrix = SKMatrix.CreateScaleTranslation(totalScale, totalScale, tx, ty);
 
             using var shader = SKShader.CreateImage(
@@ -237,9 +244,9 @@ public static class DockGlassRenderer
         sampleCanvas.Flush();
         using var sampledSnapshot = sampleSurface.Snapshot();
 
-        // 在最终模糊输出画布上执行高斯模糊 + 饱和度增强，并精准裁剪回 Dock 内部区域
-        var cropPxW = Math.Max(1, (int)Math.Ceiling(dockRectInHostDip.Width * blurScale));
-        var cropPxH = Math.Max(1, (int)Math.Ceiling(dockRectInHostDip.Height * blurScale));
+        // 在最终模糊输出画布上执行高斯模糊 + 饱和度增强，并精准裁剪回目标内部区域
+        var cropPxW = Math.Max(1, (int)Math.Ceiling(targetRectInHostDip.Width * blurScale));
+        var cropPxH = Math.Max(1, (int)Math.Ceiling(targetRectInHostDip.Height * blurScale));
         var outInfo = new SKImageInfo(cropPxW, cropPxH, SKColorType.Bgra8888, SKAlphaType.Premul);
         using var filteredSurface = SKSurface.Create(outInfo);
         if (filteredSurface is null) return null;
@@ -251,7 +258,7 @@ public static class DockGlassRenderer
         using var blurFilter = sigmaPx > 0.05f
             ? SKImageFilter.CreateBlur(sigmaPx, sigmaPx, SKShaderTileMode.Clamp)
             : null;
-        using var saturationFilter = CreateSaturationColorFilter(options.Saturation);
+        using var saturationFilter = CreateSaturationColorFilter(saturation);
         using var filterPaint = new SKPaint
         {
             IsAntialias = true,

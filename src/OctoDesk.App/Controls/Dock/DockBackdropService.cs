@@ -139,9 +139,9 @@ public sealed class DockBackdropService
     }
 
     /// <summary>
-    /// 将 Avalonia Bitmap 转为可复用的 SKImage（同一壁纸实例仅解码一次并缓存，后续缩放/窗口变化零编解码）。
+    /// 将 Avalonia Bitmap 转为可复用的 SKImage（同一壁纸实例仅解码一次并缓存，供 Dock 与 DockTooltip 共用）。
     /// </summary>
-    private SKImage? GetOrDecodeWallpaperImage(Bitmap wallpaper)
+    internal SKImage? GetOrDecodeWallpaperImage(Bitmap wallpaper)
     {
         if (_wallpaperImageCache.TryGetValue(wallpaper, out var existing))
         {

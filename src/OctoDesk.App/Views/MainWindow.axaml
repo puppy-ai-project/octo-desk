@@ -1617,6 +1617,16 @@
           </StackPanel>
         </dock:DockControl>
 
+        <!-- ==================== 4.1 虚拟桌面 OverlayLayer：全局单一 Dock 提示框实例 ==================== -->
+        <dock:DockTooltipPresenter x:Name="WorkspaceDockTooltipPresenter"
+                                   TargetDock="{Binding #WorkspaceDockControl}"
+                                   BackdropHost="{Binding #WorkspaceHostGrid}"
+                                   WallpaperSource="{Binding EffectiveDesktopWallpaper}"
+                                   FallbackDesktopColor="{DynamicResource DesktopColor}"
+                                   IsHitTestVisible="False"
+                                   Focusable="False"
+                                   ZIndex="35" />
+
         <!-- ==================== 5. 偏好设置模态浮层（左菜单 + 右内容，支持 Esc 关闭） ==================== -->
         <Grid IsVisible="{Binding IsPreferencesOpen}"
               Background="#660F172A"
