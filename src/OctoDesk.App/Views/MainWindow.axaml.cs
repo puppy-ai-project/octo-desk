@@ -116,6 +116,23 @@ public partial class MainWindow : CustomWindow
 
     private void OnWindowTunnelPointerPressed(object? sender, PointerPressedEventArgs e)
     {
+        // 点击任意虚拟窗口内部内容（包括列表项、按钮、输入框等会吞掉 Bubble PointerPressed 的控件）时，
+        // 在 Tunnel 阶段立即将该虚拟窗口置顶聚焦，无需专门点击窗口标题栏。
+        if (e.Source is Visual sourceVisual && sourceVisual.GetVisualAncestors().Any(a => ReferenceEquals(a, VirtualWindowsHost)))
+        {
+            for (Visual? cur = sourceVisual; cur is not null && !ReferenceEquals(cur, VirtualWindowsHost); cur = cur.GetVisualParent())
+            {
+                if (cur is StyledElement { DataContext: VirtualWindowViewModel targetVm })
+                {
+                    if (!targetVm.IsFocused)
+                    {
+                        _viewModel.FocusWindow(targetVm);
+                    }
+                    break;
+                }
+            }
+        }
+
         if (FocusManager?.GetFocusedElement() is not TextBox focusedTextBox)
         {
             return;

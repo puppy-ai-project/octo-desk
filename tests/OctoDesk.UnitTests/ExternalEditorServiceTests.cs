@@ -374,12 +374,135 @@ public sealed class ExternalEditorServiceTests
         }
     }
 
+    [Fact]
+    public void EndAllSessionsForServer_ClearsOnlyTargetServerTasksAndCache()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), "octodesk-clearall-test-" + Guid.NewGuid().ToString("N"));
+        var workspaceRoot = Path.Combine(tempRoot, "edit-workspace");
+        var recoveryRoot = Path.Combine(tempRoot, "edit-recovery");
+        try
+        {
+            var manager = new EditWorkspaceManager(workspaceRoot, recoveryRoot);
+            var serverA = Guid.NewGuid();
+            var serverB = Guid.NewGuid();
+            var bytes = Encoding.UTF8.GetBytes("data");
+            var hash = ExternalEditorService.ComputeSha256Hex(bytes);
+
+            var pathA1 = manager.ResolveWorkFilePath(serverA, "/etc/a1.conf");
+            var pathA2 = manager.ResolveWorkFilePath(serverA, "/etc/a2.conf");
+            var pathB1 = manager.ResolveWorkFilePath(serverB, "/etc/b1.conf");
+            manager.WriteSecureFileAtomic(pathA1, bytes);
+            manager.WriteSecureFileAtomic(pathA2, bytes);
+            manager.WriteSecureFileAtomic(pathB1, bytes);
+
+            var manifest = new[]
+            {
+                new { SessionId = Guid.NewGuid(), ServerId = serverA, WorkspaceId = Guid.NewGuid(), HostName = "srv-a", RemotePath = "/etc/a1.conf", LocalPath = pathA1, EditorName = "VS Code", BaseRemoteHash = hash, LastSyncedHash = hash, RemoteModifiedUtc = (DateTime?)DateTime.UtcNow, Generation = 1L, PendingGeneration = (long?)null, PendingSnapshotPath = (string?)null, Status = EditSyncStatus.Offline, LastError = string.Empty },
+                new { SessionId = Guid.NewGuid(), ServerId = serverA, WorkspaceId = Guid.NewGuid(), HostName = "srv-a", RemotePath = "/etc/a2.conf", LocalPath = pathA2, EditorName = "VS Code", BaseRemoteHash = hash, LastSyncedHash = hash, RemoteModifiedUtc = (DateTime?)DateTime.UtcNow, Generation = 1L, PendingGeneration = (long?)null, PendingSnapshotPath = (string?)null, Status = EditSyncStatus.Offline, LastError = string.Empty },
+                new { SessionId = Guid.NewGuid(), ServerId = serverB, WorkspaceId = Guid.NewGuid(), HostName = "srv-b", RemotePath = "/etc/b1.conf", LocalPath = pathB1, EditorName = "VS Code", BaseRemoteHash = hash, LastSyncedHash = hash, RemoteModifiedUtc = (DateTime?)DateTime.UtcNow, Generation = 1L, PendingGeneration = (long?)null, PendingSnapshotPath = (string?)null, Status = EditSyncStatus.Offline, LastError = string.Empty }
+            };
+            Directory.CreateDirectory(recoveryRoot);
+            File.WriteAllText(manager.RecoveryDbPath, JsonSerializer.Serialize(manifest));
+
+            var fakeSsh = new FakeExternalEditSshManager(bytes);
+            using var service = new ExternalEditorService(fakeSsh, manager, uiDispatcher: a => a());
+            service.RestoreRecoverySessions();
+            Assert.Equal(3, service.Sessions.Count);
+
+            service.EndAllSessionsForServer(serverA);
+
+            Assert.False(service.HasSessionsForServer(serverA));
+            Assert.True(service.HasSessionsForServer(serverB));
+            Assert.Single(service.Sessions);
+            Assert.False(File.Exists(pathA1));
+            Assert.False(File.Exists(pathA2));
+            Assert.True(File.Exists(pathB1));
+            Assert.True(Directory.Exists(workspaceRoot));
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot))
+            {
+                Directory.Delete(tempRoot, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task Reconnect_AutoReconcilesFalseConflict_WhenRemoteContentAlreadyMatchesLocal()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), "octodesk-reconcile-test-" + Guid.NewGuid().ToString("N"));
+        var workspaceRoot = Path.Combine(tempRoot, "edit-workspace");
+        var recoveryRoot = Path.Combine(tempRoot, "edit-recovery");
+        try
+        {
+            var manager = new EditWorkspaceManager(workspaceRoot, recoveryRoot);
+            var serverId = Guid.NewGuid();
+            var sessionId = Guid.NewGuid();
+            var oldBytes = Encoding.UTF8.GetBytes("v1");
+            var newBytes = Encoding.UTF8.GetBytes("v2-identical-on-both");
+            var oldHash = ExternalEditorService.ComputeSha256Hex(oldBytes);
+            var newHash = ExternalEditorService.ComputeSha256Hex(newBytes);
+
+            var localPath = manager.ResolveWorkFilePath(serverId, "/var/log/app.log");
+            manager.WriteSecureFileAtomic(localPath, newBytes);
+            var snapPath = manager.SaveRecoverySnapshot(sessionId, 2, newBytes);
+
+            // 模拟重启前 manifest 基线停留在旧哈希，但远端和本地实际都已是 v2
+            var manifest = new[]
+            {
+                new
+                {
+                    SessionId = sessionId,
+                    ServerId = serverId,
+                    WorkspaceId = Guid.NewGuid(),
+                    HostName = "prod",
+                    RemotePath = "/var/log/app.log",
+                    LocalPath = localPath,
+                    EditorName = "Sublime Text",
+                    BaseRemoteHash = oldHash,
+                    LastSyncedHash = oldHash,
+                    RemoteModifiedUtc = (DateTime?)DateTime.UtcNow,
+                    Generation = 2L,
+                    PendingGeneration = (long?)2L,
+                    PendingSnapshotPath = snapPath,
+                    Status = EditSyncStatus.Offline,
+                    LastError = string.Empty
+                }
+            };
+            Directory.CreateDirectory(recoveryRoot);
+            File.WriteAllText(manager.RecoveryDbPath, JsonSerializer.Serialize(manifest));
+
+            // 远端已经是 newBytes，所以 SaveTextAsync 拿 oldHash 去校验会抛“保存冲突”
+            var fakeSsh = new FakeExternalEditSshManager(newBytes) { ThrowConflictOnExpectedMismatch = true };
+            using var service = new ExternalEditorService(fakeSsh, manager, uiDispatcher: a => a());
+            service.RestoreRecoverySessions();
+
+            await service.NotifyWorkspaceReconnectedAsync(serverId, Guid.NewGuid());
+
+            var item = Assert.Single(service.Sessions);
+            Assert.Equal(EditSyncStatus.Synced, item.Status);
+            Assert.False(item.HasDifference);
+            Assert.Equal("无差异", item.DiffStatusText);
+            Assert.Equal(newHash, item.BaseRemoteHash);
+            Assert.False(File.Exists(snapPath));
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot))
+            {
+                Directory.Delete(tempRoot, recursive: true);
+            }
+        }
+    }
+
     private sealed class FakeExternalEditSshManager : ISshSessionManager
     {
         public byte[] RemoteBytes { get; private set; }
         public int SaveCount { get; private set; }
         public Guid LastSavedSessionId { get; private set; }
         public bool SimulateRemoteMissing { get; set; }
+        public bool ThrowConflictOnExpectedMismatch { get; set; }
         public DateTime ModifiedUtc { get; private set; } = new(2026, 11, 29, 8, 0, 0, DateTimeKind.Utc);
 
         public FakeExternalEditSshManager(byte[] initialBytes)
@@ -399,6 +522,15 @@ public sealed class ExternalEditorServiceTests
 
         public Task SaveTextAsync(Guid sessionId, string path, byte[] content, string? expectedHash, DateTime? expectedModifiedUtc, CancellationToken token)
         {
+            if (ThrowConflictOnExpectedMismatch)
+            {
+                var remoteHash = ExternalEditorService.ComputeSha256Hex(RemoteBytes);
+                if (!string.Equals(remoteHash, expectedHash, StringComparison.OrdinalIgnoreCase))
+                {
+                    return Task.FromException(new IOException("保存冲突：远程文件已变化或目标已存在。"));
+                }
+            }
+
             SaveCount++;
             LastSavedSessionId = sessionId;
             RemoteBytes = content.ToArray();

@@ -194,6 +194,7 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
     public int ActiveWorkspaceEditSessionCount => ActiveWorkspaceEditSessions.Count;
 
     private EditSessionItem? _pendingClearEditSession;
+    private Guid? _pendingClearAllEditSessionsServerId;
 
     partial void OnActiveWorkspaceChanged(WorkspaceTabViewModel? value)
     {
@@ -316,6 +317,34 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
     }
 
     [RelayCommand]
+    public async Task OpenExternalEditRemoteDirectoryAsync(EditSessionItem? item)
+    {
+        if (item is null) return;
+        var tab = Workspaces.FirstOrDefault(w => w.Host.HostId == item.ServerId);
+        if (tab is null || !tab.IsConnected)
+        {
+            ShowDialog("无法打开服务器目录", "该服务器尚未连接，请先连接服务器后再打开目录。");
+            return;
+        }
+
+        if (ActiveWorkspace?.WorkspaceId != tab.WorkspaceId)
+        {
+            SelectWorkspace(tab);
+        }
+
+        var remotePath = item.RemotePath.TrimEnd('/');
+        var lastSlash = remotePath.LastIndexOf('/');
+        var parentDir = lastSlash <= 0 ? "/" : remotePath[..lastSlash];
+
+        await NewFileManagerWindowAsync(parentDir);
+        var fmWindow = GetActiveFileManagerWindow(tab);
+        if (fmWindow is not null)
+        {
+            fmWindow.SelectedFile = fmWindow.Files.FirstOrDefault(f => string.Equals(f.Name, item.FileName, StringComparison.Ordinal));
+        }
+    }
+
+    [RelayCommand]
     public async Task SyncExternalEditNowAsync(EditSessionItem? item)
     {
         if (item is null) return;
@@ -351,6 +380,7 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
     {
         if (item is null) return;
         _pendingClearEditSession = item;
+        _pendingClearAllEditSessionsServerId = null;
         _pendingActionUnit = null;
         _pendingActionType = null;
         _pendingDeleteWorkspace = null;
@@ -367,6 +397,33 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
             "清除后，在本地编辑的文件不会同步到服务器，同时会移除该任务并清除本地缓存。\n\n" +
             $"服务器路径：{item.RemotePath}\n" +
             $"宿主路径：{item.LocalPath}";
+        IsDialogOpen = true;
+    }
+
+    [RelayCommand]
+    public void RequestClearAllExternalEditSessions()
+    {
+        var tab = ActiveWorkspace;
+        if (tab is null) return;
+        var sessions = _externalEditorService.GetSessionsForServer(tab.Host.HostId);
+        if (sessions.Count == 0) return;
+
+        _pendingClearEditSession = null;
+        _pendingClearAllEditSessionsServerId = tab.Host.HostId;
+        _pendingActionUnit = null;
+        _pendingActionType = null;
+        _pendingDeleteWorkspace = null;
+        _pendingDeleteWindow = null;
+        _pendingDeleteDirectory = null;
+        _pendingDeleteEntries = null;
+        IsDialogInputConfirmMode = false;
+        DialogConfirmInput = string.Empty;
+        IsDialogConfirmMode = true;
+        DialogConfirmButtonText = "确认清除全部";
+        DialogTitle = "清除所有文件编辑任务";
+        DialogMessage =
+            $"确定要清除当前服务器（{tab.Name}）的全部 {sessions.Count} 个文件编辑任务吗？\n\n" +
+            "清除后，这些在本地编辑的文件都不会再同步到服务器，同时会移除全部任务并清除对应本地缓存。";
         IsDialogOpen = true;
     }
 
@@ -2813,11 +2870,18 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
         IsDialogInputConfirmMode = false;
         DialogConfirmInput = string.Empty;
 
-        // 0. 清除文件编辑任务确认分支（移除任务并清除本地工作副本与恢复快照缓存）
+        // 0. 清除单个或全部文件编辑任务确认分支（移除任务并清除本地工作副本与恢复快照缓存）
         if (_pendingClearEditSession is { } editSession)
         {
             _pendingClearEditSession = null;
             _externalEditorService.EndSession(editSession);
+            return;
+        }
+
+        if (_pendingClearAllEditSessionsServerId is { } clearAllServerId)
+        {
+            _pendingClearAllEditSessionsServerId = null;
+            _externalEditorService.EndAllSessionsForServer(clearAllServerId);
             return;
         }
 
@@ -3124,6 +3188,7 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
         _pendingDeleteDirectory = null;
         _pendingDeleteEntries = null;
         _pendingClearEditSession = null;
+        _pendingClearAllEditSessionsServerId = null;
         DialogTitle = title;
         DialogMessage = message;
         IsDialogOpen = true;
@@ -3143,6 +3208,7 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
         _pendingDeleteDirectory = null;
         _pendingDeleteEntries = null;
         _pendingClearEditSession = null;
+        _pendingClearAllEditSessionsServerId = null;
         IsDialogOpen = false;
     }
 

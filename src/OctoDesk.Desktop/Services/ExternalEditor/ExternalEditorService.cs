@@ -305,14 +305,16 @@ public sealed class ExternalEditorService : IDisposable
         await using var remoteStream = await _sshSessionManager.ReadRegularFileAsync(item.SshSessionId, item.RemotePath, 50L << 20, cancellationToken).ConfigureAwait(false);
         using var ms = new MemoryStream();
         await remoteStream.CopyToAsync(ms, cancellationToken).ConfigureAwait(false);
-        item.BaseRemoteHash = ComputeSha256Hex(ms.ToArray());
+        var remoteHash = ComputeSha256Hex(ms.ToArray());
         item.RemoteModifiedUtc = stat.ModifiedUtc;
 
-        RunOnUi(() =>
+        await RunOnUiAsync(() =>
         {
+            item.BaseRemoteHash = remoteHash;
             item.LastError = string.Empty;
             item.Status = EditSyncStatus.Pending;
-        });
+            SessionsChanged?.Invoke();
+        }).ConfigureAwait(false);
 
         await CheckContentAsync(runtime, forceQueue: true, cancellationToken).ConfigureAwait(false);
     }
@@ -320,13 +322,22 @@ public sealed class ExternalEditorService : IDisposable
     public async Task RedownloadRemoteAsync(EditSessionItem item, CancellationToken cancellationToken = default)
     {
         if (!_sessions.TryGetValue(item.SessionId, out var runtime) || runtime.Ended) return;
+        if (item.SshSessionId == Guid.Empty) throw new IOException("服务器未连接，无法使用服务器版本覆盖。");
+
+        // 清理冲突遗留的待上传快照，使用远端最新版本覆盖本地工作副本
+        _workspaceManager.DeleteRecoverySnapshots(item.SessionId);
+        runtime.PendingGeneration = null;
+        runtime.PendingHash = null;
+        runtime.PendingSnapshotPath = null;
+
         await DownloadBaselineAsync(runtime, cancellationToken).ConfigureAwait(false);
-        RunOnUi(() =>
+        await RunOnUiAsync(() =>
         {
-            item.Status = EditSyncStatus.Watching;
+            item.LastSyncedAt = DateTimeOffset.UtcNow;
+            item.Status = EditSyncStatus.Synced;
             item.LastError = string.Empty;
             SessionsChanged?.Invoke();
-        });
+        }).ConfigureAwait(false);
         PersistManifest();
     }
 
@@ -348,6 +359,19 @@ public sealed class ExternalEditorService : IDisposable
             SessionsChanged?.Invoke();
         });
         PersistManifest();
+    }
+
+    public void EndAllSessionsForServer(Guid serverId)
+    {
+        var targets = _sessions.Values
+            .Where(r => !r.Ended && r.Item.ServerId == serverId)
+            .Select(r => r.Item)
+            .ToArray();
+
+        foreach (var item in targets)
+        {
+            EndSession(item);
+        }
     }
 
     public void NotifyWorkspaceDisconnected(Guid serverId)
@@ -434,6 +458,18 @@ public sealed class ExternalEditorService : IDisposable
             {
                 await ReconcileCommitUnknownAsync(runtime).ConfigureAwait(false);
                 continue;
+            }
+
+            if (runtime.Item.Status == EditSyncStatus.Conflict
+                && !string.IsNullOrEmpty(runtime.Item.CurrentLocalHash))
+            {
+                if (await TryReconcileIdenticalRemoteAsync(runtime, runtime.Item.CurrentLocalHash, runtime.PendingSnapshotPath ?? string.Empty).ConfigureAwait(false))
+                {
+                    runtime.PendingGeneration = null;
+                    runtime.PendingHash = null;
+                    runtime.PendingSnapshotPath = null;
+                    continue;
+                }
             }
 
             if (runtime.Item.Status is EditSyncStatus.Offline or EditSyncStatus.Failed)
@@ -584,13 +620,13 @@ public sealed class ExternalEditorService : IDisposable
         _workspaceManager.WriteSecureFileAtomic(item.LocalPath, bytes);
         var hash = ComputeSha256Hex(bytes);
         item.RemoteModifiedUtc = statAfter.ModifiedUtc;
-        RunOnUi(() =>
+        await RunOnUiAsync(() =>
         {
             item.BaseRemoteHash = hash;
             item.LastSyncedHash = hash;
             item.CurrentLocalHash = hash;
             item.FileSizeBytes = bytes.Length;
-        });
+        }).ConfigureAwait(false);
         try
         {
             var localInfo = new FileInfo(item.LocalPath);
@@ -866,13 +902,13 @@ public sealed class ExternalEditorService : IDisposable
                         item.RemoteModifiedUtc,
                         CancellationToken.None).ConfigureAwait(false);
 
-                    var newStat = await _sshSessionManager.StatRegularFileAsync(item.SshSessionId, item.RemotePath, CancellationToken.None).ConfigureAwait(false);
+            var newStat = await _sshSessionManager.StatRegularFileAsync(item.SshSessionId, item.RemotePath, CancellationToken.None).ConfigureAwait(false);
                     item.RemoteModifiedUtc = newStat.ModifiedUtc;
                     runtime.ConsecutiveFailures = 0;
 
                     try { File.Delete(snapPath); } catch { }
 
-                    RunOnUi(() =>
+                    await RunOnUiAsync(() =>
                     {
                         item.BaseRemoteHash = hash;
                         item.LastSyncedHash = hash;
@@ -880,7 +916,7 @@ public sealed class ExternalEditorService : IDisposable
                         item.Status = runtime.PendingGeneration.HasValue ? EditSyncStatus.Pending : EditSyncStatus.Synced;
                         item.LastError = string.Empty;
                         SessionsChanged?.Invoke();
-                    });
+                    }).ConfigureAwait(false);
                     PersistManifest();
                 }
                 catch (Exception ex) when (IsRemoteFileNotFoundException(ex))
@@ -890,23 +926,28 @@ public sealed class ExternalEditorService : IDisposable
                 }
                 catch (Exception ex)
                 {
+                    var isConflict = ex.Message.Contains("保存冲突", StringComparison.Ordinal);
+                    if (isConflict && await TryReconcileIdenticalRemoteAsync(runtime, hash, snapPath).ConfigureAwait(false))
+                    {
+                        continue;
+                    }
+
                     // 保留未提交快照，绝不丢失已捕获修改
                     runtime.PendingGeneration ??= gen;
                     runtime.PendingHash ??= hash;
                     runtime.PendingSnapshotPath ??= snapPath;
 
-                    var isConflict = ex.Message.Contains("保存冲突", StringComparison.Ordinal);
                     var isUnknown = ex.Message.Contains("保存结果未知", StringComparison.Ordinal);
                     runtime.ConsecutiveFailures++;
 
-                    RunOnUi(() =>
+                    await RunOnUiAsync(() =>
                     {
                         item.Status = isConflict ? EditSyncStatus.Conflict
                             : isUnknown ? EditSyncStatus.CommitUnknown
                             : EditSyncStatus.Failed;
                         item.LastError = ex.Message;
                         SessionsChanged?.Invoke();
-                    });
+                    }).ConfigureAwait(false);
                     PersistManifest();
                     return;
                 }
@@ -970,6 +1011,48 @@ public sealed class ExternalEditorService : IDisposable
     public static string ComputeSha256Hex(byte[] bytes)
         => Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
 
+    private async Task<bool> TryReconcileIdenticalRemoteAsync(SessionRuntime runtime, string intendedHash, string snapPath)
+    {
+        var item = runtime.Item;
+        if (item.SshSessionId == Guid.Empty || string.IsNullOrEmpty(intendedHash)) return false;
+
+        try
+        {
+            var maxBytes = Math.Clamp(_settings.MaxEditFileSizeMb, 1, 50) * 1024L * 1024L;
+            var remoteStat = await _sshSessionManager.StatRegularFileAsync(item.SshSessionId, item.RemotePath, CancellationToken.None).ConfigureAwait(false);
+            await using var stream = await _sshSessionManager.ReadRegularFileAsync(item.SshSessionId, item.RemotePath, maxBytes, CancellationToken.None).ConfigureAwait(false);
+            using var ms = new MemoryStream();
+            await stream.CopyToAsync(ms, CancellationToken.None).ConfigureAwait(false);
+            var remoteHash = ComputeSha256Hex(ms.ToArray());
+
+            if (!string.Equals(remoteHash, intendedHash, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            item.RemoteModifiedUtc = remoteStat.ModifiedUtc;
+            runtime.ConsecutiveFailures = 0;
+            try { File.Delete(snapPath); } catch { }
+
+            await RunOnUiAsync(() =>
+            {
+                item.BaseRemoteHash = remoteHash;
+                item.LastSyncedHash = remoteHash;
+                item.CurrentLocalHash = remoteHash;
+                item.LastSyncedAt = DateTimeOffset.UtcNow;
+                item.Status = runtime.PendingGeneration.HasValue ? EditSyncStatus.Pending : EditSyncStatus.Synced;
+                item.LastError = string.Empty;
+                SessionsChanged?.Invoke();
+            }).ConfigureAwait(false);
+            PersistManifest();
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     private void RunOnUi(Action action)
     {
         if (_uiDispatcher is not null)
@@ -980,6 +1063,23 @@ public sealed class ExternalEditorService : IDisposable
 
         if (Dispatcher.UIThread.CheckAccess()) action();
         else Dispatcher.UIThread.Post(action);
+    }
+
+    private Task RunOnUiAsync(Action action)
+    {
+        if (_uiDispatcher is not null)
+        {
+            _uiDispatcher(action);
+            return Task.CompletedTask;
+        }
+
+        if (Dispatcher.UIThread.CheckAccess())
+        {
+            action();
+            return Task.CompletedTask;
+        }
+
+        return Dispatcher.UIThread.InvokeAsync(action).GetTask();
     }
 
     public void Dispose()
