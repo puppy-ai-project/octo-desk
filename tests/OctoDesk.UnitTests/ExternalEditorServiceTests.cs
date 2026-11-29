@@ -1,3 +1,7 @@
+using System.Text;
+using System.Text.Json;
+using OctoDesk.Core.Abstractions;
+using OctoDesk.Core.Models;
 using OctoDesk.Desktop.Services.ExternalEditor;
 using Xunit;
 
@@ -87,5 +91,337 @@ public sealed class ExternalEditorServiceTests
 
         Assert.Contains(winEditors, e => e.Id == "notepadpp");
         Assert.DoesNotContain(winEditors, e => e.Id == "coteditor");
+    }
+
+    [Fact]
+    public async Task RestoreRecoverySessions_AndReconnect_ResumesPendingSnapshotUpload()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), "octodesk-ext-edit-test-" + Guid.NewGuid().ToString("N"));
+        var workspaceRoot = Path.Combine(tempRoot, "workspace");
+        var recoveryRoot = Path.Combine(tempRoot, "recovery");
+        try
+        {
+            var workspaceManager = new EditWorkspaceManager(workspaceRoot, recoveryRoot);
+            var serverId = Guid.NewGuid();
+            var workspaceId = Guid.NewGuid();
+            var sessionId = Guid.NewGuid();
+            var remotePath = "/etc/nginx/nginx.conf";
+            var localPath = workspaceManager.ResolveWorkFilePath(serverId, remotePath);
+
+            var baselineBytes = Encoding.UTF8.GetBytes("worker_processes 1;\n");
+            var editedBytes = Encoding.UTF8.GetBytes("worker_processes auto;\n");
+            var baselineHash = ExternalEditorService.ComputeSha256Hex(baselineBytes);
+            var editedHash = ExternalEditorService.ComputeSha256Hex(editedBytes);
+
+            workspaceManager.WriteSecureFileAtomic(localPath, editedBytes);
+            var snapPath = workspaceManager.SaveRecoverySnapshot(sessionId, generation: 2, editedBytes);
+
+            // 模拟重启前的 sessions.json 恢复清单
+            var manifest = new[]
+            {
+                new
+                {
+                    SessionId = sessionId,
+                    ServerId = serverId,
+                    WorkspaceId = workspaceId,
+                    HostName = "prod-01",
+                    RemotePath = remotePath,
+                    LocalPath = localPath,
+                    EditorName = "VS Code",
+                    BaseRemoteHash = baselineHash,
+                    LastSyncedHash = baselineHash,
+                    RemoteModifiedUtc = (DateTime?)new DateTime(2026, 11, 29, 8, 0, 0, DateTimeKind.Utc),
+                    Generation = 2L,
+                    PendingGeneration = (long?)2L,
+                    PendingSnapshotPath = snapPath,
+                    Status = EditSyncStatus.Offline,
+                    LastError = string.Empty
+                }
+            };
+            Directory.CreateDirectory(recoveryRoot);
+            File.WriteAllText(workspaceManager.RecoveryDbPath, JsonSerializer.Serialize(manifest));
+
+            var fakeSsh = new FakeExternalEditSshManager(baselineBytes);
+            using var service = new ExternalEditorService(fakeSsh, workspaceManager, uiDispatcher: action => action());
+
+            // 1. 重启后加载恢复清单：应处于 Offline 且未绑定 SSH 会话，且本地已修改所以 HasDifference 为 true
+            service.RestoreRecoverySessions();
+            var restored = Assert.Single(service.Sessions);
+            Assert.Equal(EditSyncStatus.Offline, restored.Status);
+            Assert.Equal(Guid.Empty, restored.SshSessionId);
+            Assert.True(restored.HasDifference);
+            Assert.Equal("有差异", restored.DiffStatusText);
+
+            // 2. 服务器重新连接：应自动重绑 SSH SessionId 并上传持久化快照，同步完成后无差异
+            var newSshSessionId = Guid.NewGuid();
+            await service.NotifyWorkspaceReconnectedAsync(serverId, newSshSessionId);
+
+            Assert.Equal(newSshSessionId, restored.SshSessionId);
+            Assert.Equal(EditSyncStatus.Synced, restored.Status);
+            Assert.False(restored.HasDifference);
+            Assert.Equal("无差异", restored.DiffStatusText);
+            Assert.Equal(editedHash, restored.LastSyncedHash);
+            Assert.Equal(1, fakeSsh.SaveCount);
+            Assert.Equal(newSshSessionId, fakeSsh.LastSavedSessionId);
+            Assert.Equal(editedBytes, fakeSsh.RemoteBytes);
+            Assert.False(File.Exists(snapPath));
+
+            // 3. 服务器再次断开：应自动切换为 Offline 并解绑 SSH SessionId
+            service.NotifyWorkspaceDisconnected(serverId);
+            Assert.Equal(Guid.Empty, restored.SshSessionId);
+            Assert.Equal(EditSyncStatus.Offline, restored.Status);
+            Assert.True(service.HasSessionsForServer(serverId));
+            Assert.Equal(editedBytes.Length, restored.FileSizeBytes);
+            Assert.NotEqual("尚未同步", restored.LastSyncedDisplay);
+
+            // 4. 清除任务：移除任务并清除本地工作副本缓存
+            service.EndSession(restored);
+            Assert.Empty(service.Sessions);
+            Assert.False(service.HasSessionsForServer(serverId));
+            Assert.False(File.Exists(localPath));
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot))
+            {
+                Directory.Delete(tempRoot, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public void EditWorkspaceManager_CleanupOrphanedFiles_RemovesOnlyOrphans()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), "octodesk-orphan-test-" + Guid.NewGuid().ToString("N"));
+        var workspaceRoot = Path.Combine(tempRoot, "workspace");
+        var recoveryRoot = Path.Combine(tempRoot, "recovery");
+        try
+        {
+            var manager = new EditWorkspaceManager(workspaceRoot, recoveryRoot);
+            var activeServer = Guid.NewGuid();
+            var activeSession = Guid.NewGuid();
+            var orphanSession = Guid.NewGuid();
+
+            var activeWork = manager.ResolveWorkFilePath(activeServer, "/etc/hosts");
+            var orphanWork = manager.ResolveWorkFilePath(activeServer, "/etc/old.conf");
+            manager.WriteSecureFileAtomic(activeWork, Encoding.UTF8.GetBytes("keep"));
+            manager.WriteSecureFileAtomic(orphanWork, Encoding.UTF8.GetBytes("drop"));
+
+            var activeSnap = manager.SaveRecoverySnapshot(activeSession, 1, Encoding.UTF8.GetBytes("snap-keep"));
+            var orphanSnap = manager.SaveRecoverySnapshot(orphanSession, 1, Encoding.UTF8.GetBytes("snap-drop"));
+
+            manager.CleanupOrphanedFiles(
+                new HashSet<Guid> { activeSession },
+                new HashSet<string> { activeWork });
+
+            Assert.True(File.Exists(activeWork));
+            Assert.False(File.Exists(orphanWork));
+            Assert.True(File.Exists(activeSnap));
+            Assert.False(File.Exists(orphanSnap));
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot))
+            {
+                Directory.Delete(tempRoot, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public void BuildRevealInFileManagerStartInfo_UsesNativeSelectOnMacAndWindows()
+    {
+        var macPsi = ExternalEditorRegistryAndLauncher.BuildRevealInFileManagerStartInfo(
+            "/Users/test/Library/Caches/OctoDesk/edit-workspace/srv/id/nginx.conf",
+            fileExists: true,
+            isMacOs: true,
+            isWindows: false);
+
+        Assert.Equal("/usr/bin/open", macPsi.FileName);
+        Assert.Equal(["-R", "/Users/test/Library/Caches/OctoDesk/edit-workspace/srv/id/nginx.conf"], macPsi.ArgumentList);
+
+        var winPsi = ExternalEditorRegistryAndLauncher.BuildRevealInFileManagerStartInfo(
+            @"C:\Users\test\AppData\Local\OctoDesk\cache\edit-workspace\srv\id\nginx.conf",
+            fileExists: true,
+            isMacOs: false,
+            isWindows: true);
+
+        Assert.Equal("explorer.exe", winPsi.FileName);
+        Assert.Equal("/select,\"C:\\Users\\test\\AppData\\Local\\OctoDesk\\cache\\edit-workspace\\srv\\id\\nginx.conf\"", winPsi.Arguments);
+    }
+
+    [Fact]
+    public async Task AutoClearsTaskAndCache_WhenRemoteOrLocalFileDoesNotExist()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), "octodesk-missing-test-" + Guid.NewGuid().ToString("N"));
+        var workspaceRoot = Path.Combine(tempRoot, "workspace");
+        var recoveryRoot = Path.Combine(tempRoot, "recovery");
+        try
+        {
+            var manager = new EditWorkspaceManager(workspaceRoot, recoveryRoot);
+            var serverId = Guid.NewGuid();
+            var workspaceId = Guid.NewGuid();
+            var sessionRemoteMissing = Guid.NewGuid();
+            var sessionLocalMissing = Guid.NewGuid();
+
+            var localPathRemoteMissing = manager.ResolveWorkFilePath(serverId, "/etc/deleted-on-server.conf");
+            var localPathLocalMissing = manager.ResolveWorkFilePath(serverId, "/etc/deleted-locally.conf");
+            var bytes = Encoding.UTF8.GetBytes("hello");
+            var hash = ExternalEditorService.ComputeSha256Hex(bytes);
+
+            // sessionRemoteMissing 本地存在，但服务器已删除
+            manager.WriteSecureFileAtomic(localPathRemoteMissing, bytes);
+            // sessionLocalMissing 本地不存在且无待上传快照
+            var manifest = new[]
+            {
+                new
+                {
+                    SessionId = sessionRemoteMissing,
+                    ServerId = serverId,
+                    WorkspaceId = workspaceId,
+                    HostName = "prod-01",
+                    RemotePath = "/etc/deleted-on-server.conf",
+                    LocalPath = localPathRemoteMissing,
+                    EditorName = "VS Code",
+                    BaseRemoteHash = hash,
+                    LastSyncedHash = hash,
+                    RemoteModifiedUtc = (DateTime?)DateTime.UtcNow,
+                    Generation = 1L,
+                    PendingGeneration = (long?)null,
+                    PendingSnapshotPath = (string?)null,
+                    Status = EditSyncStatus.Offline,
+                    LastError = string.Empty
+                },
+                new
+                {
+                    SessionId = sessionLocalMissing,
+                    ServerId = serverId,
+                    WorkspaceId = workspaceId,
+                    HostName = "prod-01",
+                    RemotePath = "/etc/deleted-locally.conf",
+                    LocalPath = localPathLocalMissing,
+                    EditorName = "VS Code",
+                    BaseRemoteHash = hash,
+                    LastSyncedHash = hash,
+                    RemoteModifiedUtc = (DateTime?)DateTime.UtcNow,
+                    Generation = 1L,
+                    PendingGeneration = (long?)null,
+                    PendingSnapshotPath = (string?)null,
+                    Status = EditSyncStatus.Offline,
+                    LastError = string.Empty
+                }
+            };
+            Directory.CreateDirectory(recoveryRoot);
+            File.WriteAllText(manager.RecoveryDbPath, JsonSerializer.Serialize(manifest));
+
+            var fakeSsh = new FakeExternalEditSshManager(bytes) { SimulateRemoteMissing = true };
+            using var service = new ExternalEditorService(fakeSsh, manager, uiDispatcher: action => action());
+
+            // 1. 启动恢复时：本地文件不存在的 sessionLocalMissing 自动被清除
+            service.RestoreRecoverySessions();
+            var remaining = Assert.Single(service.Sessions);
+            Assert.Equal(sessionRemoteMissing, remaining.SessionId);
+
+            // 2. 重连探测时：服务器文件不存在的 sessionRemoteMissing 自动被清除，且本地工作副本及空父目录被递归删除（截止到 workspaceRoot）
+            await service.NotifyWorkspaceReconnectedAsync(serverId, Guid.NewGuid());
+            Assert.Empty(service.Sessions);
+            Assert.False(File.Exists(localPathRemoteMissing));
+            Assert.True(Directory.Exists(workspaceRoot));
+            Assert.Empty(Directory.EnumerateFileSystemEntries(workspaceRoot));
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot))
+            {
+                Directory.Delete(tempRoot, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public void CleanupWorkFile_RecursivelyPrunesEmptyParentsUpToWorkspaceRoot_IgnoringDsStore()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), "octodesk-prune-test-" + Guid.NewGuid().ToString("N"));
+        var workspaceRoot = Path.Combine(tempRoot, "edit-workspace");
+        var recoveryRoot = Path.Combine(tempRoot, "edit-recovery");
+        try
+        {
+            var manager = new EditWorkspaceManager(workspaceRoot, recoveryRoot);
+            var serverId = Guid.NewGuid();
+            var workFile = manager.ResolveWorkFilePath(serverId, "/etc/nginx/nginx.conf");
+            manager.WriteSecureFileAtomic(workFile, Encoding.UTF8.GetBytes("test"));
+
+            // 模拟 Finder 打开目录后生成的 .DS_Store
+            var fileDir = Path.GetDirectoryName(workFile)!;
+            var serverDir = Path.GetDirectoryName(fileDir)!;
+            File.WriteAllText(Path.Combine(fileDir, ".DS_Store"), "finder-meta");
+            File.WriteAllText(Path.Combine(serverDir, ".DS_Store"), "finder-meta");
+
+            manager.CleanupWorkFile(workFile);
+
+            Assert.False(File.Exists(workFile));
+            Assert.False(Directory.Exists(fileDir));
+            Assert.False(Directory.Exists(serverDir));
+            // 截止到 edit-workspace 根目录，不能删除 edit-workspace 本身
+            Assert.True(Directory.Exists(workspaceRoot));
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot))
+            {
+                Directory.Delete(tempRoot, recursive: true);
+            }
+        }
+    }
+
+    private sealed class FakeExternalEditSshManager : ISshSessionManager
+    {
+        public byte[] RemoteBytes { get; private set; }
+        public int SaveCount { get; private set; }
+        public Guid LastSavedSessionId { get; private set; }
+        public bool SimulateRemoteMissing { get; set; }
+        public DateTime ModifiedUtc { get; private set; } = new(2026, 11, 29, 8, 0, 0, DateTimeKind.Utc);
+
+        public FakeExternalEditSshManager(byte[] initialBytes)
+        {
+            RemoteBytes = initialBytes;
+        }
+
+        public bool IsRealBackendAvailable => true;
+
+        public Task<(long Length, DateTime ModifiedUtc)> StatRegularFileAsync(Guid sessionId, string path, CancellationToken token)
+            => SimulateRemoteMissing
+                ? Task.FromException<(long, DateTime)>(new FileNotFoundException("No such file"))
+                : Task.FromResult(((long)RemoteBytes.Length, ModifiedUtc));
+
+        public Task<Stream> ReadRegularFileAsync(Guid sessionId, string path, long maximumBytes, CancellationToken token)
+            => Task.FromResult<Stream>(new MemoryStream(RemoteBytes, writable: false));
+
+        public Task SaveTextAsync(Guid sessionId, string path, byte[] content, string? expectedHash, DateTime? expectedModifiedUtc, CancellationToken token)
+        {
+            SaveCount++;
+            LastSavedSessionId = sessionId;
+            RemoteBytes = content.ToArray();
+            ModifiedUtc = DateTime.UtcNow;
+            return Task.CompletedTask;
+        }
+
+        public Task<OperationResult<SessionConnectResult>> ConnectHostAsync(HostProfile host, string? runtimeSecret, bool trustPresentedHostKey, CancellationToken cancellationToken) => throw new NotImplementedException();
+        public Task<OperationResult<ConnectionTestResult>> TestConnectionAsync(CreateHostRequest request, CancellationToken cancellationToken) => throw new NotImplementedException();
+        public Task<OperationResult<RemoteDirectoryListing>> ListDirectoryAsync(Guid sessionId, string? path, CancellationToken cancellationToken) => throw new NotImplementedException();
+        public Task<OperationResult<string>> RenameEntryAsync(Guid sessionId, string directoryPath, string oldName, string newName, bool isDirectory, CancellationToken cancellationToken) => throw new NotImplementedException();
+        public Task<OperationResult<string>> CreateDirectoryAsync(Guid sessionId, string directoryPath, string folderName, CancellationToken cancellationToken) => throw new NotImplementedException();
+        public Task<OperationResult<string>> CreateFileAsync(Guid sessionId, string directoryPath, string fileName, CancellationToken cancellationToken) => throw new NotImplementedException();
+        public Task<OperationResult<string>> DeleteEntryAsync(Guid sessionId, string directoryPath, string entryName, CancellationToken cancellationToken) => throw new NotImplementedException();
+        public Task<OperationResult<string>> CompressPathAsync(Guid sessionId, Guid taskId, string workingDirectory, IReadOnlyList<string>? targetEntryNames, string archiveName, IProgress<UploadProgressReport>? progress, CancellationToken cancellationToken) => throw new NotImplementedException();
+        public Task<OperationResult<string>> ExtractArchiveAsync(Guid sessionId, Guid taskId, string directoryPath, string archiveName, string destinationFolderName, IProgress<UploadProgressReport>? progress, CancellationToken cancellationToken) => throw new NotImplementedException();
+        public Task<OperationResult<SystemMetricsSnapshot>> SampleMetricsAsync(Guid sessionId, CancellationToken cancellationToken) => throw new NotImplementedException();
+        public Task<OperationResult<IReadOnlyList<RemoteServiceEntry>>> ListServicesAsync(Guid sessionId, CancellationToken cancellationToken) => throw new NotImplementedException();
+        public Task<OperationResult<string>> ExecuteServiceActionAsync(Guid sessionId, string unitName, string action, CancellationToken cancellationToken) => throw new NotImplementedException();
+        public Task<OperationResult<RemoteWorkspaceSettings>> LoadRemoteSettingsAsync(Guid sessionId, CancellationToken cancellationToken) => throw new NotImplementedException();
+        public Task<OperationResult<string>> SaveRemoteSettingsAsync(Guid sessionId, RemoteWorkspaceSettings settings, CancellationToken cancellationToken) => throw new NotImplementedException();
+        public Task<OperationResult<int>> UploadLocalPathAsync(Guid sessionId, Guid taskId, string localPath, string remoteDestinationDirectory, IProgress<UploadProgressReport>? progress, CancellationToken cancellationToken) => throw new NotImplementedException();
+        public Task<OperationResult<int>> DownloadRemotePathAsync(Guid sessionId, Guid taskId, string remoteSourcePath, bool isDirectory, string localDestinationDirectory, IProgress<UploadProgressReport>? progress, CancellationToken cancellationToken, string? preferredLocalName = null) => throw new NotImplementedException();
+        public Task DisconnectAsync(Guid sessionId, CancellationToken cancellationToken) => Task.CompletedTask;
     }
 }

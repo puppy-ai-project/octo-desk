@@ -19,7 +19,10 @@ internal sealed record PersistedEditSessionDto(
     long? PendingGeneration,
     string? PendingSnapshotPath,
     EditSyncStatus Status,
-    string LastError);
+    string LastError,
+    DateTimeOffset? CreatedAt = null,
+    DateTimeOffset? LastSyncedAt = null,
+    long FileSizeBytes = 0);
 
 /// <summary>
 /// 专有编辑工作副本与持久化恢复目录管理器（v2.0 §5）：
@@ -196,10 +199,126 @@ public sealed class EditWorkspaceManager
         try
         {
             if (File.Exists(localPath)) File.Delete(localPath);
-            var parent = Path.GetDirectoryName(localPath);
-            if (parent is not null && Directory.Exists(parent) && !Directory.EnumerateFileSystemEntries(parent).Any())
+            PruneEmptyDirectoriesUpToWorkspaceRoot(Path.GetDirectoryName(localPath));
+        }
+        catch { }
+    }
+
+    /// <summary>
+    /// 从指定子目录开始向上递归检查：若目录下已无任何有效文件（忽略 macOS .DS_Store / Windows Thumbs.db、desktop.ini）且无子目录，
+    /// 则逐层删除空父目录，直到 edit-workspace 根目录截止（绝不删除 edit-workspace 本身）。
+    /// </summary>
+    public void PruneEmptyDirectoriesUpToWorkspaceRoot(string? startDirectory)
+    {
+        if (string.IsNullOrWhiteSpace(startDirectory)) return;
+
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        var rootFull = Path.GetFullPath(WorkspaceRoot).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        var rootPrefix = rootFull + Path.DirectorySeparatorChar;
+
+        var current = startDirectory;
+        while (!string.IsNullOrWhiteSpace(current))
+        {
+            var currentFull = Path.GetFullPath(current).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            if (string.Equals(currentFull, rootFull, comparison) || !currentFull.StartsWith(rootPrefix, comparison))
             {
-                Directory.Delete(parent);
+                break;
+            }
+
+            if (!Directory.Exists(currentFull))
+            {
+                current = Path.GetDirectoryName(currentFull);
+                continue;
+            }
+
+            try
+            {
+                if (Directory.EnumerateDirectories(currentFull).Any())
+                {
+                    break;
+                }
+
+                var files = Directory.EnumerateFiles(currentFull).ToArray();
+                if (files.Any(f => !IsOsMetadataJunkFile(f)))
+                {
+                    break;
+                }
+
+                foreach (var junk in files)
+                {
+                    try { File.Delete(junk); } catch { }
+                }
+
+                Directory.Delete(currentFull, recursive: false);
+            }
+            catch
+            {
+                break;
+            }
+
+            current = Path.GetDirectoryName(currentFull);
+        }
+    }
+
+    private static bool IsOsMetadataJunkFile(string path)
+    {
+        var name = Path.GetFileName(path);
+        return string.Equals(name, ".DS_Store", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(name, "Thumbs.db", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(name, "desktop.ini", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// 启动时清理不在活跃会话清单中的孤儿缓存文件与孤儿恢复快照，防止异常退出导致磁盘空间累积。
+    /// </summary>
+    public void CleanupOrphanedFiles(IReadOnlySet<Guid> activeSessionIds, IReadOnlySet<string> activeLocalPaths)
+    {
+        var normalizedActivePaths = new HashSet<string>(
+            activeLocalPaths.Select(p => Path.GetFullPath(p)),
+            OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+
+        try
+        {
+            if (Directory.Exists(WorkspaceRoot))
+            {
+                foreach (var file in Directory.EnumerateFiles(WorkspaceRoot, "*", SearchOption.AllDirectories))
+                {
+                    var full = Path.GetFullPath(file);
+                    if (!normalizedActivePaths.Contains(full))
+                    {
+                        try { File.Delete(full); } catch { }
+                    }
+                }
+
+                // 自底向上递归清理空目录（忽略 .DS_Store / Thumbs.db / desktop.ini），截止到 edit-workspace 根目录
+                var dirs = Directory.EnumerateDirectories(WorkspaceRoot, "*", SearchOption.AllDirectories)
+                    .OrderByDescending(d => d.Length)
+                    .ToArray();
+                foreach (var dir in dirs)
+                {
+                    PruneEmptyDirectoriesUpToWorkspaceRoot(dir);
+                }
+            }
+        }
+        catch { }
+
+        try
+        {
+            var snapshotsRoot = Path.Combine(RecoveryRoot, "snapshots");
+            if (Directory.Exists(snapshotsRoot))
+            {
+                var activeIdStrings = new HashSet<string>(
+                    activeSessionIds.Select(id => id.ToString("N")),
+                    StringComparer.OrdinalIgnoreCase);
+
+                foreach (var dir in Directory.EnumerateDirectories(snapshotsRoot))
+                {
+                    var name = Path.GetFileName(dir);
+                    if (!activeIdStrings.Contains(name))
+                    {
+                        try { Directory.Delete(dir, recursive: true); } catch { }
+                    }
+                }
             }
         }
         catch { }

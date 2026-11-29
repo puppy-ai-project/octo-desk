@@ -35,6 +35,7 @@ public enum VirtualWindowKind
     Terminal,
     SystemMonitor,
     ServiceManager,
+    EditTasks,
     Application
 }
 

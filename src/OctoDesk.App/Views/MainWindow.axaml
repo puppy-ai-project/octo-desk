@@ -225,6 +225,29 @@
               <TextBlock Text="活动监视器" FontSize="11.5" FontWeight="Medium" HorizontalAlignment="Center" />
             </StackPanel>
           </Button>
+
+          <Button Classes="flat" Command="{Binding OpenOrFocusWindowCommand}" CommandParameter="edit-tasks"
+                  Background="Transparent" Padding="6" CornerRadius="10" Width="82">
+            <StackPanel Spacing="5" HorizontalAlignment="Center">
+              <Grid Width="46" Height="46" HorizontalAlignment="Center">
+                <Border Width="46" Height="46" CornerRadius="11"
+                        Background="#7C3AED" BoxShadow="0 4 12 0 #30000000">
+                  <Viewbox Width="22" Height="22" HorizontalAlignment="Center" VerticalAlignment="Center">
+                    <Path Data="{DynamicResource IconEditTasks}" Stroke="#FFFFFF" StrokeThickness="1.9" StrokeLineCap="Round" StrokeJoin="Round" />
+                  </Viewbox>
+                </Border>
+                <Border IsVisible="{Binding HasActiveWorkspaceEditSessions}"
+                        HorizontalAlignment="Right" VerticalAlignment="Top"
+                        Margin="0,-4,-4,0" MinWidth="18" Height="18" Padding="4,0"
+                        CornerRadius="9" Background="{DynamicResource DangerBrush}">
+                  <TextBlock Text="{Binding ActiveWorkspaceEditSessionCount}"
+                             FontSize="10" FontWeight="Bold" Foreground="#FFFFFF"
+                             HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Border>
+              </Grid>
+              <TextBlock Text="文件编辑任务" FontSize="11.5" FontWeight="Medium" HorizontalAlignment="Center" />
+            </StackPanel>
+          </Button>
         </StackPanel>
 
         <!-- 虚拟应用窗口层（绑定真实工作区数据） -->
@@ -353,6 +376,142 @@
                                                 StatusMessage="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).ActiveWorkspace.ServicesMessage}"
                                                 ActionCommand="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).RequestServiceActionCommand}"
                                                 RefreshCommand="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).RefreshServicesCommand}" />
+
+                    <!-- 文件编辑任务列表（按当前服务器会话严格隔离） -->
+                    <Grid IsVisible="{Binding IsEditTasks}" RowDefinitions="Auto,*">
+                      <Border Grid.Row="0"
+                              Background="{DynamicResource SurfaceSecondaryBrush}"
+                              BorderBrush="{DynamicResource BorderBrushToken}"
+                              BorderThickness="0,0,0,1"
+                              Padding="16,10">
+                        <Grid ColumnDefinitions="*,Auto">
+                          <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                            <TextBlock Text="本机文件编辑任务" FontSize="13" FontWeight="SemiBold" />
+                            <Border Background="{DynamicResource AccentSoftBrush}" CornerRadius="999" Padding="8,2" VerticalAlignment="Center">
+                              <TextBlock Text="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).ActiveWorkspaceEditSessionCount, StringFormat='{}{0} 个任务'}"
+                                         FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" />
+                            </Border>
+                          </StackPanel>
+                          <TextBlock Grid.Column="1"
+                                     Text="宿主保存后自动安全同步至远端；清除任务将停止同步并清理本地缓存"
+                                     FontSize="11.5" Foreground="{DynamicResource MutedBrush}"
+                                     VerticalAlignment="Center" />
+                        </Grid>
+                      </Border>
+
+                      <!-- 空状态 -->
+                      <StackPanel Grid.Row="1"
+                                  IsVisible="{Binding !$parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).HasActiveWorkspaceEditSessions}"
+                                  HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="10">
+                        <Border Width="48" Height="48" CornerRadius="12"
+                                Background="{DynamicResource SurfaceSecondaryBrush}"
+                                BorderBrush="{DynamicResource BorderBrushToken}"
+                                BorderThickness="1" HorizontalAlignment="Center">
+                          <Viewbox Width="22" Height="22" HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <Path Data="{DynamicResource IconEditTasks}" Stroke="{DynamicResource MutedBrush}" StrokeThickness="1.8" StrokeLineCap="Round" StrokeJoin="Round" />
+                          </Viewbox>
+                        </Border>
+                        <TextBlock Text="当前服务器暂无文件编辑任务" FontSize="13.5" FontWeight="SemiBold" HorizontalAlignment="Center" />
+                        <TextBlock Text="在文件管理器右键选择「外部编辑」或在文件查看器点击「外部编辑」即可创建任务。"
+                                   FontSize="12" Foreground="{DynamicResource MutedBrush}" HorizontalAlignment="Center" />
+                      </StackPanel>
+
+                      <!-- 任务列表 -->
+                      <ScrollViewer Grid.Row="1"
+                                    IsVisible="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).HasActiveWorkspaceEditSessions}"
+                                    VerticalScrollBarVisibility="Auto"
+                                    HorizontalScrollBarVisibility="Disabled">
+                        <ItemsControl Margin="16,14,18,14"
+                                      ItemsSource="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).ActiveWorkspaceEditSessions}">
+                          <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="exted:EditSessionItem">
+                              <Border Background="{DynamicResource SurfaceSecondaryBrush}"
+                                      BorderBrush="{DynamicResource BorderBrushToken}"
+                                      BorderThickness="1"
+                                      CornerRadius="10"
+                                      Padding="14,12"
+                                      Margin="0,0,0,10">
+                                <StackPanel Spacing="8">
+                                  <!-- 标题行：文件名 + 文件大小 + 差异状态 + 同步状态 + 清除任务 -->
+                                  <Grid ColumnDefinitions="*,Auto">
+                                    <WrapPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                                      <TextBlock Text="{Binding FileName}" FontSize="13.5" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,8,2" />
+                                      <Border Background="{DynamicResource SurfaceBrush}"
+                                              BorderBrush="{DynamicResource BorderBrushToken}"
+                                              BorderThickness="1" CornerRadius="4" Padding="6,1" VerticalAlignment="Center" Margin="0,0,6,2">
+                                        <TextBlock Text="{Binding FileSizeDisplay}" FontSize="11" Foreground="{DynamicResource MutedBrush}" />
+                                      </Border>
+                                      <!-- 差异状态徽章：无差异（绿） / 有差异（琥珀） -->
+                                      <Border IsVisible="{Binding !HasDifference}"
+                                              Background="#1A16A34A" CornerRadius="4" Padding="7,2" VerticalAlignment="Center" Margin="0,0,6,2">
+                                        <TextBlock Text="{Binding DiffStatusText}" FontSize="11" FontWeight="SemiBold" Foreground="#15803D" />
+                                      </Border>
+                                      <Border IsVisible="{Binding HasDifference}"
+                                              Background="#22D97706" CornerRadius="4" Padding="7,2" VerticalAlignment="Center" Margin="0,0,6,2">
+                                        <TextBlock Text="{Binding DiffStatusText}" FontSize="11" FontWeight="SemiBold" Foreground="#B45309" />
+                                      </Border>
+                                      <Border Background="{DynamicResource AccentSoftBrush}" CornerRadius="4" Padding="7,2" VerticalAlignment="Center" Margin="0,0,6,2">
+                                        <TextBlock Text="{Binding StatusText}" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" />
+                                      </Border>
+                                    </WrapPanel>
+                                    <Button Grid.Column="1"
+                                            Margin="8,0,0,0"
+                                            Classes="path-crumb"
+                                            Content="清除任务"
+                                            Foreground="{DynamicResource DangerBrush}"
+                                            VerticalAlignment="Top"
+                                            Command="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).RequestClearExternalEditSessionCommand}"
+                                            CommandParameter="{Binding}" />
+                                  </Grid>
+
+                                  <!-- 路径信息：服务器文件路径 & 宿主本地目录定位按钮 -->
+                                  <Grid ColumnDefinitions="72,*" RowDefinitions="Auto,Auto">
+                                    <TextBlock Grid.Row="0" Grid.Column="0" Text="服务器路径" FontSize="11.5" Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center" />
+                                    <TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding RemotePath}"
+                                               FontFamily="SF Mono, Menlo, Consolas, monospace" FontSize="11.5"
+                                               TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding RemotePath}" VerticalAlignment="Center" />
+
+                                    <TextBlock Grid.Row="1" Grid.Column="0" Text="宿主文件" FontSize="11.5" Foreground="{DynamicResource MutedBrush}" Margin="0,6,0,0" VerticalAlignment="Center" />
+                                    <StackPanel Grid.Row="1" Grid.Column="1" Orientation="Horizontal" Spacing="8" Margin="0,6,0,0" VerticalAlignment="Center">
+                                      <Button Classes="path-crumb"
+                                              Content="在目录中显示"
+                                              ToolTip.Tip="{Binding LocalPath}"
+                                              Command="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).RevealExternalEditLocalFileCommand}"
+                                              CommandParameter="{Binding}" />
+                                    </StackPanel>
+                                  </Grid>
+
+                                  <!-- 时间信息 -->
+                                  <Grid ColumnDefinitions="*,Auto">
+                                    <WrapPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                                      <TextBlock FontSize="11.5" Foreground="{DynamicResource MutedBrush}" Margin="0,0,14,2">
+                                        <Run Text="创建时间：" />
+                                        <Run Text="{Binding CreatedAtDisplay}" />
+                                      </TextBlock>
+                                      <TextBlock FontSize="11.5" Foreground="{DynamicResource MutedBrush}" Margin="0,0,8,2">
+                                        <Run Text="最后同步：" />
+                                        <Run Text="{Binding LastSyncedDisplay}" />
+                                      </TextBlock>
+                                    </WrapPanel>
+                                    <Button Grid.Column="1" Margin="8,0,0,0" Classes="path-crumb" Content="强制覆盖"
+                                            IsVisible="{Binding CanForceOverwrite}"
+                                            Foreground="{DynamicResource WarningTextBrush}"
+                                            Command="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).ForceOverwriteExternalEditCommand}"
+                                            CommandParameter="{Binding}" />
+                                  </Grid>
+
+                                  <TextBlock Text="{Binding LastError}"
+                                             IsVisible="{Binding HasError}"
+                                             FontSize="11.5"
+                                             Foreground="{DynamicResource DangerTextBrush}"
+                                             TextWrapping="Wrap" />
+                                </StackPanel>
+                              </Border>
+                            </DataTemplate>
+                          </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                      </ScrollViewer>
+                    </Grid>
                   </Grid>
                     </Grid>
                   </Border>
@@ -588,7 +747,7 @@
                               <Button Classes="path-crumb" Content="{Binding PauseToggleLabel}" Command="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).TogglePauseExternalEditCommand}" CommandParameter="{Binding}" />
                               <Button Classes="path-crumb" Content="强制覆盖" IsVisible="{Binding CanForceOverwrite}" Foreground="{DynamicResource WarningTextBrush}" Command="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).ForceOverwriteExternalEditCommand}" CommandParameter="{Binding}" />
                               <Button Classes="path-crumb" Content="重新下载" Command="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).RedownloadExternalEditCommand}" CommandParameter="{Binding}" />
-                              <Button Classes="path-crumb" Content="结束" Foreground="{DynamicResource DangerBrush}" Command="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).EndExternalEditSessionCommand}" CommandParameter="{Binding}" />
+                              <Button Classes="path-crumb" Content="清除任务" Foreground="{DynamicResource DangerBrush}" Command="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).RequestClearExternalEditSessionCommand}" CommandParameter="{Binding}" />
                             </WrapPanel>
                           </StackPanel>
                         </Border>
@@ -1114,6 +1273,25 @@
                   <Path Data="{DynamicResource IconMonitor}" Stroke="#FFFFFF" StrokeThickness="2.1" StrokeLineCap="Round" StrokeJoin="Round" />
                 </Viewbox>
               </Button>
+
+              <Grid>
+                <Button Classes="dock-item" Command="{Binding OpenOrFocusWindowCommand}" CommandParameter="edit-tasks"
+                        Background="#7C3AED"
+                        ToolTip.Tip="文件编辑任务">
+                  <Viewbox Width="20" Height="20" HorizontalAlignment="Center" VerticalAlignment="Center">
+                    <Path Data="{DynamicResource IconEditTasks}" Stroke="#FFFFFF" StrokeThickness="1.9" StrokeLineCap="Round" StrokeJoin="Round" />
+                  </Viewbox>
+                </Button>
+                <Border IsVisible="{Binding HasActiveWorkspaceEditSessions}"
+                        IsHitTestVisible="False"
+                        HorizontalAlignment="Right" VerticalAlignment="Top"
+                        Margin="0,-3,-3,0" MinWidth="16" Height="16" Padding="4,0"
+                        CornerRadius="8" Background="{DynamicResource DangerBrush}">
+                  <TextBlock Text="{Binding ActiveWorkspaceEditSessionCount}"
+                             FontSize="9.5" FontWeight="Bold" Foreground="#FFFFFF"
+                             HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Border>
+              </Grid>
 
               <Border Width="1" Height="30" Background="{DynamicResource BorderBrushToken}" Opacity="0.75" />
 

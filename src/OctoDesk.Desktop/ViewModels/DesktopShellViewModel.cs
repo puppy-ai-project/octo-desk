@@ -50,6 +50,7 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
         {
             OnPropertyChanged(nameof(HasExternalEditSessions));
             OnPropertyChanged(nameof(ActiveExternalEditCount));
+            RefreshActiveWorkspaceEditSessions();
         };
         LoadLocalPreferences();
         SyncExternalEditorSettings();
@@ -188,6 +189,34 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
     public bool HasExternalEditSessions => _externalEditorService.Sessions.Count > 0;
     public int ActiveExternalEditCount => _externalEditorService.ActiveSessionCount;
 
+    public ObservableCollection<EditSessionItem> ActiveWorkspaceEditSessions { get; } = [];
+    public bool HasActiveWorkspaceEditSessions => ActiveWorkspaceEditSessions.Count > 0;
+    public int ActiveWorkspaceEditSessionCount => ActiveWorkspaceEditSessions.Count;
+
+    private EditSessionItem? _pendingClearEditSession;
+
+    partial void OnActiveWorkspaceChanged(WorkspaceTabViewModel? value)
+    {
+        RefreshActiveWorkspaceEditSessions();
+    }
+
+    private void RefreshActiveWorkspaceEditSessions()
+    {
+        var serverId = ActiveWorkspace?.Host.HostId;
+        var filtered = serverId.HasValue
+            ? _externalEditorService.GetSessionsForServer(serverId.Value)
+            : [];
+
+        ActiveWorkspaceEditSessions.Clear();
+        foreach (var session in filtered)
+        {
+            ActiveWorkspaceEditSessions.Add(session);
+        }
+
+        OnPropertyChanged(nameof(HasActiveWorkspaceEditSessions));
+        OnPropertyChanged(nameof(ActiveWorkspaceEditSessionCount));
+    }
+
     public IReadOnlyList<EditorDescriptor> AvailableExternalEditors { get; } = ExternalEditorRegistryAndLauncher.DiscoverEditors();
 
     [ObservableProperty]
@@ -279,6 +308,14 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
     }
 
     [RelayCommand]
+    public void RevealExternalEditLocalFile(EditSessionItem? item)
+    {
+        if (item is null) return;
+        try { _externalEditorService.RevealLocalFile(item); }
+        catch (Exception ex) { ShowDialog("打开本地目录失败", ex.Message); }
+    }
+
+    [RelayCommand]
     public async Task SyncExternalEditNowAsync(EditSessionItem? item)
     {
         if (item is null) return;
@@ -307,6 +344,30 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
         if (item is null) return;
         try { await _externalEditorService.RedownloadRemoteAsync(item); }
         catch (Exception ex) { ShowDialog("重新下载远端版本失败", ex.Message); }
+    }
+
+    [RelayCommand]
+    public void RequestClearExternalEditSession(EditSessionItem? item)
+    {
+        if (item is null) return;
+        _pendingClearEditSession = item;
+        _pendingActionUnit = null;
+        _pendingActionType = null;
+        _pendingDeleteWorkspace = null;
+        _pendingDeleteWindow = null;
+        _pendingDeleteDirectory = null;
+        _pendingDeleteEntries = null;
+        IsDialogInputConfirmMode = false;
+        DialogConfirmInput = string.Empty;
+        IsDialogConfirmMode = true;
+        DialogConfirmButtonText = "确认清除";
+        DialogTitle = "清除文件编辑任务";
+        DialogMessage =
+            $"确定要清除「{item.FileName}」的编辑任务吗？\n\n" +
+            "清除后，在本地编辑的文件不会同步到服务器，同时会移除该任务并清除本地缓存。\n\n" +
+            $"服务器路径：{item.RemotePath}\n" +
+            $"宿主路径：{item.LocalPath}";
+        IsDialogOpen = true;
     }
 
     [RelayCommand]
@@ -1369,6 +1430,7 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
         ActiveWorkspace.CpuSummary = "未知";
         ActiveWorkspace.MemorySummary = "未知";
         ActiveWorkspace.DiskSummary = "未知";
+        _externalEditorService.NotifyWorkspaceDisconnected(ActiveWorkspace.Host.HostId);
     }
 
     // ===== 真实文件管理器导航命令（支持多窗口各自独立目录状态） =====
@@ -2751,6 +2813,14 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
         IsDialogInputConfirmMode = false;
         DialogConfirmInput = string.Empty;
 
+        // 0. 清除文件编辑任务确认分支（移除任务并清除本地工作副本与恢复快照缓存）
+        if (_pendingClearEditSession is { } editSession)
+        {
+            _pendingClearEditSession = null;
+            _externalEditorService.EndSession(editSession);
+            return;
+        }
+
         // 1. 永久删除单个或多个文件/目录确认分支
         if (wasInputConfirm && _pendingDeleteEntries is { Count: > 0 } entries && _pendingDeleteWorkspace is not null && _pendingDeleteDirectory is not null)
         {
@@ -2770,6 +2840,8 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
                 if (delResult.Status == OperationStatus.Ok)
                 {
                     deletedCount++;
+                    var deletedRemotePath = dir == "/" ? "/" + entry.Name : dir.TrimEnd('/') + "/" + entry.Name;
+                    _externalEditorService.NotifyRemotePathDeleted(tab.Host.HostId, deletedRemotePath);
                 }
                 else
                 {
@@ -2841,6 +2913,24 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
         }
 
         foreach (var win in ActiveWindows)
+        {
+            win.IsFocused = false;
+        }
+
+        target.IsOpen = true;
+        target.IsMinimized = false;
+        if (target.ApplicationInstance != null) _ = target.ApplicationInstance.SetVisualSuspendedAsync(false, CancellationToken.None);
+        target.IsFocused = true;
+        target.ZIndex = ++_topZIndex;
+    }
+
+    private void OpenOrFocusWindowForWorkspace(WorkspaceTabViewModel tab, string windowKey)
+    {
+        if (!_windowsByWorkspace.TryGetValue(tab.WorkspaceId, out var windows)) return;
+        var target = windows.FirstOrDefault(w => w.WindowKey == windowKey);
+        if (target is null) return;
+
+        foreach (var win in windows)
         {
             win.IsFocused = false;
         }
@@ -3033,6 +3123,7 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
         _pendingDeleteWindow = null;
         _pendingDeleteDirectory = null;
         _pendingDeleteEntries = null;
+        _pendingClearEditSession = null;
         DialogTitle = title;
         DialogMessage = message;
         IsDialogOpen = true;
@@ -3051,6 +3142,7 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
         _pendingDeleteWindow = null;
         _pendingDeleteDirectory = null;
         _pendingDeleteEntries = null;
+        _pendingClearEditSession = null;
         IsDialogOpen = false;
     }
 
@@ -3061,6 +3153,7 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
         if (_editor != null) _ = _editor.DisposeAsync();
         CancelPendingTestConnection();
         StopMetricsPolling();
+        _externalEditorService.Dispose();
         foreach (var kv in _uploadCtsMap)
         {
             if (_uploadCtsMap.TryRemove(kv.Key, out var cts))
@@ -3100,6 +3193,12 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
                 LoadServicesInternalAsync(tab, cancellationToken));
 
             RestartMetricsPollingIfConnected(tab);
+            await _externalEditorService.NotifyWorkspaceReconnectedAsync(tab.Host.HostId, tab.SessionId);
+            RefreshActiveWorkspaceEditSessions();
+            if (_externalEditorService.HasSessionsForServer(tab.Host.HostId))
+            {
+                OpenOrFocusWindowForWorkspace(tab, "edit-tasks");
+            }
             return;
         }
 

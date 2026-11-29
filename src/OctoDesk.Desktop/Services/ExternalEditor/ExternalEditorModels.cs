@@ -38,10 +38,12 @@ public sealed class EditSessionItem : INotifyPropertyChanged
     private EditSyncStatus _status = EditSyncStatus.Downloading;
     private string _lastError = string.Empty;
     private DateTimeOffset? _lastSyncedAt;
+    private long _fileSizeBytes;
     private bool _isPaused;
     private long _generation;
     private string _baseRemoteHash = string.Empty;
     private string _lastSyncedHash = string.Empty;
+    private string _currentLocalHash = string.Empty;
     private DateTime? _remoteModifiedUtc;
     private string _editorName;
 
@@ -53,7 +55,8 @@ public sealed class EditSessionItem : INotifyPropertyChanged
         string hostName,
         string remotePath,
         string localPath,
-        string editorName)
+        string editorName,
+        DateTimeOffset? createdAt = null)
     {
         SessionId = sessionId;
         ServerId = serverId;
@@ -63,6 +66,7 @@ public sealed class EditSessionItem : INotifyPropertyChanged
         RemotePath = remotePath;
         LocalPath = localPath;
         _editorName = editorName;
+        CreatedAt = createdAt ?? DateTimeOffset.UtcNow;
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -74,7 +78,21 @@ public sealed class EditSessionItem : INotifyPropertyChanged
     public string HostName { get; }
     public string RemotePath { get; }
     public string LocalPath { get; }
+    public DateTimeOffset CreatedAt { get; }
+    public string CreatedAtDisplay => CreatedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss");
     public string FileName => RemotePath.Split('/', StringSplitOptions.RemoveEmptyEntries).LastOrDefault() ?? RemotePath;
+
+    public long FileSizeBytes
+    {
+        get => _fileSizeBytes;
+        internal set
+        {
+            if (!SetField(ref _fileSizeBytes, value)) return;
+            OnPropertyChanged(nameof(FileSizeDisplay));
+        }
+    }
+
+    public string FileSizeDisplay => FormatByteSize(_fileSizeBytes);
 
     public string EditorName
     {
@@ -92,6 +110,8 @@ public sealed class EditSessionItem : INotifyPropertyChanged
             OnPropertyChanged(nameof(CanForceOverwrite));
             OnPropertyChanged(nameof(CanSyncNow));
             OnPropertyChanged(nameof(HasError));
+            OnPropertyChanged(nameof(HasDifference));
+            OnPropertyChanged(nameof(DiffStatusText));
         }
     }
 
@@ -135,14 +155,49 @@ public sealed class EditSessionItem : INotifyPropertyChanged
     public string BaseRemoteHash
     {
         get => _baseRemoteHash;
-        internal set => _baseRemoteHash = value;
+        internal set
+        {
+            if (!SetField(ref _baseRemoteHash, value)) return;
+            OnPropertyChanged(nameof(HasDifference));
+            OnPropertyChanged(nameof(DiffStatusText));
+        }
     }
 
     public string LastSyncedHash
     {
         get => _lastSyncedHash;
-        internal set => _lastSyncedHash = value;
+        internal set
+        {
+            if (!SetField(ref _lastSyncedHash, value)) return;
+            OnPropertyChanged(nameof(HasDifference));
+            OnPropertyChanged(nameof(DiffStatusText));
+        }
     }
+
+    public string CurrentLocalHash
+    {
+        get => _currentLocalHash;
+        internal set
+        {
+            if (!SetField(ref _currentLocalHash, value)) return;
+            OnPropertyChanged(nameof(HasDifference));
+            OnPropertyChanged(nameof(DiffStatusText));
+        }
+    }
+
+    public bool HasDifference =>
+        Status is EditSyncStatus.Pending or EditSyncStatus.Uploading or EditSyncStatus.Conflict or EditSyncStatus.Failed or EditSyncStatus.CommitUnknown or EditSyncStatus.LocalMissing
+        || (!string.IsNullOrEmpty(_currentLocalHash)
+            && !string.IsNullOrEmpty(_baseRemoteHash)
+            && !string.Equals(_currentLocalHash, _baseRemoteHash, StringComparison.OrdinalIgnoreCase));
+
+    public string DiffStatusText => Status switch
+    {
+        EditSyncStatus.LocalMissing => "本地缺失",
+        EditSyncStatus.Conflict => "与远端有冲突差异",
+        EditSyncStatus.CommitUnknown => "差异待核对",
+        _ => HasDifference ? "有差异" : "无差异"
+    };
 
     public DateTime? RemoteModifiedUtc
     {
@@ -154,7 +209,15 @@ public sealed class EditSessionItem : INotifyPropertyChanged
     public bool CanForceOverwrite => Status is EditSyncStatus.Conflict or EditSyncStatus.CommitUnknown;
     public bool CanSyncNow => Status is not (EditSyncStatus.Downloading or EditSyncStatus.Uploading or EditSyncStatus.Ended);
     public string PauseToggleLabel => IsPaused ? "恢复同步" : "暂停同步";
-    public string LastSyncedDisplay => LastSyncedAt.HasValue ? $"上次同步 {LastSyncedAt.Value.ToLocalTime():HH:mm:ss}" : "尚未同步";
+    public string LastSyncedDisplay => LastSyncedAt.HasValue ? LastSyncedAt.Value.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss") : "尚未同步";
+
+    public static string FormatByteSize(long bytes)
+    {
+        if (bytes < 0) return "未知";
+        if (bytes < 1024) return $"{bytes} B";
+        if (bytes < 1024L * 1024) return $"{bytes / 1024.0:F1} KB";
+        return $"{bytes / (1024.0 * 1024.0):F2} MB";
+    }
 
     public string StatusText => IsPaused && Status is EditSyncStatus.Watching or EditSyncStatus.Synced or EditSyncStatus.Pending
         ? "已暂停自动同步"

@@ -209,4 +209,91 @@ public sealed class ExternalEditorRegistryAndLauncher
             ?? throw new IOException($"无法启动外部编辑器「{displayName}」，请在偏好设置中检查编辑器路径。");
         return displayName;
     }
+
+    /// <summary>
+    /// 构造在系统文件管理器中定位并选中指定本地文件的进程启动参数（macOS Finder / Windows Explorer）。
+    /// </summary>
+    public static ProcessStartInfo BuildRevealInFileManagerStartInfo(
+        string localFilePath,
+        bool fileExists,
+        bool isMacOs,
+        bool isWindows)
+    {
+        if (string.IsNullOrWhiteSpace(localFilePath) || localFilePath.Any(c => c is '\0' or '\r' or '\n'))
+        {
+            throw new ArgumentException("本地路径无效。", nameof(localFilePath));
+        }
+
+        if (isMacOs)
+        {
+            var psi = new ProcessStartInfo
+            {
+                FileName = "/usr/bin/open",
+                UseShellExecute = false
+            };
+            if (fileExists)
+            {
+                psi.ArgumentList.Add("-R");
+                psi.ArgumentList.Add(localFilePath);
+            }
+            else
+            {
+                var parent = Path.GetDirectoryName(localFilePath);
+                psi.ArgumentList.Add(string.IsNullOrWhiteSpace(parent) ? localFilePath : parent);
+            }
+            return psi;
+        }
+
+        if (isWindows)
+        {
+            if (fileExists)
+            {
+                // explorer.exe /select,"<path>" 需要把 /select, 与引号路径合并传递，避免参数拆断
+                var sanitized = localFilePath.Replace("\"", string.Empty);
+                return new ProcessStartInfo
+                {
+                    FileName = "explorer.exe",
+                    Arguments = $"/select,\"{sanitized}\"",
+                    UseShellExecute = false
+                };
+            }
+
+            var parent = Path.GetDirectoryName(localFilePath);
+            var fallbackWin = new ProcessStartInfo
+            {
+                FileName = "explorer.exe",
+                UseShellExecute = false
+            };
+            fallbackWin.ArgumentList.Add(string.IsNullOrWhiteSpace(parent) ? localFilePath : parent);
+            return fallbackWin;
+        }
+
+        var linuxParent = Path.GetDirectoryName(localFilePath);
+        var linuxPsi = new ProcessStartInfo
+        {
+            FileName = "xdg-open",
+            UseShellExecute = false
+        };
+        linuxPsi.ArgumentList.Add(string.IsNullOrWhiteSpace(linuxParent) ? localFilePath : linuxParent);
+        return linuxPsi;
+    }
+
+    public static void RevealInFileManager(string localFilePath)
+    {
+        var exists = File.Exists(localFilePath);
+        var parent = Path.GetDirectoryName(localFilePath);
+        if (!exists && (string.IsNullOrWhiteSpace(parent) || !Directory.Exists(parent)))
+        {
+            throw new DirectoryNotFoundException("本地工作副本及其所在目录均不存在，可点击「重新下载」恢复。");
+        }
+
+        var psi = BuildRevealInFileManagerStartInfo(
+            localFilePath,
+            exists,
+            OperatingSystem.IsMacOS(),
+            OperatingSystem.IsWindows());
+
+        using var _ = Process.Start(psi)
+            ?? throw new IOException("无法打开系统文件管理器定位该文件。");
+    }
 }
