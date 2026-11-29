@@ -7,6 +7,7 @@ public sealed partial class SshNetSessionManager
     public async Task<byte[]> ReadRangeAsync(Guid sessionId, string path, long offset, int count, CancellationToken token)
     {
         if (offset < 0 || count is < 0 or > 262144) throw new ArgumentOutOfRangeException();
+        if (count == 0) return [];
         if (!_sessions.TryGetValue(sessionId, out var session) || session.SftpClient is not { IsConnected: true } client)
             throw new IOException("SFTP 会话已断开。");
         await session.SftpLock.WaitAsync(token).ConfigureAwait(false);

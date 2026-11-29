@@ -112,7 +112,7 @@ internal sealed class Workspace : IAppInstance
 
         var emptySub = new TextBlock
         {
-            Text = "支持查看/编辑代码与配置、大文件分页浏览、HEX 十六进制查看与实时日志跟随",
+            Text = "支持查看代码与配置、大文件分页浏览、实时日志跟随与外部编辑器同步",
             FontSize = 12,
             HorizontalAlignment = HorizontalAlignment.Center,
             TextWrapping = TextWrapping.Wrap,

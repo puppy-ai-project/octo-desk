@@ -11,7 +11,7 @@ namespace OctoDesk.Apps.TextEditor;
 
 /// <summary>
 /// 纯只读文件查看器文档视图（遵循《OctoDesk 文件查看与外部编辑技术方案 v2.0》）：
-/// 取消内置编辑器与 AvaloniaEdit；支持小文件全量只读、大文件 256 KiB 分块随机查看、HEX 与实时日志追踪，
+/// 取消内置编辑器与 AvaloniaEdit；支持小文件全量只读、大文件 256 KiB 分块随机查看与实时日志追踪，
 /// 并通过工具栏「外部编辑」按钮调用宿主统一外部编辑服务。
 /// </summary>
 internal sealed class Document : DockPanel, IDisposable
@@ -38,7 +38,7 @@ internal sealed class Document : DockPanel, IDisposable
         VerticalAlignment = VerticalAlignment.Center
     };
 
-    private readonly TextBox _find = new() { Width = 176, Height = 26, MinHeight = 26, FontSize = 12, Watermark = "查找文本 / HEX (Enter)" };
+    private readonly TextBox _find = new() { Width = 176, Height = 26, MinHeight = 26, FontSize = 12, Watermark = "查找文本 (Enter)" };
     private readonly TextBox _jump = new() { Width = 136, Height = 26, MinHeight = 26, FontSize = 12, Watermark = "行号 / 偏移 / %" };
     private readonly Slider _position = new() { Minimum = 0, Maximum = 100, VerticalAlignment = VerticalAlignment.Center };
 
@@ -94,7 +94,6 @@ internal sealed class Document : DockPanel, IDisposable
         var modeStrip = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
         modeStrip.Children.Add(CreateModeButton("view", "文本"));
         modeStrip.Children.Add(CreateModeButton("large", "分页"));
-        modeStrip.Children.Add(CreateModeButton("hex", "HEX"));
         modeStrip.Children.Add(CreateModeButton("follow", "日志"));
 
         var modeCapsule = new Border
@@ -118,19 +117,41 @@ internal sealed class Document : DockPanel, IDisposable
         _refreshBtn = CreateIconActionButton("M20 12a8 8 0 1 1-2.4-5.7M17.6 3.2v3.6H14", "刷新内容", () => LoadAsync(_mode));
         _stopBtn = CreateActionButton("停止", "停止实时日志或流式搜索", () =>
         {
-            _follow?.Cancel();
-            _search?.Cancel();
-            UpdateStopButtonVisibility();
+            if (_follow is not null || _search is not null)
+            {
+                var wasFollowing = _follow is not null;
+                _follow?.Cancel();
+                _follow = null;
+                _search?.Cancel();
+                UpdateStopButtonVisibility();
+                if (wasFollowing) UpdateStatus("已停止实时日志监听");
+            }
+            else if (_mode == "follow")
+            {
+                StartFollow();
+                UpdateStatus("已开启实时日志监听");
+            }
             return Task.CompletedTask;
         }, isDanger: true);
         _stopBtn.IsVisible = false;
+
+        var wordWrapBox = new CheckBox
+        {
+            Content = "自动换行",
+            IsChecked = false,
+            FontSize = 11.5,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(4, 0, 0, 0),
+            Cursor = new Cursor(StandardCursorType.Hand)
+        };
+        wordWrapBox.IsCheckedChanged += (_, _) => _viewer.WordWrap = wordWrapBox.IsChecked == true;
 
         var leftActions = new StackPanel
         {
             Orientation = Orientation.Horizontal,
             Spacing = 6,
             VerticalAlignment = VerticalAlignment.Center,
-            Children = { modeCapsule, CreateDivider(), _externalEditBtn, _refreshBtn, _stopBtn }
+            Children = { modeCapsule, CreateDivider(), _externalEditBtn, _refreshBtn, _stopBtn, wordWrapBox }
         };
 
         _encoding.SelectionChanged += async (_, _) =>
@@ -234,11 +255,11 @@ internal sealed class Document : DockPanel, IDisposable
             else if (e.Key == Key.Escape) { e.Handled = true; HideSearchPanel(); }
         };
 
-        // ===== 3. 大文件 / HEX 底部翻页滑条栏（支持首页/上一页/下一页/末页） =====
+        // ===== 3. 大文件底部翻页滑条栏（支持首页/上一页/下一页/末页） =====
         var firstPageBtn = CreateActionButton("首页", "跳转到文件开头", () => MoveAsync(0));
         var prevPageBtn = CreateActionButton("上一页", "向前翻页 32 KB", () => MoveAsync(Math.Max(0, _offset - Page)));
-        var nextPageBtn = CreateActionButton("下一页", "向后翻页 32 KB", () => MoveAsync(Math.Min(Math.Max(0, _size - 1), _offset + Page)));
-        var lastPageBtn = CreateActionButton("末页", "跳转到文件末尾", () => MoveAsync(Math.Max(0, _size - Page)));
+        var nextPageBtn = CreateActionButton("下一页", "向后翻页 32 KB", () => MoveAsync(Math.Min(MaxPageOffset, _offset + Page)));
+        var lastPageBtn = CreateActionButton("末页", "跳转到文件末尾", () => MoveAsync(MaxPageOffset, scrollToEnd: true));
         _pagingInfo.Bind(TextBlock.ForegroundProperty, _pagingInfo.GetResourceObservable("MutedBrush"));
 
         var pagingGrid = new Grid();
@@ -330,14 +351,16 @@ internal sealed class Document : DockPanel, IDisposable
 
         _viewer.PageRequested += async step =>
         {
-            if (_mode is not ("hex" or "large")) return;
-            try { await MoveAsync(Math.Clamp(_offset + step * Page, 0, Math.Max(0, _size - 1))); }
+            if (_mode != "large") return;
+            var target = Math.Clamp(_offset + step * Page, 0, MaxPageOffset);
+            if (target == _offset) return;
+            try { await MoveAsync(target, scrollToEnd: step < 0); }
             catch (Exception ex) { UpdateStatus(ex.Message); }
         };
         _position.PropertyChanged += async (_, e) =>
         {
             if (e.Property != Slider.ValueProperty || !_pagingBar.IsVisible || _loading) return;
-            try { await MoveAsync((long)((decimal)_position.Value / 100 * Math.Max(0, _size - 1))); }
+            try { await MoveAsync((long)((decimal)_position.Value / 100 * MaxPageOffset), scrollToEnd: _position.Value >= 99.9); }
             catch (Exception ex) { UpdateStatus(ex.Message); }
         };
 
@@ -495,7 +518,22 @@ internal sealed class Document : DockPanel, IDisposable
 
     private void UpdateStopButtonVisibility()
     {
-        _stopBtn.IsVisible = _mode == "follow" || _follow is not null || _search is not null;
+        var isRunning = _follow is not null || _search is not null;
+        _stopBtn.IsVisible = isRunning || _mode == "follow";
+        if (isRunning)
+        {
+            _stopBtn.Content = "停止";
+            ToolTip.SetTip(_stopBtn, "停止实时日志或流式搜索");
+            _stopBtn.Classes.Set("danger", true);
+            _stopBtn.Classes.Set("primary", false);
+        }
+        else if (_mode == "follow")
+        {
+            _stopBtn.Content = "开启监听";
+            ToolTip.SetTip(_stopBtn, "开启实时日志监听");
+            _stopBtn.Classes.Set("danger", false);
+            _stopBtn.Classes.Set("primary", true);
+        }
     }
 
     private void UpdateStatus(string? message = null)
@@ -511,7 +549,6 @@ internal sealed class Document : DockPanel, IDisposable
         _statusModeBadge.Text = _mode switch
         {
             "large" => "只读 · 大文件分页",
-            "hex" => "只读 · HEX",
             "follow" => "只读 · 实时日志",
             _ => "只读"
         };
@@ -522,10 +559,8 @@ internal sealed class Document : DockPanel, IDisposable
 
         if (_pagingBar.IsVisible)
         {
-            var pct = _size <= 1 ? 0 : 100.0 * _offset / (_size - 1);
-            _pagingInfo.Text = _mode == "hex"
-                ? $"0x{_offset:X} · {pct:0.0}%"
-                : $"{_offset:N0} B · {pct:0.0}%";
+            var pct = MaxPageOffset <= 0 ? 100.0 : 100.0 * _offset / MaxPageOffset;
+            _pagingInfo.Text = $"{_offset:N0} B · {pct:0.0}%";
         }
     }
 
@@ -547,8 +582,7 @@ internal sealed class Document : DockPanel, IDisposable
             var stat = await _context.StatAsync(_path, _life.Token);
             byte[] head = await _context.ReadRangeAsync(_path, 0, (int)Math.Min(stat.Length, Page), _life.Token);
             var format = TextFormat.Detect(head, explicitEncoding ? _encoding.SelectedItem as string : null);
-            var mode = intent is "hex" or "follow" ? intent
-                : !explicitEncoding && TextFormat.Binary(head, format) ? "hex"
+            var mode = intent == "follow" ? "follow"
                 : intent == "large" || stat.Length > SmallFileLimit ? "large"
                 : "view";
 
@@ -586,7 +620,7 @@ internal sealed class Document : DockPanel, IDisposable
                 _syncingEncoding = false;
             }
 
-            _pagingBar.IsVisible = mode is "hex" or "large";
+            _pagingBar.IsVisible = mode == "large";
             if (fullText != null) _viewer.Display(fullText, showLineNumbers: true, baseLineNumber: 1);
             else if (mode == "follow") { _viewer.Display(string.Empty, showLineNumbers: false); StartFollow(); }
             else await ShowPageAsync(0);
@@ -619,24 +653,26 @@ internal sealed class Document : DockPanel, IDisposable
         return crlf ? "CRLF" : cr ? "CR" : lf ? "LF" : "无换行";
     }
 
-    private async Task MoveAsync(long offset)
+    private long MaxPageOffset => Math.Max(0, _size - Page);
+
+    private async Task MoveAsync(long offset, bool scrollToEnd = false)
     {
-        if (_loading || _mode is not ("hex" or "large")) return;
+        if (_loading || _mode != "large") return;
         _loading = true;
-        try { await ShowPageAsync(offset); UpdateStatus(); }
+        try { await ShowPageAsync(offset, scrollToEnd); UpdateStatus(); }
         finally { _loading = false; }
     }
 
-    private async Task ShowPageAsync(long offset)
+    private async Task ShowPageAsync(long offset, bool scrollToEnd = false)
     {
         _prefetch?.Cancel();
         var stat = await _context.StatAsync(_path, _life.Token);
         if (stat.Length != _size || stat.ModifiedUtc != _mtime) { InvalidatePages(); _size = stat.Length; _mtime = stat.ModifiedUtc; }
-        offset = Math.Clamp(offset, 0, Math.Max(0, _size - 1));
+        offset = Math.Clamp(offset, 0, MaxPageOffset);
         var count = (int)Math.Min(Page, _size - offset);
-        var extra = _mode == "hex" ? 0 : (int)Math.Min(4, _size - offset - count);
+        var extra = (int)Math.Min(4, _size - offset - count);
         var data = await CachedRangeAsync(offset, count + extra, _life.Token);
-        if (_mode != "hex" && extra > 0)
+        if (extra > 0)
         {
             int end = count;
             if (_format.Encoding.CodePage == 65001)
@@ -645,27 +681,13 @@ internal sealed class Document : DockPanel, IDisposable
             data = data[..Math.Min(end, data.Length)];
         }
 
-        var text = await Task.Run(() =>
-        {
-            if (_mode != "hex") return _format.DecodePage(data, offset, offset + data.Length >= _size);
-            var result = new StringBuilder();
-            for (int i = 0; i < data.Length; i += 16)
-            {
-                var row = data.AsSpan(i, Math.Min(16, data.Length - i));
-                result.Append($"{offset + i:X16}  ");
-                foreach (var b in row) result.Append($"{b:X2} ");
-                result.Append(' ', (16 - row.Length) * 3 + 2);
-                foreach (var b in row) result.Append(b is >= 32 and < 127 ? (char)b : '.');
-                result.AppendLine();
-            }
-            return result.ToString();
-        }, _life.Token);
+        var text = await Task.Run(() => _format.DecodePage(data, offset, offset + data.Length >= _size), _life.Token);
 
         _offset = offset;
         // 大文件未索引位置不伪造绝对行号（v2.0 §3.3）
-        _viewer.Display(text, showLineNumbers: false);
+        _viewer.Display(text, showLineNumbers: false, scrollToEnd: scrollToEnd);
         _ = PrefetchAsync(offset);
-        _position.Value = _size <= 1 ? 0 : 100d * offset / (_size - 1);
+        _position.Value = MaxPageOffset <= 0 ? 100 : 100d * offset / MaxPageOffset;
     }
 
     private Task<byte[]> CachedRangeAsync(long offset, int count, CancellationToken token) =>
@@ -782,7 +804,7 @@ internal sealed class Document : DockPanel, IDisposable
         UpdateStopButtonVisibility();
         try
         {
-            var pattern = _mode == "hex" ? Convert.FromHexString(needle.Replace(" ", "")) : _format.Encoding.GetBytes(needle);
+            var pattern = _format.Encoding.GetBytes(needle);
             if (pattern.Length is 0 or > 4096) throw new ArgumentException("搜索模式须为 1–4096 字节。");
             byte[] tail = [];
             for (long pos = _offset; pos < _size;)
@@ -827,58 +849,82 @@ internal sealed class Document : DockPanel, IDisposable
         {
             while (!work.IsCancellationRequested)
             {
+                var retryDelayMs = 1000;
                 if (!Suspended)
                 {
-                    var stat = await _context.StatAsync(_path, work.Token);
-                    if (stat.Length < next || (stat.Length == next && lastTime != null && stat.ModifiedUtc != lastTime))
+                    try
                     {
-                        next = 0;
-                        decoder.Reset();
-                        ringLines.Clear();
-                        partial.Clear();
-                        totalChars = 0;
-                        ringLines.Enqueue("〔文件截断或替换，日志可能有缺口〕");
-                    }
-
-                    var chunk = await _context.ReadRangeAsync(_path, next, (int)Math.Min(Page, stat.Length - next), work.Token);
-                    work.Token.ThrowIfCancellationRequested();
-                    if (chunk.Length > 0)
-                    {
-                        var chars = new char[_format.Encoding.GetMaxCharCount(chunk.Length)];
-                        decoder.Convert(chunk, chars, false, out _, out int used, out _);
-                        partial.Append(chars, 0, used);
-                        var text = partial.ToString().Replace("\r\n", "\n").Replace('\r', '\n');
-                        var parts = text.Split('\n');
-                        partial.Clear();
-                        partial.Append(parts[^1]);
-                        for (int i = 0; i < parts.Length - 1; i++)
+                        var stat = await _context.StatAsync(_path, work.Token);
+                        if (stat.Length < next || (stat.Length == next && lastTime != null && stat.ModifiedUtc != lastTime))
                         {
-                            var line = parts[i].Length > 4096 ? parts[i][..4096] + "…" : parts[i];
-                            ringLines.Enqueue(line);
-                            totalChars += line.Length + 1;
-                            while (ringLines.Count > MaxFollowLines || totalChars > MaxFollowBytes / 2)
+                            next = 0;
+                            decoder.Reset();
+                            ringLines.Clear();
+                            partial.Clear();
+                            totalChars = 0;
+                            ringLines.Enqueue("〔文件截断或替换，日志可能有缺口〕");
+                        }
+
+                        var toRead = (int)Math.Min(Page, Math.Max(0, stat.Length - next));
+                        if (toRead > 0)
+                        {
+                            var chunk = await _context.ReadRangeAsync(_path, next, toRead, work.Token);
+                            work.Token.ThrowIfCancellationRequested();
+                            if (chunk.Length > 0)
                             {
-                                totalChars -= ringLines.Dequeue().Length + 1;
+                                var charCount = decoder.GetCharCount(chunk, 0, chunk.Length, false);
+                                var chars = new char[Math.Max(charCount, _format.Encoding.GetMaxCharCount(chunk.Length))];
+                                decoder.Convert(chunk, chars, false, out _, out int used, out _);
+                                partial.Append(chars, 0, used);
+                                var text = partial.ToString().Replace("\r\n", "\n").Replace('\r', '\n');
+                                var maxFollowChars = MaxFollowBytes / 2;
+                                var parts = text.Split('\n');
+                                partial.Clear();
+                                var tailPart = parts[^1];
+                                if (tailPart.Length > maxFollowChars)
+                                {
+                                    tailPart = tailPart[^maxFollowChars..];
+                                }
+                                partial.Append(tailPart);
+                                for (int i = 0; i < parts.Length - 1; i++)
+                                {
+                                    var line = parts[i].Length > maxFollowChars ? parts[i][^maxFollowChars..] : parts[i];
+                                    ringLines.Enqueue(line);
+                                    totalChars += line.Length + 1;
+                                }
+                                while (ringLines.Count > MaxFollowLines || (ringLines.Count > 0 && totalChars + partial.Length > maxFollowChars))
+                                {
+                                    totalChars -= ringLines.Dequeue().Length + 1;
+                                }
+
+                                var display = partial.Length > 0
+                                    ? string.Join('\n', ringLines.Append(partial.ToString()))
+                                    : string.Join('\n', ringLines);
+                                _viewer.Display(display, showLineNumbers: false, scrollToEnd: true);
+                                next += chunk.Length;
                             }
                         }
 
-                        var display = partial.Length > 0
-                            ? string.Join('\n', ringLines.Append(partial.ToString()))
-                            : string.Join('\n', ringLines);
-                        _viewer.Display(display, showLineNumbers: false, scrollToEnd: true);
-                        next += chunk.Length;
+                        _size = stat.Length;
+                        lastTime = stat.ModifiedUtc;
+                        UpdateStatus();
                     }
-
-                    _size = stat.Length;
-                    lastTime = stat.ModifiedUtc;
-                    UpdateStatus();
+                    catch (OperationCanceledException)
+                    {
+                        break;
+                    }
+                    catch (Exception ex)
+                    {
+                        // 瞬时网络/SFTP 异常不自动终止监听，3 秒后自动重试
+                        UpdateStatus($"监听异常，3 秒后重试：{ex.Message}");
+                        retryDelayMs = 3000;
+                    }
                 }
 
-                await Task.Delay(1000, work.Token);
+                await Task.Delay(retryDelayMs, work.Token);
             }
         }
         catch (OperationCanceledException) { }
-        catch (Exception ex) { UpdateStatus(ex.Message); }
         finally
         {
             if (_follow == work) _follow = null;
