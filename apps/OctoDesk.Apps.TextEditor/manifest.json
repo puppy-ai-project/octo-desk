@@ -1,0 +1,46 @@
+{
+  "schemaVersion": 1,
+  "id": "com.withqq.octodesk.fileviewer",
+  "name": "文件查看器",
+  "version": "2.0.0",
+  "publisher": "withqq",
+  "entry": {
+    "type": "dotnet-assembly",
+    "assembly": "lib/FileViewer.dll",
+    "class": "OctoDesk.Apps.TextEditor.Application"
+  },
+  "sdkRange": ">=1.0.0 <2.0.0",
+  "hostRange": ">=1.0.0 <2.0.0",
+  "platforms": [
+    "win-x64",
+    "osx-x64",
+    "osx-arm64"
+  ],
+  "permissions": [
+    "filesystem.read"
+  ],
+  "fileAssociations": [
+    ".txt",
+    ".log",
+    ".conf",
+    ".json",
+    ".xml",
+    ".yaml",
+    ".yml",
+    ".sql",
+    ".sh",
+    ".php",
+    ".go",
+    ".md",
+    ".csv",
+    ".ini",
+    ".toml",
+    ".cs",
+    ".py",
+    ".js",
+    ".html",
+    ".css"
+  ],
+  "supportsMultipleInstances": true,
+  "icon": "icon.png"
+}

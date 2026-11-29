@@ -1,8 +1,10 @@
+using System.Diagnostics;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Platform.Storage;
 using Avalonia.VisualTree;
 using OctoDesk.Application.Services;
 using OctoDesk.Desktop.Controls;
@@ -35,10 +37,81 @@ public partial class MainWindow : CustomWindow
     public MainWindow(DesktopShellViewModel viewModel)
     {
         _viewModel = viewModel;
+        _viewModel.PickHostApplicationHandler = PickHostApplicationAsync;
         DataContext = viewModel;
         InitializeComponent();
         AddHandler(PointerPressedEvent, OnWindowTunnelPointerPressed, RoutingStrategies.Tunnel, handledEventsToo: true);
         Opened += OnMainWindowOpened;
+    }
+
+    private async Task<string?> PickHostApplicationAsync(string title)
+    {
+        // macOS 上 .app 本质是目录，Avalonia OpenFilePickerAsync 会因 File.Exists==false 过滤掉返回值；
+        // 直接通过系统原生 choose file 对话框返回 .app / 可执行文件的真实 POSIX 路径。
+        if (OperatingSystem.IsMacOS())
+        {
+            return await PickMacOsApplicationAsync(title);
+        }
+
+        if (StorageProvider is null || !StorageProvider.CanOpen) return null;
+
+        var startDir = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+        IStorageFolder? suggestedFolder = null;
+        if (!string.IsNullOrWhiteSpace(startDir) && Directory.Exists(startDir))
+        {
+            suggestedFolder = await StorageProvider.TryGetFolderFromPathAsync(new Uri(startDir));
+        }
+
+        IReadOnlyList<FilePickerFileType>? filters = OperatingSystem.IsWindows()
+            ?
+            [
+                new FilePickerFileType("可执行程序")
+                {
+                    Patterns = ["*.exe"]
+                },
+                FilePickerFileTypes.All
+            ]
+            : null;
+
+        var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = title,
+            AllowMultiple = false,
+            SuggestedStartLocation = suggestedFolder,
+            FileTypeFilter = filters
+        });
+
+        if (files.Count == 0) return null;
+        var path = files[0].TryGetLocalPath()
+                   ?? (files[0].Path is { IsAbsoluteUri: true } u ? Uri.UnescapeDataString(u.LocalPath) : null);
+        return string.IsNullOrWhiteSpace(path) ? null : path.TrimEnd('/', '\\');
+    }
+
+    private static async Task<string?> PickMacOsApplicationAsync(string title)
+    {
+        var safeTitle = title.Replace("\\", "\\\\").Replace("\"", "\\\"");
+        var script = $"POSIX path of (choose file with prompt \"{safeTitle}\" default location (POSIX file \"/Applications\"))";
+        var psi = new ProcessStartInfo
+        {
+            FileName = "/usr/bin/osascript",
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true
+        };
+        psi.ArgumentList.Add("-e");
+        psi.ArgumentList.Add(script);
+
+        using var proc = Process.Start(psi);
+        if (proc is null) return null;
+
+        var stdout = await proc.StandardOutput.ReadToEndAsync();
+        await proc.WaitForExitAsync();
+        if (proc.ExitCode != 0) return null;
+
+        var picked = stdout.Trim();
+        if (string.IsNullOrWhiteSpace(picked)) return null;
+        return picked.Length > 1 ? picked.TrimEnd('/') : picked;
     }
 
     private void OnWindowTunnelPointerPressed(object? sender, PointerPressedEventArgs e)
@@ -144,6 +217,32 @@ public partial class MainWindow : CustomWindow
         }
 
         StartChromeDrag(e);
+    }
+
+    private bool _closeApproved;
+    private bool _checkingClose;
+
+    protected override void OnClosing(WindowClosingEventArgs e)
+    {
+        base.OnClosing(e);
+        if (_closeApproved || e.Cancel) return;
+        if (_checkingClose) { e.Cancel = true; return; }
+        var check = _viewModel.CanCloseApplicationsAsync();
+        if (check.IsCompletedSuccessfully) { e.Cancel = !check.Result; return; }
+        e.Cancel = true;
+        _checkingClose = true;
+        _ = CompleteCloseAsync(check);
+    }
+
+    private async Task CompleteCloseAsync(Task<bool> check)
+    {
+        try
+        {
+            if (!await check) return;
+            _closeApproved = true; Close();
+        }
+        catch (Exception ex) { _viewModel.ShowDialog("无法关闭文档",ex.Message); }
+        finally { _checkingClose = false; }
     }
 
     private void OnCloseTopWindowClick(object? sender, RoutedEventArgs e) => Close();

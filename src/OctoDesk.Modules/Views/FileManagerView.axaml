@@ -6,6 +6,12 @@
              x:DataType="views:FileManagerView">
   <UserControl.Resources>
     <ContextMenu x:Key="ItemContextMenu">
+      <MenuItem Header="文本与文件工具" x:Name="TextToolsMenuItem">
+        <MenuItem Header="查看文件（只读）" Tag="view" Click="OnTextIntentClick" />
+        <MenuItem Header="使用外部编辑器编辑" Tag="edit" Click="OnTextIntentClick" />
+        <MenuItem Header="查看十六进制 (HEX)" Tag="hex" Click="OnTextIntentClick" />
+        <MenuItem Header="跟随实时日志" Tag="follow" Click="OnTextIntentClick" />
+      </MenuItem>
       <MenuItem x:Name="OpenAssociatedMenuItem" Header="使用默认应用打开" Click="OnOpenAssociatedClick" />
       <MenuItem x:Name="RenameItemMenuItem" Header="重命名" InputGesture="Enter" Click="OnRenameSelectedContextClick" />
       <Separator />

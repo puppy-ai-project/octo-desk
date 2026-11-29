@@ -33,6 +33,7 @@ public sealed partial class VirtualWindowViewModel : ObservableObject
     }
 
     public System.Windows.Input.ICommand? RestoreApplicationCommand { get; set; }
+    public System.Windows.Input.ICommand? TextIntentCommand { get; set; }
     public System.Windows.Input.ICommand? OpenSourceEntryCommand { get; set; }
     public OctoDesk.Applications.Abstractions.IAppInstance? ApplicationInstance { get; set; }
     public Avalonia.Controls.Control? ApplicationView { get; set; }

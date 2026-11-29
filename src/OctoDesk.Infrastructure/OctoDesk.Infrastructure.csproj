@@ -10,4 +10,5 @@
   <ItemGroup>
     <ProjectReference Include="..\OctoDesk.Core\OctoDesk.Core.csproj" />
   </ItemGroup>
+  <ItemGroup><EmbeddedResource Include="Ssh/save_text.py" LogicalName="TextSave" /></ItemGroup>
 </Project>

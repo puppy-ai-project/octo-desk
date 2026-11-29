@@ -17,6 +17,8 @@ public sealed partial class DesktopShellTests
 
         public Task<(long, DateTime)> StatRegularFileAsync(Guid sessionId, string path, CancellationToken ct)
             => Task.FromResult(((long)FileContents.Length, DateTime.UnixEpoch));
+        public Task<byte[]> ReadRangeAsync(Guid sessionId,string path,long offset,int count,CancellationToken token)
+            => Task.FromResult(FileContents.Skip((int)offset).Take(count).ToArray());
         public Task<Stream> ReadRegularFileAsync(Guid sessionId, string path, long maximumBytes, CancellationToken ct)
             => Task.FromResult<Stream>(new MemoryStream(FileContents, false));
 

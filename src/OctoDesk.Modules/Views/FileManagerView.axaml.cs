@@ -240,6 +240,14 @@ public partial class FileManagerView : UserControl
     public ICommand? RefreshCommand { get => GetValue(RefreshCommandProperty); set => SetValue(RefreshCommandProperty, value); }
     public ICommand? NewWindowCommand { get => GetValue(NewWindowCommandProperty); set => SetValue(NewWindowCommandProperty, value); }
     public string NewWindowShortcutText => OperatingSystem.IsMacOS() ? "⌘N" : "Ctrl+N";
+    public static readonly StyledProperty<ICommand?> TextIntentCommandProperty =
+        AvaloniaProperty.Register<FileManagerView, ICommand?>(nameof(TextIntentCommand));
+    public ICommand? TextIntentCommand { get => GetValue(TextIntentCommandProperty); set => SetValue(TextIntentCommandProperty,value); }
+    private void OnTextIntentClick(object? sender, RoutedEventArgs e)
+    {
+        if (sender is MenuItem { Tag: string intent } && SelectedFile is { IsDirectory: false } entry)
+            TextIntentCommand?.Execute((entry,intent));
+    }
     public ICommand? OpenEntryCommand { get => GetValue(OpenEntryCommandProperty); set => SetValue(OpenEntryCommandProperty, value); }
     public ICommand? SettingsChangedCommand { get => GetValue(SettingsChangedCommandProperty); set => SetValue(SettingsChangedCommandProperty, value); }
     public ICommand? UploadLocalPathsCommand { get => GetValue(UploadLocalPathsCommandProperty); set => SetValue(UploadLocalPathsCommandProperty, value); }
@@ -786,6 +794,7 @@ public partial class FileManagerView : UserControl
                 var selectedCount = _selectedEntries.Count;
                 var isMultiSelect = selectedCount > 1;
 
+                if (TextToolsMenuItem != null) TextToolsMenuItem.IsVisible = !isMultiSelect && !entry.IsDirectory;
                 if (OpenAssociatedMenuItem is not null)
                     OpenAssociatedMenuItem.IsVisible = !isMultiSelect && !entry.IsDirectory && OpenEntryCommand?.CanExecute(entry) == true;
 

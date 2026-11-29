@@ -24,14 +24,20 @@
     <ProjectReference Include="..\OctoDesk.Terminal\OctoDesk.Terminal.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <ProjectReference Include="../../apps/OctoDesk.Apps.TextEditor/OctoDesk.Apps.TextEditor.csproj" ReferenceOutputAssembly="false" Private="false" GlobalPropertiesToRemove="RuntimeIdentifier;SelfContained;PublishSingleFile" />
     <ProjectReference Include="../../apps/OctoDesk.Apps.ImageViewer/OctoDesk.Apps.ImageViewer.csproj" ReferenceOutputAssembly="false" Private="false" GlobalPropertiesToRemove="RuntimeIdentifier;SelfContained;PublishSingleFile" />
     <ProjectReference Include="../../tools/OctoDesk.Pack/OctoDesk.Pack.csproj" ReferenceOutputAssembly="false" Private="false" GlobalPropertiesToRemove="RuntimeIdentifier;SelfContained;PublishSingleFile" />
     <EmbeddedResource Include="$(IntermediateOutputPath)default-app/default-apps.json" LogicalName="default.catalog" />
     <EmbeddedResource Include="$(IntermediateOutputPath)default-app/default-apps.sig" LogicalName="default.catalog.signature" />
     <EmbeddedResource Include="$(IntermediateOutputPath)default-app/publisher.spki" LogicalName="default.publisher" />
     <EmbeddedResource Include="$(IntermediateOutputPath)default-app/ImageViewer-1.1.10.octoapp" LogicalName="default.octoapp" />
+    <EmbeddedResource Include="$(IntermediateOutputPath)text-app/default-apps.json" LogicalName="text.catalog" />
+    <EmbeddedResource Include="$(IntermediateOutputPath)text-app/default-apps.sig" LogicalName="text.catalog.signature" />
+    <EmbeddedResource Include="$(IntermediateOutputPath)text-app/publisher.spki" LogicalName="text.publisher" />
+    <EmbeddedResource Include="$(IntermediateOutputPath)text-app/FileViewer-2.0.0.octoapp" LogicalName="text.octoapp" />
   </ItemGroup>
   <Target Name="PackDefaultApp" BeforeTargets="PrepareResources" DependsOnTargets="ResolveProjectReferences">
     <Exec Command="dotnet &quot;../../tools/OctoDesk.Pack/bin/$(Configuration)/net10.0/OctoDesk.Pack.dll&quot; &quot;../../apps/OctoDesk.Apps.ImageViewer&quot; $(Configuration) &quot;$(IntermediateOutputPath)default-app&quot;" />
+    <Exec Command="dotnet &quot;../../tools/OctoDesk.Pack/bin/$(Configuration)/net10.0/OctoDesk.Pack.dll&quot; &quot;../../apps/OctoDesk.Apps.TextEditor&quot; $(Configuration) &quot;$(IntermediateOutputPath)text-app&quot;" />
   </Target>
 </Project>

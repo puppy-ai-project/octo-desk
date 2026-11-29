@@ -52,5 +52,20 @@ internal sealed class ApplicationRegistry : IDisposable
         return generation;
     }
 
+    public (long Revision, List<JsonElement> Entries) Snapshot()
+    {
+        using var command = _connection.CreateCommand();
+        command.CommandText = "SELECT generation,removed,locked FROM applications ORDER BY id";
+        using var reader = command.ExecuteReader();
+        long revision = 0;
+        List<JsonElement> entries = [];
+        while (reader.Read())
+        {
+            revision += reader.GetInt64(0);
+            if (!reader.GetBoolean(1)) entries.Add(JsonSerializer.Deserialize<JsonElement>(reader.GetString(2)));
+        }
+        return (revision, entries);
+    }
+
     public void Dispose() => _connection.Dispose();
 }

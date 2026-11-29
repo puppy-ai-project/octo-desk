@@ -2,6 +2,7 @@
                        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                        xmlns:controls="using:OctoDesk.Desktop.Controls"
                        xmlns:services="using:OctoDesk.Desktop.Services"
+                       xmlns:exted="using:OctoDesk.Desktop.Services.ExternalEditor"
                        xmlns:vm="using:OctoDesk.Desktop.ViewModels"
                        xmlns:models="using:OctoDesk.Core.Models"
                        xmlns:modules="using:OctoDesk.Modules.Views"
@@ -319,6 +320,7 @@
                                              RefreshCommand="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).RefreshCurrentDirectoryCommand}"
                                              NewWindowCommand="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).NewFileManagerWindowCommand}"
                                              OpenEntryCommand="{Binding OpenSourceEntryCommand}"
+                                             TextIntentCommand="{Binding TextIntentCommand}"
                                              UploadLocalPathsCommand="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).UploadLocalPathsCommand}"
                                              DownloadRemoteEntryCommand="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).DownloadRemoteEntryCommand}"
                                              DownloadToDestinationHandler="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).DownloadToDestinationHandler}"
@@ -548,6 +550,53 @@
                 <Button Grid.Column="1" Classes="path-crumb" Content="清理已完成" Command="{Binding ClearCompletedUploadsCommand}" Margin="0,0,6,0" />
                 <Button Grid.Column="2" Classes="toolbar-icon" Content="×" Command="{Binding ToggleTaskCenterCommand}" FontSize="15" />
               </Grid>
+            </Border>
+
+            <!-- 远程外部编辑同步任务列表（v2.0 §10） -->
+            <Border IsVisible="{Binding HasExternalEditSessions}"
+                    BorderBrush="{DynamicResource BorderBrushToken}"
+                    BorderThickness="0,0,0,1"
+                    Padding="12,10">
+              <StackPanel Spacing="6">
+                <TextBlock Text="外部编辑同步任务" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource MutedBrush}" />
+                <ScrollViewer MaxHeight="200" VerticalScrollBarVisibility="Auto">
+                  <ItemsControl ItemsSource="{Binding ExternalEditSessions}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="exted:EditSessionItem">
+                        <Border Background="{DynamicResource SurfaceSecondaryBrush}"
+                                BorderBrush="{DynamicResource BorderBrushToken}"
+                                BorderThickness="1"
+                                CornerRadius="8"
+                                Padding="10,8"
+                                Margin="0,0,0,6">
+                          <StackPanel Spacing="4">
+                            <Grid ColumnDefinitions="*,Auto">
+                              <TextBlock Grid.Column="0" Text="{Binding FileName}" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                              <Border Grid.Column="1" Background="{DynamicResource AccentSoftBrush}" CornerRadius="4" Padding="6,1">
+                                <TextBlock Text="{Binding StatusText}" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" />
+                              </Border>
+                            </Grid>
+                            <TextBlock Text="{Binding RemotePath}" FontFamily="SF Mono, Menlo, Consolas, monospace" FontSize="10.5" Foreground="{DynamicResource MutedBrush}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding RemotePath}" />
+                            <Grid ColumnDefinitions="*,Auto">
+                              <TextBlock Grid.Column="0" Text="{Binding HostName}" FontSize="10.5" Foreground="{DynamicResource MutedBrush}" />
+                              <TextBlock Grid.Column="1" Text="{Binding LastSyncedDisplay}" FontSize="10.5" Foreground="{DynamicResource MutedBrush}" />
+                            </Grid>
+                            <TextBlock Text="{Binding LastError}" IsVisible="{Binding HasError}" FontSize="10.5" Foreground="{DynamicResource DangerTextBrush}" TextWrapping="Wrap" />
+                            <WrapPanel Orientation="Horizontal" Margin="0,2,0,0">
+                              <Button Classes="path-crumb" Content="重新打开" Command="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).ReopenExternalEditCommand}" CommandParameter="{Binding}" />
+                              <Button Classes="path-crumb" Content="立即同步" IsEnabled="{Binding CanSyncNow}" Command="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).SyncExternalEditNowCommand}" CommandParameter="{Binding}" />
+                              <Button Classes="path-crumb" Content="{Binding PauseToggleLabel}" Command="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).TogglePauseExternalEditCommand}" CommandParameter="{Binding}" />
+                              <Button Classes="path-crumb" Content="强制覆盖" IsVisible="{Binding CanForceOverwrite}" Foreground="{DynamicResource WarningTextBrush}" Command="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).ForceOverwriteExternalEditCommand}" CommandParameter="{Binding}" />
+                              <Button Classes="path-crumb" Content="重新下载" Command="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).RedownloadExternalEditCommand}" CommandParameter="{Binding}" />
+                              <Button Classes="path-crumb" Content="结束" Foreground="{DynamicResource DangerBrush}" Command="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).EndExternalEditSessionCommand}" CommandParameter="{Binding}" />
+                            </WrapPanel>
+                          </StackPanel>
+                        </Border>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </ScrollViewer>
+              </StackPanel>
             </Border>
 
             <TextBlock Text="当前没有正在进行的文件传输或后台任务。"
@@ -1009,6 +1058,9 @@
                       <TextBlock Text="{Binding DefaultAppName}" IsVisible="{Binding DefaultAppInstalled}" />
                       <TextBox IsVisible="{Binding DefaultAppInstalled}" Text="{Binding UpdatePackagePath}" Watermark="本地 .octoapp 更新包路径" />
                       <Button IsVisible="{Binding DefaultAppInstalled}" Content="验证并更新" Command="{Binding UpdateDefaultAppCommand}" />
+                      <Button Content="打开文件查看器" IsVisible="{Binding EditorInstalled}" Command="{Binding LaunchEditorCommand}" />
+                      <Button Content="{Binding ManageEditorLabel}" Command="{Binding ManageEditorCommand}" />
+                      <Button Content="验证并更新文件查看器" IsVisible="{Binding EditorInstalled}" Command="{Binding UpdateEditorCommand}" />
                       <Button Content="{Binding ManageDefaultAppLabel}" Command="{Binding ManageDefaultAppCommand}" />
                       <ItemsControl ItemsSource="{Binding RunningApplicationWindows}">
                         <ItemsControl.ItemTemplate>
@@ -1332,6 +1384,65 @@
                                     IsVisible="{Binding HasCustomTerminal}"
                                     Command="{Binding ResetDefaultTerminalCommand}" />
                           </Grid>
+                        </StackPanel>
+                      </Border>
+
+                      <!-- 外部编辑器与自动同步设置（v2.0 §4） -->
+                      <Border Background="{DynamicResource SurfaceSecondaryBrush}"
+                              BorderBrush="{DynamicResource BorderBrushToken}"
+                              BorderThickness="1"
+                              CornerRadius="10"
+                              Padding="16">
+                        <StackPanel Spacing="10">
+                          <StackPanel Spacing="3">
+                            <TextBlock Text="外部文本编辑器与自动同步" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" />
+                            <TextBlock Text="双击文本/日志默认在内置只读查看器中打开；选择「外部编辑」时下载专有工作副本并在宿主机编辑器中编辑，保存内容变化后自动安全同步（注：外部编辑器的自动保存同样会触发同步）。"
+                                       FontSize="12"
+                                       Foreground="{DynamicResource MutedBrush}"
+                                       TextWrapping="Wrap" />
+                          </StackPanel>
+
+                          <ComboBox ItemsSource="{Binding AvailableExternalEditors}"
+                                    SelectedItem="{Binding SelectedExternalEditor, Mode=TwoWay}"
+                                    HorizontalAlignment="Stretch">
+                            <ComboBox.ItemTemplate>
+                              <DataTemplate x:DataType="exted:EditorDescriptor">
+                                <TextBlock Text="{Binding DisplayName}" />
+                              </DataTemplate>
+                            </ComboBox.ItemTemplate>
+                          </ComboBox>
+
+                          <Grid ColumnDefinitions="*,8,Auto" IsVisible="{Binding IsCustomExternalEditorSelected}">
+                            <TextBox Grid.Column="0"
+                                     Classes="mac-input"
+                                     Text="{Binding CustomExternalEditorPath, Mode=TwoWay}"
+                                     Watermark="选择宿主机编辑器 (.app 或 .exe)" />
+                            <Button Grid.Column="2"
+                                    Content="选择编辑器..."
+                                    Height="32"
+                                    Padding="12,0"
+                                    Command="{Binding BrowseCustomExternalEditorCommand}" />
+                          </Grid>
+
+                          <Border Height="1" Background="{DynamicResource BorderBrushToken}" Opacity="0.7" />
+
+                          <Grid ColumnDefinitions="*,Auto">
+                            <CheckBox Grid.Column="0"
+                                      IsChecked="{Binding ExternalEditorAutoSync, Mode=TwoWay}"
+                                      Content="保存内容变化后自动安全同步到服务器（远程冲突检查不可关闭）"
+                                      VerticalAlignment="Center" />
+                          </Grid>
+
+                          <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                            <TextBlock Text="单文件编辑上限：" FontSize="12" Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center" />
+                            <TextBox Classes="mac-input"
+                                     Width="72"
+                                     HorizontalContentAlignment="Center"
+                                     Text="{Binding ExternalEditorMaxSizeMbText, Mode=TwoWay}"
+                                     Watermark="50" />
+                            <TextBlock Text="MB（最大 50 MB）" FontSize="12" Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center" />
+                            <Button Classes="primary" Content="应用" Height="32" Padding="14,0" Command="{Binding ApplyExternalEditorMaxSizeCommand}" />
+                          </StackPanel>
                         </StackPanel>
                       </Border>
 

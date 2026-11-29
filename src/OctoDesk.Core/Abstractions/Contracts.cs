@@ -10,6 +10,12 @@ public interface ISshSessionManager
     Task<(long Length, DateTime ModifiedUtc)> StatRegularFileAsync(Guid sessionId, string path, CancellationToken token)
         => throw new NotSupportedException("当前后端不支持读取元数据。");
 
+    Task<byte[]> ReadRangeAsync(Guid sessionId, string path, long offset, int count, CancellationToken token)
+        => throw new NotSupportedException("当前后端不支持随机读取。");
+
+    Task SaveTextAsync(Guid sessionId, string path, byte[] content, string? expectedHash, DateTime? expectedModifiedUtc, CancellationToken token)
+        => throw new NotSupportedException("当前后端不支持安全保存。");
+
     Task<Stream> ReadRegularFileAsync(Guid sessionId, string path, long maximumBytes, CancellationToken token)
         => throw new NotSupportedException("当前后端不支持读取文件。");
 

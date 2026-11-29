@@ -29,6 +29,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "OctoDesk.Applications.Runti
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "OctoDesk.Pack", "tools\OctoDesk.Pack\OctoDesk.Pack.csproj", "{CF6B6189-F21D-4409-993C-B2C36F2BC4F1}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "OctoDesk.Apps.TextEditor", "apps\OctoDesk.Apps.TextEditor\OctoDesk.Apps.TextEditor.csproj", "{857271D6-6628-45E4-8836-0E8F2A219259}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -195,6 +197,18 @@ Global
 		{CF6B6189-F21D-4409-993C-B2C36F2BC4F1}.Release|x64.Build.0 = Release|Any CPU
 		{CF6B6189-F21D-4409-993C-B2C36F2BC4F1}.Release|x86.ActiveCfg = Release|Any CPU
 		{CF6B6189-F21D-4409-993C-B2C36F2BC4F1}.Release|x86.Build.0 = Release|Any CPU
+		{857271D6-6628-45E4-8836-0E8F2A219259}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{857271D6-6628-45E4-8836-0E8F2A219259}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{857271D6-6628-45E4-8836-0E8F2A219259}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{857271D6-6628-45E4-8836-0E8F2A219259}.Debug|x64.Build.0 = Debug|Any CPU
+		{857271D6-6628-45E4-8836-0E8F2A219259}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{857271D6-6628-45E4-8836-0E8F2A219259}.Debug|x86.Build.0 = Debug|Any CPU
+		{857271D6-6628-45E4-8836-0E8F2A219259}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{857271D6-6628-45E4-8836-0E8F2A219259}.Release|Any CPU.Build.0 = Release|Any CPU
+		{857271D6-6628-45E4-8836-0E8F2A219259}.Release|x64.ActiveCfg = Release|Any CPU
+		{857271D6-6628-45E4-8836-0E8F2A219259}.Release|x64.Build.0 = Release|Any CPU
+		{857271D6-6628-45E4-8836-0E8F2A219259}.Release|x86.ActiveCfg = Release|Any CPU
+		{857271D6-6628-45E4-8836-0E8F2A219259}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

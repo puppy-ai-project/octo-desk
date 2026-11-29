@@ -9,6 +9,7 @@ using OctoDesk.Application.Services;
 using OctoDesk.Core.Abstractions;
 using OctoDesk.Core.Models;
 using OctoDesk.Desktop.Services;
+using OctoDesk.Desktop.Services.ExternalEditor;
 
 namespace OctoDesk.Desktop.ViewModels;
 
@@ -22,6 +23,7 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
     private readonly ISshSessionManager _sshSessionManager;
     private readonly HostManagementService _hostManagementService;
     private readonly RemoteThumbnailService _thumbnailService;
+    private readonly ExternalEditorService _externalEditorService;
     private readonly NativeTerminalLauncherService _terminalLauncher = new();
     private readonly ConcurrentDictionary<Guid, string> _sessionSecrets = new();
     private readonly Dictionary<Guid, ObservableCollection<VirtualWindowViewModel>> _windowsByWorkspace = [];
@@ -39,10 +41,19 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
         OctoDesk.Applications.Runtime.BundledApplication? applications = null)
     {
         _applications = applications;
+        _editor = applications?.CreateSibling("text");
         _sshSessionManager = sshSessionManager;
         _hostManagementService = hostManagementService;
         _thumbnailService = new RemoteThumbnailService(sshSessionManager);
+        _externalEditorService = new ExternalEditorService(sshSessionManager);
+        _externalEditorService.SessionsChanged += () =>
+        {
+            OnPropertyChanged(nameof(HasExternalEditSessions));
+            OnPropertyChanged(nameof(ActiveExternalEditCount));
+        };
         LoadLocalPreferences();
+        SyncExternalEditorSettings();
+        _externalEditorService.RestoreRecoverySessions();
 
         WindowId = Guid.NewGuid();
         Workspaces = [];
@@ -172,6 +183,139 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
         PreferencesFeedback = "已恢复使用系统默认终端。";
     }
 
+    // ===== 外部编辑器配置与远程编辑任务管理（v2.0 §4 / §10） =====
+    public ObservableCollection<EditSessionItem> ExternalEditSessions => _externalEditorService.Sessions;
+    public bool HasExternalEditSessions => _externalEditorService.Sessions.Count > 0;
+    public int ActiveExternalEditCount => _externalEditorService.ActiveSessionCount;
+
+    public IReadOnlyList<EditorDescriptor> AvailableExternalEditors { get; } = ExternalEditorRegistryAndLauncher.DiscoverEditors();
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SelectedExternalEditor))]
+    [NotifyPropertyChangedFor(nameof(IsCustomExternalEditorSelected))]
+    private string _externalEditorId = ExternalEditorRegistryAndLauncher.SystemDefaultId;
+
+    [ObservableProperty]
+    private string _customExternalEditorPath = string.Empty;
+
+    [ObservableProperty]
+    private bool _externalEditorAutoSync = true;
+
+    [ObservableProperty]
+    private int _externalEditorMaxSizeMb = 50;
+
+    [ObservableProperty]
+    private string _externalEditorMaxSizeMbText = "50";
+
+    public bool IsCustomExternalEditorSelected =>
+        string.Equals(ExternalEditorId, ExternalEditorRegistryAndLauncher.CustomEditorId, StringComparison.Ordinal);
+
+    public EditorDescriptor SelectedExternalEditor
+    {
+        get => AvailableExternalEditors.FirstOrDefault(e => string.Equals(e.Id, ExternalEditorId, StringComparison.Ordinal))
+               ?? AvailableExternalEditors[0];
+        set
+        {
+            if (value is null || string.Equals(ExternalEditorId, value.Id, StringComparison.Ordinal)) return;
+            ExternalEditorId = value.Id;
+        }
+    }
+
+    partial void OnExternalEditorIdChanged(string value)
+    {
+        SyncExternalEditorSettings();
+        if (!_isLoadingPreferences) SaveLocalPreferences();
+    }
+
+    partial void OnCustomExternalEditorPathChanged(string value)
+    {
+        SyncExternalEditorSettings();
+        if (!_isLoadingPreferences) SaveLocalPreferences();
+    }
+
+    partial void OnExternalEditorAutoSyncChanged(bool value)
+    {
+        SyncExternalEditorSettings();
+        if (!_isLoadingPreferences) SaveLocalPreferences();
+    }
+
+    partial void OnExternalEditorMaxSizeMbChanged(int value)
+    {
+        var clamped = Math.Clamp(value, 1, 50);
+        if (clamped != value) { ExternalEditorMaxSizeMb = clamped; return; }
+        ExternalEditorMaxSizeMbText = clamped.ToString();
+        SyncExternalEditorSettings();
+        if (!_isLoadingPreferences) SaveLocalPreferences();
+    }
+
+    [RelayCommand]
+    public void ApplyExternalEditorMaxSize()
+    {
+        if (!int.TryParse(ExternalEditorMaxSizeMbText?.Trim(), out var mb) || mb < 1 || mb > 50)
+        {
+            PreferencesFeedback = "外部编辑文件上限需为 1～50 之间的整数（单位：MB）。";
+            return;
+        }
+
+        ExternalEditorMaxSizeMb = mb;
+        PreferencesFeedback = $"已保存：外部编辑最大文件上限为 {ExternalEditorMaxSizeMb} MB。";
+    }
+
+    private void SyncExternalEditorSettings()
+    {
+        _externalEditorService.Settings = new ExternalEditorSettings(
+            ExternalEditorId,
+            CustomExternalEditorPath,
+            ExternalEditorAutoSync,
+            ExternalEditorMaxSizeMb);
+    }
+
+    [RelayCommand]
+    public void ReopenExternalEdit(EditSessionItem? item)
+    {
+        if (item is null) return;
+        try { _externalEditorService.ReopenInEditor(item); }
+        catch (Exception ex) { ShowDialog("重新打开外部编辑器失败", ex.Message); }
+    }
+
+    [RelayCommand]
+    public async Task SyncExternalEditNowAsync(EditSessionItem? item)
+    {
+        if (item is null) return;
+        try { await _externalEditorService.SyncNowAsync(item); }
+        catch (Exception ex) { ShowDialog("立即同步失败", ex.Message); }
+    }
+
+    [RelayCommand]
+    public void TogglePauseExternalEdit(EditSessionItem? item)
+    {
+        if (item is null) return;
+        _externalEditorService.TogglePause(item);
+    }
+
+    [RelayCommand]
+    public async Task ForceOverwriteExternalEditAsync(EditSessionItem? item)
+    {
+        if (item is null) return;
+        try { await _externalEditorService.ForceOverwriteConflictAsync(item); }
+        catch (Exception ex) { ShowDialog("强制覆盖失败", ex.Message); }
+    }
+
+    [RelayCommand]
+    public async Task RedownloadExternalEditAsync(EditSessionItem? item)
+    {
+        if (item is null) return;
+        try { await _externalEditorService.RedownloadRemoteAsync(item); }
+        catch (Exception ex) { ShowDialog("重新下载远端版本失败", ex.Message); }
+    }
+
+    [RelayCommand]
+    public void EndExternalEditSession(EditSessionItem? item)
+    {
+        if (item is null) return;
+        _externalEditorService.EndSession(item);
+    }
+
     private bool _isLoadingPreferences;
 
     partial void OnThumbnailEnabledChanged(bool value)
@@ -265,7 +409,8 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
     {
         ExportPreferences,
         ImportPreferences,
-        SelectTerminal
+        SelectTerminal,
+        SelectExternalEditor
     }
 
     private LocalFilePickerMode _localFilePickerMode = LocalFilePickerMode.ExportPreferences;
@@ -299,6 +444,7 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
         LocalFilePickerMode.ExportPreferences => "保存到此处",
         LocalFilePickerMode.ImportPreferences => "选择并导入",
         LocalFilePickerMode.SelectTerminal => "选择此终端",
+        LocalFilePickerMode.SelectExternalEditor => "选择此编辑器",
         _ => "确定"
     };
 
@@ -336,15 +482,62 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
         IsLocalFilePickerOpen = true;
     }
 
+    public Func<string, Task<string?>>? PickHostApplicationHandler { get; set; }
+
     [RelayCommand]
-    public void BrowseCustomTerminal()
+    public async Task BrowseCustomTerminalAsync()
     {
+        if (PickHostApplicationHandler is not null)
+        {
+            var title = OperatingSystem.IsMacOS()
+                ? "选择宿主机终端应用 (.app 或可执行文件)"
+                : "选择宿主机终端程序 (.exe)";
+            var picked = await PickHostApplicationHandler(title);
+            if (!string.IsNullOrWhiteSpace(picked))
+            {
+                CustomTerminalPath = picked;
+                PreferredTerminalId = NativeTerminalLauncherService.CustomTerminalId;
+                PreferencesFeedback = $"已设置默认宿主机终端：{picked}";
+            }
+            return;
+        }
+
         _localFilePickerMode = LocalFilePickerMode.SelectTerminal;
         IsLocalFilePickerSaveMode = false;
         OnPropertyChanged(nameof(LocalFilePickerConfirmText));
         LocalFilePickerTitle = OperatingSystem.IsMacOS()
             ? "选择宿主机终端应用 (.app 或可执行文件)"
             : "选择宿主机终端程序 (.exe)";
+        LocalFilePickerFileName = string.Empty;
+        LocalFilePickerError = null;
+        NavigateLocalFilePicker("applications");
+        IsLocalFilePickerOpen = true;
+    }
+
+    [RelayCommand]
+    public async Task BrowseCustomExternalEditorAsync()
+    {
+        if (PickHostApplicationHandler is not null)
+        {
+            var title = OperatingSystem.IsMacOS()
+                ? "选择宿主机文本编辑器 (.app 或可执行文件)"
+                : "选择宿主机文本编辑器 (.exe)";
+            var picked = await PickHostApplicationHandler(title);
+            if (!string.IsNullOrWhiteSpace(picked))
+            {
+                CustomExternalEditorPath = picked;
+                ExternalEditorId = ExternalEditorRegistryAndLauncher.CustomEditorId;
+                PreferencesFeedback = $"已设置外部编辑器：{picked}";
+            }
+            return;
+        }
+
+        _localFilePickerMode = LocalFilePickerMode.SelectExternalEditor;
+        IsLocalFilePickerSaveMode = false;
+        OnPropertyChanged(nameof(LocalFilePickerConfirmText));
+        LocalFilePickerTitle = OperatingSystem.IsMacOS()
+            ? "选择宿主机文本编辑器 (.app 或可执行文件)"
+            : "选择宿主机文本编辑器 (.exe)";
         LocalFilePickerFileName = string.Empty;
         LocalFilePickerError = null;
         NavigateLocalFilePicker("applications");
@@ -387,7 +580,7 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
             var dirInfo = new DirectoryInfo(resolved);
             var items = new List<LocalFsItem>();
 
-            if (_localFilePickerMode == LocalFilePickerMode.SelectTerminal)
+            if (_localFilePickerMode is LocalFilePickerMode.SelectTerminal or LocalFilePickerMode.SelectExternalEditor)
             {
                 foreach (var sub in dirInfo.EnumerateDirectories().OrderBy(d => d.Name, StringComparer.OrdinalIgnoreCase))
                 {
@@ -521,6 +714,21 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
             PreferencesFeedback = $"已设置默认宿主机终端：{fullPath}";
             IsLocalFilePickerOpen = false;
         }
+        else if (_localFilePickerMode == LocalFilePickerMode.SelectExternalEditor)
+        {
+            var exists = File.Exists(fullPath) ||
+                         (OperatingSystem.IsMacOS() && Directory.Exists(fullPath) && fullPath.EndsWith(".app", StringComparison.OrdinalIgnoreCase));
+            if (!exists)
+            {
+                LocalFilePickerError = "所选外部编辑器应用或可执行文件不存在，请重新选择。";
+                return;
+            }
+
+            CustomExternalEditorPath = fullPath;
+            ExternalEditorId = ExternalEditorRegistryAndLauncher.CustomEditorId;
+            PreferencesFeedback = $"已设置外部编辑器：{fullPath}";
+            IsLocalFilePickerOpen = false;
+        }
         else
         {
             if (!File.Exists(fullPath))
@@ -606,7 +814,11 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
                 ThumbnailEnabled,
                 ThumbnailMaxSizeMb,
                 PreferredTerminalId,
-                CustomTerminalPath),
+                CustomTerminalPath,
+                ExternalEditorId,
+                CustomExternalEditorPath,
+                ExternalEditorAutoSync,
+                ExternalEditorMaxSizeMb),
             new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
     }
 
@@ -626,6 +838,16 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
                 ? NativeTerminalLauncherService.SystemDefaultId
                 : doc.PreferredTerminalId.Trim();
             CustomTerminalPath = doc.CustomTerminalPath?.Trim() ?? string.Empty;
+
+            ExternalEditorId = string.IsNullOrWhiteSpace(doc.ExternalEditorId)
+                ? ExternalEditorRegistryAndLauncher.SystemDefaultId
+                : doc.ExternalEditorId.Trim();
+            CustomExternalEditorPath = doc.CustomExternalEditorPath?.Trim() ?? string.Empty;
+            ExternalEditorAutoSync = doc.ExternalEditorAutoSync;
+            var editMaxMb = doc.ExternalEditorMaxSizeMb <= 0 ? 50 : Math.Clamp(doc.ExternalEditorMaxSizeMb, 1, 50);
+            ExternalEditorMaxSizeMb = editMaxMb;
+            ExternalEditorMaxSizeMbText = editMaxMb.ToString();
+            SyncExternalEditorSettings();
 
             var themeChanged = IsDarkTheme != doc.IsDarkTheme;
             IsDarkTheme = doc.IsDarkTheme;
@@ -681,7 +903,11 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
         bool ThumbnailEnabled = true,
         int ThumbnailMaxSizeMb = 5,
         string? PreferredTerminalId = NativeTerminalLauncherService.SystemDefaultId,
-        string? CustomTerminalPath = "");
+        string? CustomTerminalPath = "",
+        string? ExternalEditorId = ExternalEditorRegistryAndLauncher.SystemDefaultId,
+        string? CustomExternalEditorPath = "",
+        bool ExternalEditorAutoSync = true,
+        int ExternalEditorMaxSizeMb = 50);
 
     // ===== 通用消息弹窗（DialogHost） =====
     [ObservableProperty]
@@ -2832,6 +3058,7 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
     {
         foreach (var instance in _windowsByWorkspace.Values.SelectMany(w => w).Select(w => w.ApplicationInstance))
             if (instance != null) _ = instance.DisposeAsync();
+        if (_editor != null) _ = _editor.DisposeAsync();
         CancelPendingTestConnection();
         StopMetricsPolling();
         foreach (var kv in _uploadCtsMap)

@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblyName>FileViewer</AssemblyName>
+    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/OctoDesk.Applications.Abstractions/OctoDesk.Applications.Abstractions.csproj" />
+    <InternalsVisibleTo Include="OctoDesk.UnitTests" />
+  </ItemGroup>
+</Project>

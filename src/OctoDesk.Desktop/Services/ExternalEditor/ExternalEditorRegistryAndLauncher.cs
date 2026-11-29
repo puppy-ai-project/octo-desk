@@ -1,0 +1,212 @@
+using System.Diagnostics;
+
+namespace OctoDesk.Desktop.Services.ExternalEditor;
+
+/// <summary>
+/// 双平台外部编辑器发现与安全启动器（macOS + Windows，运行期分发、严禁拼接 shell 命令）。
+/// </summary>
+public sealed class ExternalEditorRegistryAndLauncher
+{
+    public const string SystemDefaultId = "system";
+    public const string CustomEditorId = "custom";
+
+    public static IReadOnlyList<EditorDescriptor> DiscoverEditors()
+        => DiscoverEditorsForPlatform(OperatingSystem.IsMacOS(), OperatingSystem.IsWindows(), path => File.Exists(path) || Directory.Exists(path));
+
+    public static IReadOnlyList<EditorDescriptor> DiscoverEditorsForPlatform(
+        bool isMacOs,
+        bool isWindows,
+        Func<string, bool> existsCheck)
+    {
+        var list = new List<EditorDescriptor>();
+
+        if (isMacOs)
+        {
+            list.Add(new EditorDescriptor(SystemDefaultId, "系统默认文本编辑器", "", true));
+            var candidates = new (string Id, string Name, string Path)[]
+            {
+                ("vscode", "Visual Studio Code", "/Applications/Visual Studio Code.app"),
+                ("cursor", "Cursor", "/Applications/Cursor.app"),
+                ("sublime", "Sublime Text", "/Applications/Sublime Text.app"),
+                ("coteditor", "CotEditor", "/Applications/CotEditor.app"),
+                ("zed", "Zed", "/Applications/Zed.app"),
+                ("textedit", "文本编辑 (TextEdit)", "/System/Applications/TextEdit.app")
+            };
+            foreach (var (id, name, path) in candidates)
+            {
+                if (existsCheck(path))
+                {
+                    list.Add(new EditorDescriptor(id, name, path, true));
+                }
+            }
+            list.Add(new EditorDescriptor(CustomEditorId, "自定义编辑器...", "", true));
+            return list;
+        }
+
+        if (isWindows)
+        {
+            list.Add(new EditorDescriptor(SystemDefaultId, "系统默认文本编辑器", "", true));
+            var localApp = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            var progFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+            var progFilesX86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
+
+            var candidates = new (string Id, string Name, string[] Paths)[]
+            {
+                ("vscode", "Visual Studio Code", [
+                    Path.Combine(localApp, "Programs", "Microsoft VS Code", "Code.exe"),
+                    Path.Combine(progFiles, "Microsoft VS Code", "Code.exe")
+                ]),
+                ("cursor", "Cursor", [
+                    Path.Combine(localApp, "Programs", "cursor", "Cursor.exe")
+                ]),
+                ("notepadpp", "Notepad++", [
+                    Path.Combine(progFiles, "Notepad++", "notepad++.exe"),
+                    Path.Combine(progFilesX86, "Notepad++", "notepad++.exe")
+                ]),
+                ("sublime", "Sublime Text", [
+                    Path.Combine(progFiles, "Sublime Text", "sublime_text.exe"),
+                    Path.Combine(progFiles, "Sublime Text 3", "sublime_text.exe")
+                ]),
+                ("notepad", "记事本 (Notepad)", [
+                    Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "notepad.exe")
+                ])
+            };
+
+            foreach (var (id, name, paths) in candidates)
+            {
+                var hit = paths.FirstOrDefault(existsCheck);
+                if (hit is not null)
+                {
+                    list.Add(new EditorDescriptor(id, name, hit, true));
+                }
+            }
+            list.Add(new EditorDescriptor(CustomEditorId, "自定义编辑器...", "", true));
+            return list;
+        }
+
+        list.Add(new EditorDescriptor(SystemDefaultId, "系统默认文本编辑器", "", true));
+        list.Add(new EditorDescriptor(CustomEditorId, "自定义编辑器...", "", true));
+        return list;
+    }
+
+    public static (ProcessStartInfo StartInfo, string DisplayName) BuildLaunchStartInfo(
+        string localFilePath,
+        ExternalEditorSettings settings,
+        bool isMacOs,
+        bool isWindows,
+        IReadOnlyList<EditorDescriptor>? discovered = null)
+    {
+        var isAbsolute = isWindows
+            ? (localFilePath.Length >= 3 && char.IsAsciiLetter(localFilePath[0]) && localFilePath[1] == ':' && (localFilePath[2] == '\\' || localFilePath[2] == '/'))
+              || localFilePath.StartsWith(@"\\", StringComparison.Ordinal)
+            : localFilePath.StartsWith('/');
+        if (string.IsNullOrWhiteSpace(localFilePath) || !isAbsolute)
+        {
+            throw new ArgumentException("本地工作副本路径必须是绝对路径。", nameof(localFilePath));
+        }
+
+        if (localFilePath.Any(c => c is '\0' or '\r' or '\n'))
+        {
+            throw new ArgumentException("本地工作副本路径包含非法控制字符。", nameof(localFilePath));
+        }
+
+        var editors = discovered ?? DiscoverEditors();
+        var customPath = settings.CustomEditorPath?.Trim() ?? string.Empty;
+        var selected = string.IsNullOrWhiteSpace(customPath)
+            ? editors.FirstOrDefault(e => string.Equals(e.Id, settings.EditorId, StringComparison.Ordinal))
+            : null;
+
+        var targetApp = !string.IsNullOrWhiteSpace(customPath)
+            ? customPath
+            : selected?.PathOrBundle ?? string.Empty;
+        var displayName = !string.IsNullOrWhiteSpace(customPath)
+            ? Path.GetFileNameWithoutExtension(customPath)
+            : selected?.DisplayName ?? "系统默认文本编辑器";
+
+        if (isMacOs)
+        {
+            if (string.IsNullOrWhiteSpace(targetApp))
+            {
+                // 系统默认文本编辑器：/usr/bin/open -t -- <file>（防止文件名以 - 开头变成选项）
+                var psi = new ProcessStartInfo
+                {
+                    FileName = "/usr/bin/open",
+                    UseShellExecute = false,
+                    CreateNoWindow = true
+                };
+                psi.ArgumentList.Add("-t");
+                psi.ArgumentList.Add("--");
+                psi.ArgumentList.Add(localFilePath);
+                return (psi, "系统默认文本编辑器");
+            }
+
+            if (targetApp.EndsWith(".app", StringComparison.OrdinalIgnoreCase) || !targetApp.Contains('/'))
+            {
+                var psi = new ProcessStartInfo
+                {
+                    FileName = "/usr/bin/open",
+                    UseShellExecute = false,
+                    CreateNoWindow = true
+                };
+                psi.ArgumentList.Add("-a");
+                psi.ArgumentList.Add(targetApp);
+                psi.ArgumentList.Add("--");
+                psi.ArgumentList.Add(localFilePath);
+                return (psi, displayName);
+            }
+
+            var directMac = new ProcessStartInfo
+            {
+                FileName = targetApp,
+                UseShellExecute = false,
+                CreateNoWindow = true
+            };
+            directMac.ArgumentList.Add(localFilePath);
+            return (directMac, displayName);
+        }
+
+        if (isWindows)
+        {
+            if (string.IsNullOrWhiteSpace(targetApp))
+            {
+                var notepad = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "notepad.exe");
+                var psi = new ProcessStartInfo
+                {
+                    FileName = File.Exists(notepad) ? notepad : "notepad.exe",
+                    UseShellExecute = false
+                };
+                psi.ArgumentList.Add(localFilePath);
+                return (psi, "记事本 (Notepad)");
+            }
+
+            var winPsi = new ProcessStartInfo
+            {
+                FileName = targetApp,
+                UseShellExecute = false
+            };
+            winPsi.ArgumentList.Add(localFilePath);
+            return (winPsi, displayName);
+        }
+
+        var fallback = new ProcessStartInfo
+        {
+            FileName = string.IsNullOrWhiteSpace(targetApp) ? "xdg-open" : targetApp,
+            UseShellExecute = false
+        };
+        fallback.ArgumentList.Add(localFilePath);
+        return (fallback, displayName);
+    }
+
+    public static string Launch(string localFilePath, ExternalEditorSettings settings)
+    {
+        var (psi, displayName) = BuildLaunchStartInfo(
+            localFilePath,
+            settings,
+            OperatingSystem.IsMacOS(),
+            OperatingSystem.IsWindows());
+
+        using var process = Process.Start(psi)
+            ?? throw new IOException($"无法启动外部编辑器「{displayName}」，请在偏好设置中检查编辑器路径。");
+        return displayName;
+    }
+}

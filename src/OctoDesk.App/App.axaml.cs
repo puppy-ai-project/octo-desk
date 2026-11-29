@@ -40,10 +40,9 @@ public partial class App : Avalonia.Application
             _ = viewModel.InitializeApplicationsAsync();
             var mainWindow = new MainWindow(viewModel);
             desktop.MainWindow = mainWindow;
-            desktop.ShutdownRequested += (_, _) =>
+            desktop.Exit += (_, _) =>
             {
-                viewModel.Dispose();
-                _serviceProvider?.Dispose();
+                _serviceProvider.DisposeAsync().AsTask().GetAwaiter().GetResult();
             };
         }
 

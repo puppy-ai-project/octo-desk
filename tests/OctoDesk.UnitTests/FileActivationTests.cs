@@ -28,6 +28,7 @@ public sealed partial class DesktopShellTests
     [AvaloniaTheory]
     [InlineData(false, "photo.png")]
     [InlineData(true, "photo.png")]
+    [InlineData(false, "notes.txt")]
     [InlineData(false, "IMG_3642.HEIC")]
     [InlineData(true, "IMG_3642.HEIF")]
     public async Task DoubleClickOpensExactlyOneViewerInOriginatingWindow(bool grid, string filename)
@@ -45,6 +46,11 @@ public sealed partial class DesktopShellTests
             image.CopyTo(bytes);
             ssh.FileContents = bytes.ToArray();
             dimensions = "64 × 64";
+        }
+        if (filename == "notes.txt")
+        {
+            ssh.FileContents = "hello editor"u8.ToArray();
+            dimensions = "编辑";
         }
         using var vm = new DesktopShellViewModel(ssh,
             new HostManagementService(new InMemoryHostRepository(host), new NoopCredentialStore()), apps);
@@ -71,6 +77,7 @@ public sealed partial class DesktopShellTests
             }
             Dispatcher.UIThread.RunJobs();
             for (var attempt = 0; attempt < 20 && !vm.ActiveWindows.Any(w => w.IsApplication); attempt++) await Task.Delay(10);
+            Assert.False(vm.IsDialogOpen, vm.DialogMessage);
             var viewer = Assert.Single(vm.ActiveWindows, w => w.IsApplication);
             Assert.Equal(filename, viewer.Title);
             Assert.True(viewer.IsVisibleOnDesktop);

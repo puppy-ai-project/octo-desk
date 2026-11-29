@@ -14,6 +14,31 @@ public sealed partial class DesktopShellViewModel
 {
     private readonly BundledApplication? _applications;
 
+    private readonly BundledApplication? _editor;
+    public bool EditorInstalled => _editor?.Installed == true;
+    public string ManageEditorLabel => EditorInstalled ? "卸载文件查看器" : "恢复文件查看器";
+    [RelayCommand]
+    private async Task ManageEditorAsync()
+    {
+        if (_editor == null) return;
+        try { if (EditorInstalled) await _editor.RemoveAsync(); else await _editor.RestoreAsync(); }
+        catch (Exception ex) { ShowDialog("文件查看器", ex.Message); }
+        finally { RefreshAppRegistration(); }
+    }
+    [RelayCommand]
+    private async Task UpdateEditorAsync()
+    {
+        if (_editor == null) return;
+        try { await _editor.UpdateAsync(UpdatePackagePath); RefreshAppRegistration(); }
+        catch (Exception ex) { ShowDialog("文件查看器更新失败", ex.Message); }
+    }
+    [RelayCommand]
+    private async Task LaunchEditorAsync()
+    {
+        if (ActiveWorkspace is { IsConnected: true } tab)
+            await LaunchApplicationAsync(tab, GetActiveFileManagerWindow(tab), null, "view");
+    }
+
     public IReadOnlyList<VirtualWindowViewModel> RunningApplicationWindows =>
         ActiveWindows.Where(window => window.IsApplication).ToArray();
 
@@ -23,6 +48,8 @@ public sealed partial class DesktopShellViewModel
 
     private void RefreshAppRegistration()
     {
+        OnPropertyChanged(nameof(EditorInstalled));
+        OnPropertyChanged(nameof(ManageEditorLabel));
         OnPropertyChanged(nameof(DefaultAppInstalled));
         OnPropertyChanged(nameof(DefaultAppName));
         OnPropertyChanged(nameof(ManageDefaultAppLabel));
@@ -73,11 +100,40 @@ public sealed partial class DesktopShellViewModel
         try { if (_applications != null) await _applications.InitializeAsync(); }
         catch (Exception ex) { ShowDialog("应用安装失败", ex.Message); }
         finally { RefreshAppRegistration(); }
+        try { if (_editor != null) await _editor.InitializeAsync(); }
+        catch (Exception ex) { ShowDialog("文本编辑器安装失败", ex.Message); }
+        finally { RefreshAppRegistration(); }
     }
 
     private VirtualWindowViewModel CreateWorkspaceWindow(WorkspaceTabViewModel tab, VirtualWindowModel model)
     {
         var window = new VirtualWindowViewModel(model);
+        window.TextIntentCommand = new AsyncRelayCommand<object>(async parameter =>
+        {
+            if (parameter is not ValueTuple<RemoteFileEntry, string> selection || selection.Item1.IsDirectory) return;
+            var fullPath = window.CurrentPath.TrimEnd('/') + "/" + selection.Item1.Name;
+            if (string.Equals(selection.Item2, "edit", StringComparison.Ordinal))
+            {
+                // v2.0 §2：右键编辑 -> 走统一外部编辑服务（下载工作副本 + 监听内容 + 自动安全同步）
+                try
+                {
+                    await _externalEditorService.OpenForEditAsync(
+                        tab.Host.HostId,
+                        tab.WorkspaceId,
+                        tab.SessionId,
+                        tab.Name,
+                        fullPath,
+                        CancellationToken.None);
+                }
+                catch (Exception ex)
+                {
+                    ShowDialog("外部编辑启动失败", ex.Message);
+                }
+                return;
+            }
+
+            await LaunchApplicationAsync(tab, window, fullPath, selection.Item2);
+        });
         window.OpenSourceEntryCommand = new AsyncRelayCommand<RemoteFileEntry>(async entry =>
         {
             if (entry == null || !tab.IsConnected) return;
@@ -97,7 +153,7 @@ public sealed partial class DesktopShellViewModel
             await LaunchApplicationAsync(tab, GetActiveFileManagerWindow(tab), null);
     }
 
-    private async Task LaunchApplicationAsync(WorkspaceTabViewModel tab, VirtualWindowViewModel? source, string? path)
+    private async Task LaunchApplicationAsync(WorkspaceTabViewModel tab, VirtualWindowViewModel? source, string? path, string intent = "open")
     {
         if (_applications == null) return;
         var session = tab.SessionId;
@@ -108,7 +164,9 @@ public sealed partial class DesktopShellViewModel
         try
         {
             await _applications.InitializeAsync();
-            if (!_applications.Installed || path != null && !_applications.Handles(path))
+            var app = intent != "open" || path != null && !_applications.Handles(path) ? _editor : _applications;
+            if (app != null) await app.InitializeAsync();
+            if (app?.Installed != true)
             {
                 if (source != null) source.FileManagerMessage = "没有已安装的应用可以打开此文件。";
                 return;
@@ -116,10 +174,10 @@ public sealed partial class DesktopShellViewModel
             if (!tab.IsConnected || tab.SessionId != session || tab.Generation != generation) return;
             var id = Guid.NewGuid();
             var window = new VirtualWindowViewModel(new VirtualWindowModel(id.ToString("N"), VirtualWindowKind.Application,
-                path?.Split('/').Last() ?? DefaultAppName, tab.Name, 64, 48, 760, 490, ++_topZIndex, true, false, false, true));
+                path?.Split('/').Last() ?? app.Name!, tab.Name, 64, 48, 760, 490, ++_topZIndex, true, false, false, true));
             var panel = new Grid();
-            var context = new InstanceContext(this, tab, session, generation, window, panel, paths);
-            var instance = await _applications.CreateAsync(new(tab.Host.HostId, tab.WorkspaceId, session, id, path, paths),
+            var context = new InstanceContext(this, tab, session, generation, window, panel, paths, app.AllowsWriting);
+            var instance = await app.CreateAsync(new(tab.Host.HostId, tab.WorkspaceId, session, id, path, paths) { Intent = intent },
                 context, CancellationToken.None);
             window.RestoreApplicationCommand = new RelayCommand(() => OpenOrFocusWindow(window.WindowKey));
             window.ApplicationInstance = instance;
@@ -132,6 +190,26 @@ public sealed partial class DesktopShellViewModel
             OnPropertyChanged(nameof(RunningApplicationWindows));
         }
         catch (Exception ex) { ShowDialog("无法启动应用", ex.Message); }
+    }
+
+    public async Task<bool> CanCloseApplicationsAsync()
+    {
+        foreach (var tab in Workspaces.ToArray())
+        {
+            if (!_windowsByWorkspace.TryGetValue(tab.WorkspaceId,out var windows)) continue;
+            foreach (var window in windows.ToArray())
+            {
+                if (window.ApplicationInstance is not { } instance) continue;
+                var pending = instance.CanCloseAsync(CancellationToken.None);
+                if (!pending.IsCompletedSuccessfully)
+                {
+                    SelectWorkspace(tab);
+                    OpenOrFocusWindow(window.WindowKey);
+                }
+                if (!await pending) return false;
+            }
+        }
+        return true;
     }
 
     private async Task CloseApplicationAsync(VirtualWindowViewModel window, IAppInstance instance,
@@ -147,8 +225,36 @@ public sealed partial class DesktopShellViewModel
     }
 
     private sealed class InstanceContext(DesktopShellViewModel shell, WorkspaceTabViewModel tab, Guid session,
-        long generation, VirtualWindowViewModel window, Grid host, string[] paths) : IAppInstanceContext
+        long generation, VirtualWindowViewModel window, Grid host, string[] paths, bool writable) : ITextFileContext
     {
+        public Task<byte[]> ReadRangeAsync(string path, long offset, int count, CancellationToken token)
+        {
+            CheckSession();
+            return shell._sshSessionManager.ReadRangeAsync(session, path, offset, count, token);
+        }
+        public Task SaveAsync(string path, byte[] content, string? hash, DateTime? expectedModifiedUtc, CancellationToken token)
+        {
+            CheckSession();
+            if (!writable) throw new UnauthorizedAccessException("应用没有写入权限。");
+            return shell._sshSessionManager.SaveTextAsync(session, path, content, hash, expectedModifiedUtc, token);
+        }
+        public Task<bool> ConfirmAsync(string message, CancellationToken token) => ConfirmAsync(message, new TextBlock(), token);
+        public Task<string?> AskPathAsync(string message, string initialPath, CancellationToken token)
+        {
+            var input = new TextBox { Text = initialPath };
+            return ConfirmAsync(message, input, token).ContinueWith(t => t.Result ? input.Text : null, TaskScheduler.FromCurrentSynchronizationContext());
+        }
+        public async Task OpenInExternalEditorAsync(string path, CancellationToken token)
+        {
+            CheckSession();
+            await shell._externalEditorService.OpenForEditAsync(
+                tab.Host.HostId,
+                tab.WorkspaceId,
+                session,
+                tab.Name,
+                path,
+                token);
+        }
         private void CheckSession()
         {
             if (!tab.IsConnected || tab.SessionId != session || tab.Generation != generation)
@@ -185,9 +291,9 @@ public sealed partial class DesktopShellViewModel
         public async Task<string?> PickFileAsync(IReadOnlyList<string> extensions, CancellationToken token)
         {
             CheckSession();
-            var list = new ComboBox { ItemsSource = paths.Where(path => extensions.Contains(Path.GetExtension(path),
+            var list = new ComboBox { ItemsSource = paths.Where(path => extensions.Count == 0 || extensions.Contains(Path.GetExtension(path),
                 StringComparer.OrdinalIgnoreCase)).ToArray(), SelectedIndex = 0 };
-            return await ConfirmAsync("选择当前远程目录中的图片", list, token) ? list.SelectedItem as string : null;
+            return await ConfirmAsync("选择当前远程目录中的文件", list, token) ? list.SelectedItem as string : null;
         }
 
         private async Task<bool> ConfirmAsync(string title, Control input, CancellationToken token)

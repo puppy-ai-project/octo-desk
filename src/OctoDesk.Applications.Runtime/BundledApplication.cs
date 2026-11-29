@@ -8,7 +8,7 @@ using OctoDesk.PackageManager;
 namespace OctoDesk.Applications.Runtime;
 
 /// <summary>Installs the host's signed offline distribution and resolves its verified managed entry point.</summary>
-public sealed class BundledApplication(Assembly distribution, string appsDirectory) : IAsyncDisposable
+public sealed class BundledApplication(Assembly distribution, string appsDirectory, string resourcePrefix = "default") : IAsyncDisposable
 {
     private readonly SemaphoreSlim _gate = new(1);
     private AssemblyLoadContext? _context;
@@ -17,6 +17,8 @@ public sealed class BundledApplication(Assembly distribution, string appsDirecto
     private int _instances;
 
 
+    public BundledApplication CreateSibling(string prefix) => new(distribution, appsDirectory, prefix);
+    public bool AllowsWriting => _registered?.Permissions.Contains("filesystem.write") == true;
     public bool Installed => _registered != null;
     public string? Name => _registered?.Name;
 
@@ -36,10 +38,10 @@ public sealed class BundledApplication(Assembly distribution, string appsDirecto
         using var writer = AcquireWriter();
         using var registry = new ApplicationRegistry(appsDirectory);
         using var key = ECDsa.Create();
-        var publicKey = ReadResource("default.publisher");
+        var publicKey = ReadResource(resourcePrefix + ".publisher");
         key.ImportSubjectPublicKeyInfo(publicKey, out _);
-        var catalogBytes = ReadResource("default.catalog");
-        if (!key.VerifyData(catalogBytes, ReadResource("default.catalog.signature"), HashAlgorithmName.SHA256,
+        var catalogBytes = ReadResource(resourcePrefix + ".catalog");
+        if (!key.VerifyData(catalogBytes, ReadResource(resourcePrefix + ".catalog.signature"), HashAlgorithmName.SHA256,
                 DSASignatureFormat.IeeeP1363FixedFieldConcatenation))
             throw new CryptographicException("默认应用清单签名无效。");
         using var catalog = JsonDocument.Parse(catalogBytes);
@@ -49,7 +51,7 @@ public sealed class BundledApplication(Assembly distribution, string appsDirecto
         var state = registry.Read(packageId);
         if (state is { Removed: true } removed && !restore)
         {
-            WriteSnapshots(removed.Generation, null);
+            WriteSnapshots();
             return null;
         }
         var keyId = Convert.ToHexString(SHA256.HashData(publicKey));
@@ -71,7 +73,7 @@ public sealed class BundledApplication(Assembly distribution, string appsDirecto
             savedArchive = Path.Combine(appsDirectory, hash + ".octoapp");
         }
         using var package = updateFile != null ? File.OpenRead(updateFile) : savedArchive != null
-            ? File.OpenRead(savedArchive) : distribution.GetManifestResourceStream("default.octoapp")!;
+            ? File.OpenRead(savedArchive) : distribution.GetManifestResourceStream(resourcePrefix + ".octoapp")!;
         if (package.Length > 256L << 20) throw new InvalidDataException("应用包超过大小限制。");
         var packageHash = Convert.ToHexString(await SHA256.HashDataAsync(package));
         if (updateFile == null && (expected.GetProperty("publisherKeyId").GetString() != keyId ||
@@ -86,7 +88,7 @@ public sealed class BundledApplication(Assembly distribution, string appsDirecto
             var id = root.GetProperty("id").GetString()!;
             var version = root.GetProperty("version").GetString()!;
             if (packageId != id || updateFile == null && expected.GetProperty("version").GetString() != version ||
-                root.GetProperty("permissions").Deserialize<string[]>()!.Any(p => p is not ("filesystem.read" or "filesystem.download")) ||
+                root.GetProperty("permissions").Deserialize<string[]>()!.Any(p => p is not ("filesystem.read" or "filesystem.download" or "filesystem.write")) ||
                 !System.Text.RegularExpressions.Regex.IsMatch(id, @"^[a-z0-9]+(\.[a-z0-9]+)+$") ||
                 !Version.TryParse(version, out _) || root.GetProperty("schemaVersion").GetInt32() != 1 ||
                 root.GetProperty("sdkRange").GetString() != ">=1.0.0 <2.0.0" ||
@@ -118,30 +120,30 @@ public sealed class BundledApplication(Assembly distribution, string appsDirecto
                 throw new InvalidDataException("应用入口无效。");
             result = new(id, version, root.GetProperty("name").GetString()!, entry.GetProperty("class").GetString()!,
                 root.GetProperty("fileAssociations").Deserialize<string[]>()!,
-                await File.ReadAllBytesAsync(Path.Combine(directory, dll), token));
+                await File.ReadAllBytesAsync(Path.Combine(directory, dll), token),
+                root.GetProperty("permissions").Deserialize<string[]>()!,
+                Directory.GetFiles(Path.Combine(directory, "lib"), "*.dll")
+                    .Where(path => Path.GetFileName(path) != Path.GetFileName(dll))
+                    .ToDictionary(path => Path.GetFileNameWithoutExtension(path), File.ReadAllBytes, StringComparer.OrdinalIgnoreCase));
             var parent = Directory.CreateDirectory(Path.Combine(appsDirectory, id));
             var destination = Path.Combine(parent.FullName, version);
             if (!Directory.Exists(destination)) Directory.Move(directory, destination);
             var locked = expected.GetRawText();
-            long generation = state is { Removed: false } previous && previous.Lock == locked
-                ? previous.Generation : registry.Commit(id, version, locked, false);
-            WriteSnapshots(generation, expected);
+            if (state is not { Removed: false } previous || previous.Lock != locked)
+                registry.Commit(id, version, locked, false);
+            WriteSnapshots();
         }, CancellationToken.None);
         return result;
     }
 
-    private void WriteSnapshots(long generation, JsonElement? locked)
+    private void WriteSnapshots()
     {
-        var apps = locked is { } metadata ? new[] { new
-        {
-            id = metadata.GetProperty("id").GetString(),
-            version = metadata.GetProperty("version").GetString()
-        } } : [];
-        WriteAtomic("apps.json", JsonSerializer.SerializeToUtf8Bytes(new { generation, apps }));
-        WriteAtomic("apps.lock.json", JsonSerializer.SerializeToUtf8Bytes(new
-        {
-            generation, apps = locked.HasValue ? new[] { locked.Value } : []
-        }));
+        using var registry = new ApplicationRegistry(appsDirectory);
+        var (revision, entries) = registry.Snapshot();
+        var apps = entries.Select(metadata => new { id = metadata.GetProperty("id").GetString(),
+            version = metadata.GetProperty("version").GetString() });
+        WriteAtomic("apps.json", JsonSerializer.SerializeToUtf8Bytes(new { generation = revision, apps }));
+        WriteAtomic("apps.lock.json", JsonSerializer.SerializeToUtf8Bytes(new { generation = revision, apps = entries }));
     }
 
     private byte[] ReadResource(string name)
@@ -175,10 +177,10 @@ public sealed class BundledApplication(Assembly distribution, string appsDirecto
             EnsureStopped();
             using var writer = AcquireWriter();
             using var registry = new ApplicationRegistry(appsDirectory);
-            var generation = registry.Commit(app.Id, app.Version, "{}", true);
+            registry.Commit(app.Id, app.Version, "{}", true);
             await UnloadAsync();
             _registered = null;
-            WriteSnapshots(generation, null);
+            WriteSnapshots();
             Directory.Delete(Path.Combine(appsDirectory, app.Id, app.Version), true);
         }
         finally { _gate.Release(); }
@@ -221,6 +223,8 @@ public sealed class BundledApplication(Assembly distribution, string appsDirecto
             if (_application is null)
             {
                 _context = new AssemblyLoadContext(app.Id, isCollectible: true);
+                _context.Resolving += (context, name) => name.Name != null && app.Dependencies.TryGetValue(name.Name, out var dll)
+                    ? context.LoadFromStream(new MemoryStream(dll, writable: false)) : null;
                 using var bytes = new MemoryStream(app.Assembly);
                 var type = _context.LoadFromStream(bytes).GetType(app.Class, throwOnError: true)!;
                 if (!typeof(IOctoApplication).IsAssignableFrom(type)) throw new InvalidDataException("应用 SDK 不兼容。");
@@ -259,5 +263,5 @@ public sealed class BundledApplication(Assembly distribution, string appsDirecto
         }
     }
 
-    private sealed record Registration(string Id, string Version, string Name, string Class, string[] Extensions, byte[] Assembly);
+    private sealed record Registration(string Id, string Version, string Name, string Class, string[] Extensions, byte[] Assembly, string[] Permissions, Dictionary<string, byte[]> Dependencies);
 }

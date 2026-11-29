@@ -15,7 +15,10 @@ var json = new JsonSerializerOptions(JsonSerializerDefaults.Web);
 var files = new SortedDictionary<string, byte[]>(StringComparer.Ordinal);
 foreach (var name in new[] { "manifest.json", "icon.png" })
     files.Add(name, File.ReadAllBytes(Path.Combine(source, name)));
-foreach (var name in new[] { "ImageViewer.dll", "ImageViewer.deps.json" })
+using var manifest = JsonDocument.Parse(files["manifest.json"]);
+var entry = Path.GetFileNameWithoutExtension(manifest.RootElement.GetProperty("entry").GetProperty("assembly").GetString());
+var assemblies = new List<string> { entry + ".dll", entry + ".deps.json" };
+foreach (var name in assemblies)
     files.Add("lib/" + name, File.ReadAllBytes(Path.Combine(source, "bin", configuration, "net10.0", name)));
 var inventory = JsonSerializer.SerializeToUtf8Bytes(files.Select(pair =>
     new PackageFile(pair.Key, pair.Value.Length, Convert.ToHexString(SHA256.HashData(pair.Value)))), json);
@@ -25,15 +28,14 @@ files.Add("signature.json", JsonSerializer.SerializeToUtf8Bytes(new PackageSigna
     keyId, Convert.ToBase64String(signature)), json));
 Directory.CreateDirectory(output);
 File.WriteAllBytes(Path.Combine(output, "publisher.spki"), publicKey);
-using var manifest = JsonDocument.Parse(files["manifest.json"]);
 var version = Version.Parse(manifest.RootElement.GetProperty("version").GetString()!);
-var archivePath = Path.Combine(output, $"ImageViewer-{version}.octoapp");
+var archivePath = Path.Combine(output, $"{entry}-{version}.octoapp");
 using (var zip = new ZipArchive(File.Create(archivePath), ZipArchiveMode.Create))
 {
 foreach (var pair in files)
 {
-    using var entry = zip.CreateEntry(pair.Key).Open();
-    entry.Write(pair.Value);
+    using var outputStream = zip.CreateEntry(pair.Key).Open();
+    outputStream.Write(pair.Value);
 }
 
 }
