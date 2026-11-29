@@ -398,9 +398,16 @@ public partial class MainWindow : CustomWindow
             return;
         }
 
-        // 2. 侧边栏空白处、底部路径栏空白处、工具栏空白处支持拖拽移动虚拟窗口
+        // 2. 侧边栏空白处、底部路径栏空白处、一体化窗口工具栏空白处支持双击最大化与拖拽移动虚拟窗口
         if (IsInWindowDragArea(e.Source) && !IsInteractiveControl(e.Source))
         {
+            if (e.ClickCount == 2)
+            {
+                _viewModel.ApplyVirtualWindowMaximize(vm, WorkspaceHostGrid.Bounds.Width, WorkspaceHostGrid.Bounds.Height);
+                e.Handled = true;
+                return;
+            }
+
             _draggingWindow = vm;
             _dragStartPointer = e.GetPosition(WorkspaceHostGrid);
             _dragStartLeft = vm.Left;

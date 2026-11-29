@@ -103,38 +103,45 @@
             <TextBlock Text="OctoDesk" FontWeight="Bold" FontSize="13" Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center" />
             <TextBlock Text="·" Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center" IsVisible="{Binding HasActiveWorkspace}" />
             <TextBlock Text="{Binding ActiveWorkspace.Name}" FontWeight="SemiBold" FontSize="12.5" VerticalAlignment="Center" IsVisible="{Binding HasActiveWorkspace}" />
-            <TextBlock Text="{Binding ActiveWorkspace.AddressDisplay}"
-                       FontFamily="SF Mono, Menlo, Consolas, monospace"
-                       FontSize="11.5"
-                       Foreground="{DynamicResource MutedBrush}"
-                       VerticalAlignment="Center"
-                       IsVisible="{Binding HasActiveWorkspace}" />
 
             <Border Background="{DynamicResource SuccessSoftBrush}"
                     IsVisible="{Binding ActiveWorkspace.IsConnected, FallbackValue=False}"
-                    CornerRadius="999"
-                    Padding="8,2">
+                    VerticalAlignment="Center"
+                    Height="20"
+                    CornerRadius="10"
+                    Padding="8,0">
               <TextBlock Text="{Binding ActiveWorkspace.ConnectionStatusText}"
                          FontSize="11"
+                         LineHeight="14"
                          FontWeight="SemiBold"
+                         VerticalAlignment="Center"
                          Foreground="{DynamicResource SuccessTextBrush}" />
             </Border>
 
             <Border Background="{DynamicResource WarningSoftBrush}"
                     IsVisible="{Binding ActiveWorkspace.IsDisconnected, FallbackValue=False}"
-                    CornerRadius="999"
-                    Padding="8,2">
+                    VerticalAlignment="Center"
+                    Height="20"
+                    CornerRadius="10"
+                    Padding="8,0">
               <TextBlock Text="{Binding ActiveWorkspace.ConnectionStatusText}"
                          FontSize="11"
+                         LineHeight="14"
                          FontWeight="SemiBold"
+                         VerticalAlignment="Center"
                          Foreground="{DynamicResource WarningTextBrush}" />
             </Border>
 
-            <Button Classes="menubar-chip"
+            <Button Classes="danger-soft"
                     Content="断开"
+                    Height="20"
+                    Padding="9,0"
+                    CornerRadius="10"
+                    FontSize="11"
+                    VerticalAlignment="Center"
+                    VerticalContentAlignment="Center"
                     IsVisible="{Binding ActiveWorkspace.IsConnected, FallbackValue=False}"
-                    Command="{Binding DisconnectActiveWorkspaceCommand}"
-                    Foreground="{DynamicResource MutedBrush}" />
+                    Command="{Binding DisconnectActiveWorkspaceCommand}" />
           </StackPanel>
 
           <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
@@ -282,47 +289,49 @@
                   <Grid>
                     <Border CornerRadius="{DynamicResource RadiusWindow}"
                             ClipToBounds="True">
-                      <Grid RowDefinitions="38,*">
-                  <Border Grid.Row="0"
-                          Background="{DynamicResource SurfaceSecondaryBrush}"
-                          BorderBrush="{DynamicResource BorderBrushToken}"
-                          BorderThickness="0,0,0,1"
-                          Padding="12,0"
-                          PointerPressed="OnVirtualWindowHeaderPointerPressed"
-                          PointerMoved="OnVirtualWindowHeaderPointerMoved"
-                          PointerReleased="OnVirtualWindowHeaderPointerReleased">
-                    <Grid ColumnDefinitions="Auto,*,Auto">
-                      <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
-                        <Button Classes="flat" Width="11" Height="11" CornerRadius="6" Background="{DynamicResource MacCloseBrush}"
-                                Command="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).CloseVirtualWindowCommand}"
-                                CommandParameter="{Binding}"
-                                ToolTip.Tip="关闭虚拟窗口" />
-                        <Button Classes="flat" Width="11" Height="11" CornerRadius="6" Background="{DynamicResource MacMinBrush}"
-                                Command="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).MinimizeWindowCommand}"
-                                CommandParameter="{Binding}"
-                                ToolTip.Tip="最小化至 Dock" />
-                        <Button Classes="flat" Width="11" Height="11" CornerRadius="6" Background="{DynamicResource MacMaxBrush}"
-                                Click="OnVirtualWindowMaximizeClick"
-                                ToolTip.Tip="最大化 / 还原" />
-                      </StackPanel>
+                      <Grid>
+                        <Grid RowDefinitions="Auto,*">
+                          <Border Grid.Row="0"
+                                  Height="38"
+                                  IsVisible="{Binding !IsFileManager}"
+                                  Background="{DynamicResource SurfaceSecondaryBrush}"
+                                  BorderBrush="{DynamicResource BorderBrushToken}"
+                                  BorderThickness="0,0,0,1"
+                                  Padding="12,0"
+                                  PointerPressed="OnVirtualWindowHeaderPointerPressed"
+                                  PointerMoved="OnVirtualWindowHeaderPointerMoved"
+                                  PointerReleased="OnVirtualWindowHeaderPointerReleased">
+                            <Grid ColumnDefinitions="Auto,*,Auto">
+                              <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+                                <Button Classes="flat" Width="11" Height="11" CornerRadius="6" Background="{DynamicResource MacCloseBrush}"
+                                        Command="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).CloseVirtualWindowCommand}"
+                                        CommandParameter="{Binding}"
+                                        ToolTip.Tip="关闭虚拟窗口" />
+                                <Button Classes="flat" Width="11" Height="11" CornerRadius="6" Background="{DynamicResource MacMinBrush}"
+                                        Command="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).MinimizeWindowCommand}"
+                                        CommandParameter="{Binding}"
+                                        ToolTip.Tip="最小化至 Dock" />
+                                <Button Classes="flat" Width="11" Height="11" CornerRadius="6" Background="{DynamicResource MacMaxBrush}"
+                                        Click="OnVirtualWindowMaximizeClick"
+                                        ToolTip.Tip="最大化 / 还原" />
+                              </StackPanel>
 
-                      <Grid Grid.Column="1" VerticalAlignment="Center">
-                        <StackPanel IsVisible="{Binding ShowDefaultTitleBarText}"
-                                    Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center" VerticalAlignment="Center">
-                          <TextBlock Text="{Binding Title}" FontSize="13" FontWeight="SemiBold" />
-                          <TextBlock Text="{Binding Subtitle}" FontSize="11.5" FontFamily="SF Mono, Menlo, Consolas, monospace" Foreground="{DynamicResource MutedBrush}" />
-                        </StackPanel>
-                        <ContentControl IsVisible="{Binding HasApplicationTitleBar}"
-                                        Content="{Binding ApplicationTitleBarContent}"
-                                        Margin="12,0,0,0"
-                                        VerticalAlignment="Center" />
-                      </Grid>
+                              <Grid Grid.Column="1" VerticalAlignment="Center">
+                                <StackPanel IsVisible="{Binding ShowDefaultTitleBarText}"
+                                            Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                  <TextBlock Text="{Binding Title}" FontSize="13" FontWeight="SemiBold" />
+                                </StackPanel>
+                                <ContentControl IsVisible="{Binding HasApplicationTitleBar}"
+                                                Content="{Binding ApplicationTitleBarContent}"
+                                                Margin="12,0,0,0"
+                                                VerticalAlignment="Center" />
+                              </Grid>
 
-                      <Border Grid.Column="2" Width="46" IsVisible="{Binding ShowDefaultTitleBarText}" />
-                    </Grid>
-                  </Border>
+                              <Border Grid.Column="2" Width="46" IsVisible="{Binding ShowDefaultTitleBarText}" />
+                            </Grid>
+                          </Border>
 
-                  <Grid Grid.Row="1">
+                          <Grid Grid.Row="1">
                     <ContentControl IsVisible="{Binding IsApplication}" Content="{Binding ApplicationView}" />
                     <modules:FileManagerView IsVisible="{Binding IsFileManager}"
                                              Files="{Binding Files}"
@@ -538,9 +547,31 @@
                         </ItemsControl>
                       </ScrollViewer>
                     </Grid>
-                  </Grid>
-                    </Grid>
-                  </Border>
+                          </Grid>
+                        </Grid>
+
+                        <!-- 文件管理器专用：macOS Finder 一体化窗口栏红黄绿控制按钮（悬浮在左侧边栏顶部） -->
+                        <StackPanel IsVisible="{Binding IsFileManager}"
+                                    Orientation="Horizontal"
+                                    Spacing="7"
+                                    HorizontalAlignment="Left"
+                                    VerticalAlignment="Top"
+                                    Margin="13,14,0,0"
+                                    ZIndex="5">
+                          <Button Classes="flat" Width="11" Height="11" CornerRadius="6" Background="{DynamicResource MacCloseBrush}"
+                                  Command="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).CloseVirtualWindowCommand}"
+                                  CommandParameter="{Binding}"
+                                  ToolTip.Tip="关闭虚拟窗口" />
+                          <Button Classes="flat" Width="11" Height="11" CornerRadius="6" Background="{DynamicResource MacMinBrush}"
+                                  Command="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).MinimizeWindowCommand}"
+                                  CommandParameter="{Binding}"
+                                  ToolTip.Tip="最小化至 Dock" />
+                          <Button Classes="flat" Width="11" Height="11" CornerRadius="6" Background="{DynamicResource MacMaxBrush}"
+                                  Click="OnVirtualWindowMaximizeClick"
+                                  ToolTip.Tip="最大化 / 还原" />
+                        </StackPanel>
+                      </Grid>
+                    </Border>
                   <!-- 顶层圆角描边：确保标题栏/内容区不覆盖四个圆角尖端的 1px 边框 -->
                   <Border CornerRadius="{DynamicResource RadiusWindow}"
                           BorderBrush="{DynamicResource BorderBrushToken}"

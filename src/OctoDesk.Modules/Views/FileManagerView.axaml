@@ -47,13 +47,13 @@
     </ContextMenu>
   </UserControl.Resources>
   <Grid ColumnDefinitions="184,*">
-    <!-- Finder 风格左侧边栏（全部使用统一矢量图标并绑定真实导航命令；空白处支持拖动窗口） -->
+    <!-- Finder 风格左侧边栏（顶部预留红黄绿窗口控制按钮区；空白处支持拖动窗口） -->
     <Border Grid.Column="0"
             Tag="WindowDragArea"
             Background="{DynamicResource SurfaceSidebarBrush}"
             BorderBrush="{DynamicResource BorderBrushToken}"
             BorderThickness="0,0,1,0"
-            Padding="10,10">
+            Padding="10,40,10,10">
       <ScrollViewer VerticalScrollBarVisibility="Auto">
         <StackPanel Spacing="3">
           <TextBlock Text="常用位置"
@@ -127,10 +127,10 @@
 
     <!-- 右侧内容区：极简 Finder 工具栏 + 列表/网格双视图（支持拖拽） + 真实底部路径栏 -->
     <Grid Grid.Column="1" RowDefinitions="40,*,28" Background="{DynamicResource SurfaceBrush}">
-      <!-- 顶部工具栏（空白处支持拖动窗口） -->
+      <!-- 顶部一体化窗口工具栏（空白处支持拖动窗口与双击最大化） -->
       <Border Grid.Row="0"
               Tag="WindowDragArea"
-              Background="Transparent"
+              Background="{DynamicResource SurfaceSecondaryBrush}"
               BorderBrush="{DynamicResource BorderBrushToken}"
               BorderThickness="0,0,0,1"
               Padding="10,0">
