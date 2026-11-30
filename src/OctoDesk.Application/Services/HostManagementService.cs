@@ -152,6 +152,37 @@ public sealed class HostManagementService
         }
     }
 
+    public async Task<OperationResult<HostProfile>> UpdateHostAsync(HostProfile host, CreateHostRequest request, CancellationToken cancellationToken)
+    {
+        var id = Guid.NewGuid();
+        var error = ValidateRequest(request);
+        if (error is not null) return new(id, OperationStatus.Failed, null, null, error, 0);
+        string? newRef = null;
+        try
+        {
+            if (request.SaveCredentialToKeychain && !string.IsNullOrEmpty(request.Secret))
+            {
+                newRef = $"host:{host.HostId:D}:{Guid.NewGuid():N}";
+                await _credentialStore.SaveSecretAsync(newRef, request.Secret, cancellationToken).ConfigureAwait(false);
+            }
+            var sameAuth = host.AuthType == request.AuthType;
+            var credentialRef = newRef ?? (sameAuth ? host.CredentialRef : null);
+            var updated = host with { Name = request.Name.Trim(), Address = request.Address.Trim(), Port = request.Port,
+                Username = request.Username.Trim(), Environment = request.Environment,
+                GroupName = string.IsNullOrWhiteSpace(request.GroupName) ? "默认分组" : request.GroupName.Trim(),
+                IsFavorite = request.IsFavorite, AuthType = request.AuthType, CredentialRef = credentialRef,
+                PrivateKeyPath = request.AuthType == AuthType.PrivateKey ? request.PrivateKeyPath?.Trim() : null };
+            await _hostRepository.SaveHostAsync(updated, cancellationToken).ConfigureAwait(false);
+            if (host.CredentialRef is not null && host.CredentialRef != credentialRef)
+                await _credentialStore.DeleteSecretAsync(host.CredentialRef, cancellationToken).ConfigureAwait(false);
+            return new(id, OperationStatus.Ok, 0, updated, null, 0);
+        }
+        catch (Exception ex)
+        {
+            return new(id, OperationStatus.Failed, null, null, $"更新服务器失败：{ex.Message}", 0);
+        }
+    }
+
     /// <summary>
     /// 为已保存但尚未绑定凭据引用的主机补存密码/口令至系统凭据库，并更新本地 SQLite 的 credential_ref。
     /// </summary>

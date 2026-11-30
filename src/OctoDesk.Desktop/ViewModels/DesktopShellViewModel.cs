@@ -1410,6 +1410,11 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
     // ===== 添加服务器自定义表单状态 =====
     [ObservableProperty]
     private bool _isAddHostDialogOpen;
+    private HostProfile? _editingHost;
+    private WorkspaceTabViewModel? _pendingDeleteHost;
+    public string HostDialogTitle => _editingHost is null ? "添加服务器" : "修改服务器";
+    public string HostSaveButtonText => _editingHost is null ? "保存并连接" : "保存修改";
+    public string HostSecretWatermark => _editingHost is null ? "默认隐藏，绝不写入明文数据库或日志" : "留空保留已保存的凭据；输入新密码可替换";
 
     [ObservableProperty]
     private string _newHostName = string.Empty;
@@ -1515,6 +1520,10 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
     [RelayCommand]
     public void OpenAddHostDialog()
     {
+        _editingHost = null;
+        OnPropertyChanged(nameof(HostDialogTitle));
+        OnPropertyChanged(nameof(HostSaveButtonText));
+        OnPropertyChanged(nameof(HostSecretWatermark));
         AddHostError = null;
         NewHostName = string.Empty;
         NewHostAddress = string.Empty;
@@ -1529,6 +1538,33 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
         NewHostIsFavorite = false;
         ResetTestConnectionState();
         IsAddHostDialogOpen = true;
+    }
+
+    [RelayCommand]
+    public void EditHost(WorkspaceTabViewModel? tab)
+    {
+        if (tab is null) return;
+        if (tab.State != ConnectionState.Disconnected) { ShowDialog("请先断开连接", "修改服务器前请先断开该服务器连接。"); return; }
+        OpenAddHostDialog();
+        _editingHost = tab.Host;
+        NewHostName = tab.Host.Name; NewHostAddress = tab.Host.Address; NewHostPortText = tab.Host.Port.ToString();
+        NewHostUsername = tab.Host.Username; NewHostGroupName = tab.Host.GroupName;
+        SelectedEnvironmentIndex = (int)tab.Host.Environment; SelectedAuthTypeIndex = (int)tab.Host.AuthType;
+        NewHostPrivateKeyPath = tab.Host.PrivateKeyPath ?? "~/.ssh/id_ed25519";
+        NewHostIsFavorite = tab.Host.IsFavorite; NewHostSaveCredential = true;
+        OnPropertyChanged(nameof(HostDialogTitle)); OnPropertyChanged(nameof(HostSaveButtonText));
+        OnPropertyChanged(nameof(HostSecretWatermark));
+    }
+
+    [RelayCommand]
+    public void RequestDeleteHost(WorkspaceTabViewModel? tab)
+    {
+        if (tab is null) return;
+        if (tab.State != ConnectionState.Disconnected) { ShowDialog("请先断开连接", "删除服务器前请先断开该服务器连接。"); return; }
+        ShowDialog("删除服务器", $"确定删除服务器「{tab.Name}」及其保存的凭据吗？");
+        _pendingDeleteHost = tab;
+        IsDialogConfirmMode = true;
+        DialogConfirmButtonText = "删除";
     }
 
     [RelayCommand]
@@ -1617,7 +1653,9 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
         try
         {
             var request = BuildCreateHostRequest(port);
-            var result = await _hostManagementService.AddHostAsync(request, cancellationToken);
+            var result = _editingHost is null
+                ? await _hostManagementService.AddHostAsync(request, cancellationToken)
+                : await _hostManagementService.UpdateHostAsync(_editingHost, request, cancellationToken);
             if (result.Status != OperationStatus.Ok || result.Data is null)
             {
                 AddHostError = result.Error ?? "保存失败，请检查输入信息。";
@@ -1625,6 +1663,14 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
             }
 
             var savedHost = result.Data;
+            if (_editingHost is not null)
+            {
+                var index = SavedHosts.IndexOf(_editingHost);
+                if (index >= 0) SavedHosts[index] = savedHost;
+                foreach (var workspace in Workspaces.Where(w => w.Host.HostId == savedHost.HostId)) workspace.UpdateHost(savedHost);
+                _editingHost = null; NewHostSecret = string.Empty; IsAddHostDialogOpen = false;
+                return;
+            }
             var transientSecret = NewHostSecret;
             NewHostSecret = string.Empty;
             IsAddHostDialogOpen = false;
@@ -1778,28 +1824,31 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
     [RelayCommand]
     public async Task DisconnectActiveWorkspaceAsync(CancellationToken cancellationToken)
     {
-        if (ActiveWorkspace is null)
-        {
-            return;
-        }
+        await DisconnectWorkspaceAsync(ActiveWorkspace, cancellationToken);
+    }
 
-        ActiveWorkspace.IsUserDisconnected = true;
-        ActiveWorkspace.IsAutoReconnecting = false;
-        ActiveWorkspace.RuntimeReconnectSecret = null;
-        StopWorkspaceHeartbeat(ActiveWorkspace.WorkspaceId);
-        StopMetricsPolling();
-        if (ActiveWorkspace.SessionId != Guid.Empty)
+    [RelayCommand]
+    public async Task DisconnectWorkspaceAsync(WorkspaceTabViewModel? tab, CancellationToken cancellationToken)
+    {
+        if (tab is null) return;
+        tab.IsUserDisconnected = true;
+        tab.IsAutoReconnecting = false;
+        tab.RuntimeReconnectSecret = null;
+        StopWorkspaceHeartbeat(tab.WorkspaceId);
+        if (ActiveWorkspace == tab) StopMetricsPolling();
+        var sessionId = tab.SessionId;
+        if (sessionId != Guid.Empty)
         {
-            await _sshSessionManager.DisconnectAsync(ActiveWorkspace.SessionId, cancellationToken);
+            await _sshSessionManager.DisconnectAsync(sessionId, cancellationToken);
         }
-
-        ActiveWorkspace.SessionId = Guid.Empty;
-        ActiveWorkspace.State = ConnectionState.Disconnected;
-        ActiveWorkspace.LatencyMs = null;
-        ActiveWorkspace.CpuSummary = "未知";
-        ActiveWorkspace.MemorySummary = "未知";
-        ActiveWorkspace.DiskSummary = "未知";
-        _externalEditorService.NotifyWorkspaceDisconnected(ActiveWorkspace.Host.HostId);
+        if (tab.SessionId != sessionId) return;
+        tab.SessionId = Guid.Empty;
+        tab.State = ConnectionState.Disconnected;
+        tab.LatencyMs = null;
+        tab.CpuSummary = "未知";
+        tab.MemorySummary = "未知";
+        tab.DiskSummary = "未知";
+        _externalEditorService.NotifyWorkspaceDisconnected(tab.Host.HostId);
     }
 
     // ===== 真实文件管理器导航命令（支持多窗口各自独立目录状态） =====
@@ -3373,6 +3422,28 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
         IsDialogInputConfirmMode = false;
         DialogConfirmInput = string.Empty;
 
+        if (_pendingDeleteHost is { } hostTab)
+        {
+            _pendingDeleteHost = null;
+            if (hostTab.State != ConnectionState.Disconnected) { ShowDialog("删除失败", "服务器仍在连接中，请先断开。"); return; }
+            try
+            {
+                await _hostManagementService.DeleteHostAsync(hostTab.Host, cancellationToken);
+                SavedHosts.Remove(hostTab.Host);
+                Workspaces.Remove(hostTab);
+                _windowsByWorkspace.Remove(hostTab.WorkspaceId);
+                _sessionSecrets.TryRemove(hostTab.WorkspaceId, out _);
+                if (ActiveWorkspace == hostTab)
+                {
+                    ActiveWorkspace = null;
+                    if (Workspaces.FirstOrDefault() is { } next) SelectWorkspace(next);
+                }
+                OnPropertyChanged(nameof(SavedHostCount)); OnPropertyChanged(nameof(HasNoSavedHosts));
+            }
+            catch (Exception ex) { ShowDialog("删除服务器失败", ex.Message); }
+            return;
+        }
+
         // 0. 清除单个或全部文件编辑任务确认分支（移除任务并清除本地工作副本与恢复快照缓存）
         if (_pendingClearEditSession is { } editSession)
         {
@@ -3527,6 +3598,7 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
 
     private double _desktopViewportWidth = 1280;
     private double _desktopViewportHeight = 760;
+    private readonly HashSet<Guid> _initialFileWindowPositioned = [];
 
     public void UpdateDesktopViewportSize(double width, double height)
     {
@@ -3534,7 +3606,19 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
         {
             _desktopViewportWidth = width;
             _desktopViewportHeight = height;
+            foreach (var tab in Workspaces.Where(t => !_initialFileWindowPositioned.Contains(t.WorkspaceId)))
+                CenterInitialFileWindow(tab);
         }
+    }
+
+    private void CenterInitialFileWindow(WorkspaceTabViewModel tab)
+    {
+        if (!_windowsByWorkspace.TryGetValue(tab.WorkspaceId, out var windows)) return;
+        var fileWindow = windows.FirstOrDefault(w => w.WindowKey == "files" && w.IsOpen);
+        if (fileWindow is null) return;
+        var (left, top) = ComputeNewWindowPosition(windows, fileWindow.CategoryKey, fileWindow.Width, fileWindow.Height, fileWindow);
+        fileWindow.Left = left;
+        fileWindow.Top = top;
     }
 
     private (double Left, double Top) ComputeNewWindowPosition(
@@ -3775,6 +3859,7 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
     [RelayCommand]
     public void CloseDialog()
     {
+        _pendingDeleteHost = null;
         IsDialogConfirmMode = false;
         IsDialogInputConfirmMode = false;
         DialogConfirmInput = string.Empty;
@@ -3843,6 +3928,11 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
                 tab.OsSummary = data.OsPrettyName;
             }
 
+            if (!_initialFileWindowPositioned.Contains(tab.WorkspaceId))
+            {
+                CenterInitialFileWindow(tab);
+                _initialFileWindowPositioned.Add(tab.WorkspaceId);
+            }
             tab.State = ConnectionState.Ready;
             tab.IsAutoReconnecting = false;
 
@@ -4489,6 +4579,7 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
             .CreateDefaultWindows(host)
             .Select(w => CreateWorkspaceWindow(tabVm, w));
         _windowsByWorkspace[tabVm.WorkspaceId] = new ObservableCollection<VirtualWindowViewModel>(windows);
+        CenterInitialFileWindow(tabVm);
         return tabVm;
     }
 

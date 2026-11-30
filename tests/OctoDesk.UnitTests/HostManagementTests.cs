@@ -49,6 +49,20 @@ public sealed class HostManagementTests : IDisposable
     }
 
     [Fact]
+    public async Task UpdateHost_WithBlankSecret_PreservesSavedCredential()
+    {
+        var creds = new InMemoryCredentialStore();
+        var service = new HostManagementService(new SqliteHostRepository(_dbPath), creds);
+        var request = new CreateHostRequest("server", "host.example", 22, "user", AuthType.Password,
+            ServerEnvironment.Development, "group", false, null, "secret", true);
+        var added = await service.AddHostAsync(request, CancellationToken.None);
+        var updated = await service.UpdateHostAsync(added.Data!, request with { Address = "new.example", Secret = "", SaveCredentialToKeychain = false }, CancellationToken.None);
+        Assert.Equal(OperationStatus.Ok, updated.Status);
+        Assert.Equal(added.Data!.CredentialRef, updated.Data!.CredentialRef);
+        Assert.Equal("secret", await service.GetHostSecretAsync(updated.Data, CancellationToken.None));
+    }
+
+    [Fact]
     public async Task AddHostAndReload_ShouldPersistToSqliteAndIsolateSecretInCredentialStore()
     {
         var repo = new SqliteHostRepository(_dbPath);

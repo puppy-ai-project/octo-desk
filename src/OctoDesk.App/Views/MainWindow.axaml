@@ -102,10 +102,12 @@
               </Viewbox>
             </Button>
             <Button Classes="toolbar-icon"
+                    Classes.status-active="{Binding IsServerManagerOpen}"
                     Command="{Binding ToggleServerManagerCommand}"
-                    ToolTip.Tip="打开服务器管理 / 添加服务器">
-              <Viewbox Width="14" Height="14">
-                <Path Data="{DynamicResource IconPlus}" Stroke="{DynamicResource MutedBrush}" StrokeThickness="2" StrokeLineCap="Round" />
+                    ToolTip.Tip="服务器管理"
+                    AutomationProperties.Name="服务器管理">
+              <Viewbox Width="16" Height="16">
+                <Path Data="{DynamicResource IconServer}" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.75" StrokeLineCap="Round" StrokeJoin="Round" />
               </Viewbox>
             </Button>
             <Button Classes="toolbar-icon"
@@ -1139,6 +1141,9 @@
 
         <!-- 服务器管理浮窗 -->
         <Border IsVisible="{Binding IsServerManagerOpen}"
+                Background="Transparent"
+                ZIndex="54" />
+        <Border IsVisible="{Binding IsServerManagerOpen}"
                 Margin="28,18,28,86"
                 Background="{DynamicResource SurfaceBrush}"
                 BorderBrush="{DynamicResource BorderBrushToken}"
@@ -1201,16 +1206,17 @@
                     </ItemsControl.ItemsPanel>
                     <ItemsControl.ItemTemplate>
                       <DataTemplate x:DataType="vm:WorkspaceTabViewModel">
+                        <Border Width="256" Margin="0,0,12,12" Background="{DynamicResource SurfaceSecondaryBrush}" BorderBrush="{DynamicResource BorderBrushToken}" BorderThickness="1" CornerRadius="10">
+                        <StackPanel Spacing="0">
                         <Button Command="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).SelectWorkspaceCommand}"
                                 CommandParameter="{Binding}"
-                                Width="256"
-                                Margin="0,0,12,12"
+                                Margin="0"
                                 Padding="14"
                                 CornerRadius="10"
                                 HorizontalContentAlignment="Stretch"
                                 Background="{DynamicResource SurfaceSecondaryBrush}"
                                 BorderBrush="{DynamicResource BorderBrushToken}"
-                                BorderThickness="1">
+                                BorderThickness="0">
                           <StackPanel Spacing="6">
                             <Grid ColumnDefinitions="*,Auto">
                               <TextBlock Grid.Column="0" Text="{Binding Name}" FontWeight="SemiBold" FontSize="13.5" />
@@ -1220,6 +1226,13 @@
                             <TextBlock Text="{Binding ConnectionStatusText}" FontSize="11.5" Foreground="{DynamicResource MutedBrush}" />
                           </StackPanel>
                         </Button>
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="6" Margin="0,0,10,10">
+                          <Button Content="断开" IsVisible="{Binding IsConnected}" Command="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).DisconnectWorkspaceCommand}" CommandParameter="{Binding}" Padding="10,3" />
+                          <Button Content="修改" Command="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).EditHostCommand}" CommandParameter="{Binding}" Padding="10,3" />
+                          <Button Content="删除" Classes="danger-soft" Command="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).RequestDeleteHostCommand}" CommandParameter="{Binding}" Padding="10,3" />
+                        </StackPanel>
+                        </StackPanel>
+                        </Border>
                       </DataTemplate>
                     </ItemsControl.ItemTemplate>
                   </ItemsControl>
@@ -1265,7 +1278,7 @@
                       Padding="22,16">
                 <Grid ColumnDefinitions="*,Auto">
                   <StackPanel Grid.Column="0" Spacing="3">
-                    <TextBlock Text="添加服务器" FontSize="15.5" FontWeight="SemiBold" />
+                    <TextBlock Text="{Binding HostDialogTitle}" FontSize="15.5" FontWeight="SemiBold" />
                     <TextBlock Text="配置保存至本地 SQLite，随时支持一键导出（导出默认不包含凭据）" FontSize="11.5" Foreground="{DynamicResource MutedBrush}" />
                   </StackPanel>
                   <Button Grid.Column="1" Classes="toolbar-icon" Content="×" Command="{Binding CancelAddHostDialogCommand}" FontSize="16" VerticalAlignment="Center" />
@@ -1340,7 +1353,7 @@
 
                 <StackPanel Spacing="5">
                   <TextBlock Text="{Binding SecretFieldLabel}" FontSize="11.5" FontWeight="Medium" Foreground="{DynamicResource MutedBrush}" />
-                  <TextBox Classes="mac-input" Text="{Binding NewHostSecret}" PasswordChar="•" Watermark="默认隐藏，绝不写入明文数据库或日志" />
+                  <TextBox Classes="mac-input" Text="{Binding NewHostSecret}" PasswordChar="•" Watermark="{Binding HostSecretWatermark}" />
                 </StackPanel>
 
                 <Border Background="{DynamicResource SurfaceSecondaryBrush}"
@@ -1395,7 +1408,7 @@
                           Padding="14,0" />
                   <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8">
                     <Button Content="取消" Command="{Binding CancelAddHostDialogCommand}" Height="32" Padding="16,0" />
-                    <Button Classes="primary" Content="保存并连接" Command="{Binding SaveNewHostCommand}" Height="32" Padding="18,0" />
+                    <Button Classes="primary" Content="{Binding HostSaveButtonText}" Command="{Binding SaveNewHostCommand}" Height="32" Padding="18,0" />
                   </StackPanel>
                 </Grid>
               </Border>

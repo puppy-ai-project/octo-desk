@@ -29,7 +29,11 @@ public sealed partial class WorkspaceTabViewModel : ObservableObject
     public Guid OwnerWindowId { get; }
     public HostProfile Host { get; private set; }
 
-    public void UpdateHost(HostProfile updated) => Host = updated;
+    public void UpdateHost(HostProfile updated)
+    {
+        Host = updated;
+        OnPropertyChanged(string.Empty);
+    }
 
     public Guid SessionId { get; set; }
     public long Generation { get; set; }
