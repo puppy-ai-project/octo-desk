@@ -3,6 +3,7 @@ using System.Runtime.InteropServices.ComTypes;
 using System.Text;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Media.Imaging;
 using OctoDesk.Core.Models;
 
 namespace OctoDesk.Modules.Services;
@@ -39,7 +40,9 @@ internal static class WindowsNativeFileDragService
     public static bool TryBeginRemoteFileDrag(
         Visual sourceVisual,
         RemoteFileEntry entry,
-        Func<string, string, Task<bool>> writeToDestinationAsync)
+        Func<string, string, Task<bool>> writeToDestinationAsync,
+        IReadOnlyList<RemoteFileEntry>? previewEntries = null,
+        IReadOnlyDictionary<string, Bitmap>? thumbnails = null)
     {
         if (!OperatingSystem.IsWindows())
         {
@@ -51,8 +54,12 @@ internal static class WindowsNativeFileDragService
             var dataObject = new RemoteFileDataObject(entry, writeToDestinationAsync);
             var dropSource = new RemoteFileDropSource();
 
-            // 为 Windows Shell 注入高清拖拽预览图（鼠标旁实时显示文件/目录图标与名称）
-            AttachDragImage(sourceVisual, entry, dataObject);
+            // 为 Windows Shell 注入高清列表式拖拽预览图（鼠标旁实时显示文件/目录图标与名称）
+            AttachDragImage(
+                sourceVisual,
+                previewEntries is { Count: > 0 } ? previewEntries : [entry],
+                thumbnails,
+                dataObject);
 
             var hr = DoDragDrop(dataObject, dropSource, DropEffectCopy | DropEffectMove, out _);
             dataObject.ScheduleStagingCleanup();
@@ -78,7 +85,11 @@ internal static class WindowsNativeFileDragService
         return payload;
     }
 
-    private static void AttachDragImage(Visual sourceVisual, RemoteFileEntry entry, IDataObject dataObject)
+    private static void AttachDragImage(
+        Visual sourceVisual,
+        IReadOnlyList<RemoteFileEntry> entries,
+        IReadOnlyDictionary<string, Bitmap>? thumbnails,
+        IDataObject dataObject)
     {
         IntPtr hBitmap = IntPtr.Zero;
         try
@@ -86,7 +97,7 @@ internal static class WindowsNativeFileDragService
             var scale = TopLevel.GetTopLevel(sourceVisual)?.RenderScaling ?? 1.0;
             if (scale <= 0) scale = 1.0;
 
-            var preview = DragPreviewRenderer.Render(entry, scale);
+            var preview = DragPreviewRenderer.Render(entries, scale, thumbnails);
             hBitmap = CreateAlphaBitmap(preview.Bgra32Pixels, preview.PixelWidth, preview.PixelHeight);
             if (hBitmap == IntPtr.Zero) return;
 
@@ -102,7 +113,11 @@ internal static class WindowsNativeFileDragService
             var shdi = new SHDRAGIMAGE
             {
                 SizeDragImage = new SIZE { cx = preview.PixelWidth, cy = preview.PixelHeight },
-                PtOffset = new POINT { x = Math.Min(24, preview.PixelWidth / 4), y = preview.PixelHeight / 2 },
+                PtOffset = new POINT
+                {
+                    x = Math.Min((int)Math.Round(28 * scale), preview.PixelWidth / 2),
+                    y = Math.Min((int)Math.Round(14 * scale), preview.PixelHeight / 2)
+                },
                 HBmpDragImage = hBitmap,
                 CrColorKey = 0xFFFFFFFF
             };

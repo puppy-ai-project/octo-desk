@@ -2066,17 +2066,26 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
             }
         }
 
-        var summary = failures.Count == 0
-            ? (succeeded == 1
-                ? $"已移动「{validEntries[0].Name}」到「{targetDirectory.Name}」"
-                : $"已移动 {succeeded} 个项目到「{targetDirectory.Name}」")
-            : $"移动完成（成功 {succeeded}，失败 {failures.Count}）：{string.Join("；", failures.Take(2))}";
-
-        if (targetWindow is not null)
+        if (failures.Count == 0)
         {
-            targetWindow.FileManagerMessage = summary;
+            // 全部移动成功由文件管理器底部轻提示胶囊自动淡出展示，不再占用顶部红色错误栏
+            if (targetWindow is not null)
+            {
+                targetWindow.FileManagerMessage = null;
+            }
+
+            targetTab.FileManagerMessage = null;
         }
-        targetTab.FileManagerMessage = summary;
+        else
+        {
+            var summary = $"移动完成（成功 {succeeded}，失败 {failures.Count}）：{string.Join("；", failures.Take(2))}";
+            if (targetWindow is not null)
+            {
+                targetWindow.FileManagerMessage = summary;
+            }
+
+            targetTab.FileManagerMessage = summary;
+        }
 
         if (failures.Count > 0 && succeeded == 0)
         {

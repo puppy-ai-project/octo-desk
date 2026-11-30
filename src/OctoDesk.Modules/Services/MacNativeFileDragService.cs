@@ -83,7 +83,9 @@ internal static class MacNativeFileDragService
     public static bool TryBeginRemoteFileDrag(
         Visual sourceVisual,
         RemoteFileEntry entry,
-        Func<string, string, Task<bool>> writeToDestinationAsync)
+        Func<string, string, Task<bool>> writeToDestinationAsync,
+        IReadOnlyList<RemoteFileEntry>? previewEntries = null,
+        IReadOnlyDictionary<string, Bitmap>? thumbnails = null)
     {
         if (!OperatingSystem.IsMacOS())
         {
@@ -156,7 +158,9 @@ internal static class MacNativeFileDragService
                 sel_registerName("initWithPasteboardWriter:"),
                 provider);
 
-            var (dragImage, logicalWidth, logicalHeight) = CreateDragPreviewNSImage(entry);
+            var (dragImage, logicalWidth, logicalHeight) = CreateDragPreviewNSImage(
+                previewEntries is { Count: > 0 } ? previewEntries : [entry],
+                thumbnails);
             var windowLocation = objc_msgSend_CGPoint(nsEvent, sel_registerName("locationInWindow"));
             var viewPoint = objc_msgSend_CGPoint_CGPoint_IntPtr(
                 nsView,
@@ -168,8 +172,8 @@ internal static class MacNativeFileDragService
             {
                 Origin = new CGPoint
                 {
-                    X = viewPoint.X - 24,
-                    Y = viewPoint.Y - (logicalHeight * 0.5)
+                    X = viewPoint.X - 28,
+                    Y = viewPoint.Y - Math.Min(logicalHeight * 0.5, 14)
                 },
                 Size = new CGSize
                 {
@@ -404,9 +408,11 @@ internal static class MacNativeFileDragService
     /// <summary>
     /// 复用双平台共享的 DragPreviewRenderer 生成 2x Retina 高清预览胶囊，并转换为 NSImage。
     /// </summary>
-    private static (IntPtr NsImage, double LogicalWidth, double LogicalHeight) CreateDragPreviewNSImage(RemoteFileEntry entry)
+    private static (IntPtr NsImage, double LogicalWidth, double LogicalHeight) CreateDragPreviewNSImage(
+        IReadOnlyList<RemoteFileEntry> entries,
+        IReadOnlyDictionary<string, Bitmap>? thumbnails)
     {
-        var preview = DragPreviewRenderer.Render(entry, scale: 2.0);
+        var preview = DragPreviewRenderer.Render(entries, scale: 2.0, thumbnails);
         var pngBytes = preview.PngBytes;
 
         var unmanagedBytes = Marshal.AllocHGlobal(pngBytes.Length);

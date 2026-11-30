@@ -733,8 +733,59 @@
           </StackPanel>
         </Border>
 
+        <!-- 底部居中悬浮轻提示胶囊（操作成功自动淡出，不挤压文件列表布局） -->
+        <Border x:Name="ToastNotificationBadge"
+                Grid.Row="1"
+                ZIndex="45"
+                IsVisible="False"
+                IsHitTestVisible="False"
+                Opacity="0"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Bottom"
+                Margin="16,0,16,14"
+                Background="{DynamicResource ContextMenuBgBrush}"
+                BorderBrush="{DynamicResource BorderBrushToken}"
+                BorderThickness="1"
+                CornerRadius="18"
+                Padding="11,6,14,6">
+          <Border.Transitions>
+            <Transitions>
+              <DoubleTransition Property="Opacity" Duration="0:0:0.2" />
+            </Transitions>
+          </Border.Transitions>
+          <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+            <Border Width="16"
+                    Height="16"
+                    CornerRadius="8"
+                    Background="{DynamicResource SuccessBrush}"
+                    VerticalAlignment="Center">
+              <Viewbox Width="10" Height="10" HorizontalAlignment="Center" VerticalAlignment="Center">
+                <Canvas Width="24" Height="24">
+                  <Path Data="{DynamicResource IconCheck}"
+                        Stroke="#FFFFFF"
+                        StrokeThickness="3"
+                        StrokeLineCap="Round"
+                        StrokeJoin="Round" />
+                </Canvas>
+              </Viewbox>
+            </Border>
+            <TextBlock x:Name="ToastNotificationText"
+                       FontSize="12"
+                       FontWeight="Medium"
+                       Foreground="{DynamicResource TextBrush}"
+                       VerticalAlignment="Center"
+                       TextTrimming="CharacterEllipsis"
+                       MaxWidth="360" />
+          </StackPanel>
+        </Border>
+
         <!-- 鼠标拖动范围框选（橡胶带）与目录拖拽移动反馈层 -->
-        <Canvas x:Name="MarqueeCanvas" IsHitTestVisible="False" ClipToBounds="True">
+        <Canvas x:Name="MarqueeCanvas"
+                Grid.Row="0"
+                Grid.RowSpan="2"
+                ZIndex="50"
+                IsHitTestVisible="False"
+                ClipToBounds="True">
           <Border x:Name="SelectionMarqueeBox"
                   IsVisible="False"
                   Background="{DynamicResource SelectionBrush}"
@@ -744,23 +795,24 @@
                   CornerRadius="3" />
           <Border x:Name="FolderDropHighlightBox"
                   IsVisible="False"
-                  Background="{DynamicResource AccentSoftBrush}"
+                  Background="Transparent"
                   BorderBrush="{DynamicResource AccentBrush}"
-                  BorderThickness="1.5"
-                  CornerRadius="7" />
+                  BorderThickness="1.6"
+                  CornerRadius="9">
+            <Border Background="{DynamicResource AccentBrush}"
+                    Opacity="0.14"
+                    CornerRadius="7.5" />
+          </Border>
           <Border x:Name="DragMoveGhostBadge"
                   IsVisible="False"
-                  Background="{DynamicResource SurfaceBrush}"
-                  BorderBrush="{DynamicResource AccentBrush}"
+                  Background="{DynamicResource ContextMenuBgBrush}"
+                  BorderBrush="{DynamicResource BorderBrushToken}"
                   BorderThickness="1"
                   CornerRadius="8"
-                  Padding="10,5"
-                  BoxShadow="0 6 16 0 #33000000">
-            <TextBlock x:Name="DragMoveGhostText"
-                       FontSize="12"
-                       FontWeight="Medium"
-                       Foreground="{DynamicResource TextBrush}"
-                       TextWrapping="NoWrap" />
+                  Padding="8,5"
+                  Opacity="0.96"
+                  MaxWidth="272">
+            <ContentControl x:Name="DragMoveGhostContent" />
           </Border>
         </Canvas>
       </Grid>

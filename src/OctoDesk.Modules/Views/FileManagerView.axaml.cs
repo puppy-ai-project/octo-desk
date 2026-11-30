@@ -154,6 +154,11 @@ public partial class FileManagerView : UserControl
     private bool _isDraggingRemoteEntry;
     private IReadOnlyList<RemoteFileEntry> _draggedEntries = [];
     private RemoteFileEntry? _hoveredDropFolder;
+    private Dictionary<string, Bitmap> _draggedThumbnails = [];
+    private bool _dragGhostInitialized;
+    private string? _dragGhostRenderedFolder;
+    private double _dragGhostEstimatedWidth = 180;
+    private double _dragGhostEstimatedHeight = 36;
 
     private string? _resizingColumnKey;
     private double _columnResizeStartX;
@@ -181,6 +186,7 @@ public partial class FileManagerView : UserControl
     private readonly Dictionary<Control, (CancellationTokenSource Cts, string EntryKey)> _activeThumbLoads = [];
     private readonly DispatcherTimer _thumbScanDebounce;
     private bool _thumbRetryScheduled;
+    private CancellationTokenSource? _toastHideCts;
 
     public Func<RemoteFileEntry, string, CancellationToken, Task<Bitmap?>>? ThumbnailLoader
     {
@@ -1555,11 +1561,14 @@ public partial class FileManagerView : UserControl
                     ? selected
                     : [_dragCandidateEntry];
                 _hoveredDropFolder = null;
+                _draggedThumbnails = CollectLoadedThumbnailsForDraggedEntries(_draggedEntries);
+                _dragGhostInitialized = false;
+                _dragGhostRenderedFolder = null;
 
                 _isDraggingRemoteEntry = true;
                 IsRemoteDragActive = true;
                 e.Pointer.Capture(DropTargetGrid);
-                Cursor = new Cursor(StandardCursorType.DragMove);
+                Cursor = Cursor.Default;
             }
             else
             {
@@ -1573,11 +1582,15 @@ public partial class FileManagerView : UserControl
         if (outsideView && DownloadToDestinationHandler is { } downloadHandler)
         {
             var primaryEntry = _dragCandidateEntry;
+            var previewEntries = _draggedEntries;
+            var previewThumbs = _draggedThumbnails;
             ResetRemoteDragState(e.Pointer);
             var started = NativeFileDragService.TryBeginRemoteFileDrag(
                 this,
                 primaryEntry,
-                (destDir, destName) => downloadHandler(primaryEntry, destDir, destName));
+                (destDir, destName) => downloadHandler(primaryEntry, destDir, destName),
+                previewEntries,
+                previewThumbs);
             if (started)
             {
                 e.Handled = true;
@@ -1587,6 +1600,34 @@ public partial class FileManagerView : UserControl
 
         UpdateInWindowDragFeedback(e.GetPosition(DropTargetGrid));
         e.Handled = true;
+    }
+
+    private Dictionary<string, Bitmap> CollectLoadedThumbnailsForDraggedEntries(IReadOnlyList<RemoteFileEntry> draggedEntries)
+    {
+        var result = new Dictionary<string, Bitmap>(StringComparer.Ordinal);
+        var activeListBox = GetActiveListBox();
+        if (activeListBox is null || draggedEntries.Count == 0) return result;
+
+        var targetNames = new HashSet<string>(
+            draggedEntries.Where(e => e.IsImage && !e.IsDirectory).Select(e => e.Name),
+            StringComparer.Ordinal);
+        if (targetNames.Count == 0) return result;
+
+        foreach (var container in activeListBox.GetRealizedContainers())
+        {
+            if (container.DataContext is not RemoteFileEntry entry || !targetNames.Contains(entry.Name))
+            {
+                continue;
+            }
+
+            var (frame, image) = FindThumbnailControls(container);
+            if (frame is { IsVisible: true } && image?.Source is Bitmap bmp)
+            {
+                result[entry.Name] = bmp;
+            }
+        }
+
+        return result;
     }
 
     private void UpdateInWindowDragFeedback(Point posInGrid)
@@ -1641,23 +1682,33 @@ public partial class FileManagerView : UserControl
             }
         }
 
-        if (DragMoveGhostBadge is not null && DragMoveGhostText is not null)
+        if (DragMoveGhostBadge is not null && DragMoveGhostContent is not null && _draggedEntries.Count > 0)
         {
-            var count = _draggedEntries.Count;
-            DragMoveGhostText.Text = hitFolder is not null
-                ? (count == 1 ? $"移动到「{hitFolder.Name}」" : $"移动 {count} 项到「{hitFolder.Name}」")
-                : (count == 1 ? _draggedEntries[0].Name : $"拖动 {count} 个项目");
+            var folderKey = hitFolder?.Name;
+            if (!_dragGhostInitialized || !string.Equals(_dragGhostRenderedFolder, folderKey, StringComparison.Ordinal))
+            {
+                var (content, estWidth, estHeight) = DragPreviewRenderer.BuildPreviewContent(
+                    _draggedEntries,
+                    hitFolder,
+                    _draggedThumbnails);
+                DragMoveGhostContent.Content = content;
+                _dragGhostEstimatedWidth = estWidth;
+                _dragGhostEstimatedHeight = estHeight;
+                _dragGhostRenderedFolder = folderKey;
+                _dragGhostInitialized = true;
+            }
 
-            var ghostX = Math.Clamp(posInGrid.X + 14, 4, Math.Max(4, DropTargetGrid.Bounds.Width - 160));
-            var ghostY = Math.Clamp(posInGrid.Y + 14, 4, Math.Max(4, DropTargetGrid.Bounds.Height - 34));
+            var maxLeft = Math.Max(4, DropTargetGrid.Bounds.Width - _dragGhostEstimatedWidth - 8);
+            var maxTop = Math.Max(4, DropTargetGrid.Bounds.Height - _dragGhostEstimatedHeight - 8);
+            var ghostX = Math.Clamp(posInGrid.X - 28, 4, maxLeft);
+            var ghostY = Math.Clamp(posInGrid.Y - 14, 4, maxTop);
             Canvas.SetLeft(DragMoveGhostBadge, ghostX);
             Canvas.SetTop(DragMoveGhostBadge, ghostY);
             DragMoveGhostBadge.IsVisible = true;
         }
 
-        Cursor = hitFolder is not null
-            ? new Cursor(StandardCursorType.DragMove)
-            : new Cursor(StandardCursorType.DragCopy);
+        // 保持干净的箭头指针，由跟随鼠标的列表卡片直接展示图标与文件名，不再显示绿色 + 号光标
+        Cursor = Cursor.Default;
     }
 
     private void UpdateMarqueeSelection(Point currentPoint)
@@ -1784,7 +1835,7 @@ public partial class FileManagerView : UserControl
         if (targetFolder is not null && draggedEntries.Count > 0 && MoveEntriesToDirectoryHandler is { } moveHandler)
         {
             e.Handled = true;
-            _ = moveHandler(draggedEntries, targetFolder);
+            _ = ExecuteMoveWithToastAsync(moveHandler, draggedEntries, targetFolder);
             return;
         }
 
@@ -1801,6 +1852,57 @@ public partial class FileManagerView : UserControl
         }
     }
 
+    private async Task ExecuteMoveWithToastAsync(
+        Func<IReadOnlyList<RemoteFileEntry>, RemoteFileEntry, Task<bool>> moveHandler,
+        IReadOnlyList<RemoteFileEntry> draggedEntries,
+        RemoteFileEntry targetFolder)
+    {
+        var moved = await moveHandler(draggedEntries, targetFolder);
+        if (!moved) return;
+
+        var message = draggedEntries.Count == 1
+            ? $"已移动「{draggedEntries[0].Name}」到「{targetFolder.Name}」"
+            : $"已移动 {draggedEntries.Count} 个项目到「{targetFolder.Name}」";
+        ShowTransientToast(message);
+    }
+
+    private void ShowTransientToast(string message, int durationMs = 2600)
+    {
+        if (ToastNotificationBadge is null || ToastNotificationText is null) return;
+
+        try { _toastHideCts?.Cancel(); } catch (ObjectDisposedException) { }
+        _toastHideCts?.Dispose();
+        var cts = new CancellationTokenSource();
+        _toastHideCts = cts;
+
+        ToastNotificationText.Text = message;
+        ToastNotificationBadge.IsVisible = true;
+        ToastNotificationBadge.Opacity = 1;
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(durationMs, cts.Token).ConfigureAwait(false);
+                Dispatcher.UIThread.Post(() =>
+                {
+                    if (cts.IsCancellationRequested || ToastNotificationBadge is null) return;
+                    ToastNotificationBadge.Opacity = 0;
+                });
+
+                await Task.Delay(240, cts.Token).ConfigureAwait(false);
+                Dispatcher.UIThread.Post(() =>
+                {
+                    if (cts.IsCancellationRequested || ToastNotificationBadge is null) return;
+                    ToastNotificationBadge.IsVisible = false;
+                });
+            }
+            catch (OperationCanceledException)
+            {
+            }
+        });
+    }
+
     private void OnFileAreaPointerCaptureLost(object? sender, PointerCaptureLostEventArgs e)
     {
         ResetMarqueeState(null);
@@ -1812,6 +1914,9 @@ public partial class FileManagerView : UserControl
         _dragCandidateEntry = null;
         _draggedEntries = [];
         _hoveredDropFolder = null;
+        _draggedThumbnails = [];
+        _dragGhostInitialized = false;
+        _dragGhostRenderedFolder = null;
         _isDraggingRemoteEntry = false;
         IsRemoteDragActive = false;
         if (FolderDropHighlightBox is not null)
@@ -1821,6 +1926,10 @@ public partial class FileManagerView : UserControl
         if (DragMoveGhostBadge is not null)
         {
             DragMoveGhostBadge.IsVisible = false;
+        }
+        if (DragMoveGhostContent is not null)
+        {
+            DragMoveGhostContent.Content = null;
         }
         Cursor = Cursor.Default;
         if (pointer is not null && ReferenceEquals(pointer.Captured, DropTargetGrid))
