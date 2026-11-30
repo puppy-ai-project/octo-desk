@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using Avalonia.Media.Imaging;
 using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
 using OctoDesk.Core.Models;
 
 namespace OctoDesk.Desktop.ViewModels;
@@ -41,6 +42,17 @@ public sealed partial class WorkspaceTabViewModel : ObservableObject
 
     public string Name => Host.Name;
     public string AddressDisplay => $"{Host.Username}@{Host.Address}:{Host.Port}";
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(PrivacyAddressDisplay))]
+    [NotifyPropertyChangedFor(nameof(AddressVisibilityHint))]
+    private bool _isAddressRevealed;
+
+    public string PrivacyAddressDisplay => IsAddressRevealed ? AddressDisplay :
+        $"{(string.IsNullOrEmpty(Host.Username) ? "*" : Host.Username[..1] + "**")}@**{(Host.Address.Length > 2 ? Host.Address[^2..] : "**")}:{Host.Port}";
+    public string AddressVisibilityHint => IsAddressRevealed ? "隐藏连接信息" : "显示连接信息";
+
+    [RelayCommand]
+    private void ToggleAddressVisibility() => IsAddressRevealed = !IsAddressRevealed;
     public string HostPortDisplay => $"{Host.Address}:{Host.Port}";
     public string UsernameDisplay => Host.Username;
     public string GroupName => string.IsNullOrWhiteSpace(Host.GroupName) ? "默认分组" : Host.GroupName;

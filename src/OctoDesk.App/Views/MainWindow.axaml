@@ -1286,10 +1286,6 @@
                         <Run Text=" 台" />
                       </TextBlock>
                     </StackPanel>
-                    <TextBlock Text="配置本地 SQLite 存储，凭据隔离保存在系统钥匙串"
-                               FontSize="10.5"
-                               Foreground="{DynamicResource MutedBrush}"
-                               TextWrapping="Wrap" />
                   </StackPanel>
                 </Border>
               </Grid>
@@ -1529,11 +1525,20 @@
                               <Border Background="{DynamicResource SurfaceSecondaryBrush}"
                                       CornerRadius="7"
                                       Padding="9,6">
-                                <TextBlock Text="{Binding AddressDisplay}"
+                                <Grid ColumnDefinitions="*,Auto">
+                                <TextBlock Text="{Binding PrivacyAddressDisplay}"
                                            FontFamily="SF Mono, Menlo, Consolas, monospace"
                                            FontSize="11.5"
                                            Foreground="{DynamicResource TextBrush}"
+                                           VerticalAlignment="Center"
                                            TextTrimming="CharacterEllipsis" />
+                                <Button Grid.Column="1" Classes="toolbar-icon" Command="{Binding ToggleAddressVisibilityCommand}" ToolTip.Tip="{Binding AddressVisibilityHint}" AutomationProperties.Name="{Binding AddressVisibilityHint}">
+                                  <Viewbox Width="15" Height="15"><Grid>
+                                    <Path Data="{DynamicResource IconEye}" IsVisible="{Binding !IsAddressRevealed}" Stroke="{DynamicResource MutedBrush}" StrokeThickness="1.8" />
+                                    <Path Data="{DynamicResource IconEyeOff}" IsVisible="{Binding IsAddressRevealed}" Stroke="{DynamicResource MutedBrush}" StrokeThickness="1.8" />
+                                  </Grid></Viewbox>
+                                </Button>
+                                </Grid>
                               </Border>
 
                               <!-- 认证方式与系统摘要 -->
@@ -1723,7 +1728,15 @@
 
                             <!-- 地址 + 认证方式 -->
                             <StackPanel Grid.Column="3" Spacing="1" VerticalAlignment="Center" Margin="0,0,12,0">
-                              <TextBlock Text="{Binding AddressDisplay}" FontFamily="SF Mono, Menlo, Consolas, monospace" FontSize="11.5" Foreground="{DynamicResource TextBrush}" TextTrimming="CharacterEllipsis" />
+                              <Grid ColumnDefinitions="*,Auto">
+                                <TextBlock Text="{Binding PrivacyAddressDisplay}" FontFamily="SF Mono, Menlo, Consolas, monospace" FontSize="11.5" Foreground="{DynamicResource TextBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                <Button Grid.Column="1" Classes="toolbar-icon" Command="{Binding ToggleAddressVisibilityCommand}" ToolTip.Tip="{Binding AddressVisibilityHint}" AutomationProperties.Name="{Binding AddressVisibilityHint}">
+                                  <Viewbox Width="15" Height="15"><Grid>
+                                    <Path Data="{DynamicResource IconEye}" IsVisible="{Binding !IsAddressRevealed}" Stroke="{DynamicResource MutedBrush}" StrokeThickness="1.8" />
+                                    <Path Data="{DynamicResource IconEyeOff}" IsVisible="{Binding IsAddressRevealed}" Stroke="{DynamicResource MutedBrush}" StrokeThickness="1.8" />
+                                  </Grid></Viewbox>
+                                </Button>
+                              </Grid>
                               <TextBlock Text="{Binding AuthTypeDisplay}" FontSize="10.5" Foreground="{DynamicResource MutedBrush}" />
                             </StackPanel>
 
