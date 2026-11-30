@@ -88,6 +88,9 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
 
     public ObservableCollection<WorkspaceTabViewModel> Workspaces { get; }
     public ObservableCollection<HostProfile> SavedHosts { get; }
+    public ObservableCollection<ServerManagerNavItem> ServerManagerSystemNavItems { get; } = [];
+    public ObservableCollection<ServerManagerNavItem> ServerManagerGroupNavItems { get; } = [];
+    public ObservableCollection<WorkspaceTabViewModel> FilteredWorkspaces { get; } = [];
     public ObservableCollection<VirtualWindowViewModel> ActiveWindows { get; private set; }
     public ObservableCollection<UploadTransferItem> Transfers { get; }
 
@@ -113,6 +116,36 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
 
     [ObservableProperty]
     private bool _isServerManagerOpen;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasServerManagerSearchQuery))]
+    private string _serverManagerSearchQuery = string.Empty;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsServerManagerCardView))]
+    private bool _isServerManagerListView;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CurrentServerManagerSectionTitle))]
+    private string _selectedServerManagerNavKey = "all";
+
+    partial void OnServerManagerSearchQueryChanged(string value) => RefreshServerManagerView();
+
+    public bool IsServerManagerCardView => !IsServerManagerListView;
+    public bool HasServerManagerSearchQuery => !string.IsNullOrWhiteSpace(ServerManagerSearchQuery);
+    public bool HasServerManagerGroups => ServerManagerGroupNavItems.Count > 0;
+    public int ConnectedHostCount => Workspaces.Count(w => w.IsConnected);
+    public int FavoriteHostCount => Workspaces.Count(w => w.IsFavorite);
+    public int FilteredWorkspaceCount => FilteredWorkspaces.Count;
+    public bool IsServerManagerFilterEmpty => !HasNoSavedHosts && FilteredWorkspaces.Count == 0;
+    public string CurrentServerManagerSectionTitle => SelectedServerManagerNavKey switch
+    {
+        "all" => "全部服务器",
+        "favorites" => "已收藏",
+        "connected" => "在线服务器",
+        var key when key.StartsWith("group:", StringComparison.Ordinal) => key["group:".Length..],
+        _ => "全部服务器"
+    };
 
     [ObservableProperty]
     private bool _isDarkTheme;
@@ -1499,6 +1532,7 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
 
             OnPropertyChanged(nameof(SavedHostCount));
             OnPropertyChanged(nameof(HasNoSavedHosts));
+            RefreshServerManagerView();
 
             if (Workspaces.Count > 0)
             {
@@ -1561,10 +1595,14 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
     {
         if (tab is null) return;
         if (tab.State != ConnectionState.Disconnected) { ShowDialog("请先断开连接", "删除服务器前请先断开该服务器连接。"); return; }
-        ShowDialog("删除服务器", $"确定删除服务器「{tab.Name}」及其保存的凭据吗？");
+        ShowDialog(
+            "删除服务器确认",
+            $"确定删除服务器「{tab.Name}」（{tab.AddressDisplay}）及其保存的凭据吗？\n\n此操作不可恢复，请在下方输入 1 以确认删除。");
         _pendingDeleteHost = tab;
+        DialogConfirmInput = string.Empty;
         IsDialogConfirmMode = true;
-        DialogConfirmButtonText = "删除";
+        IsDialogInputConfirmMode = true;
+        DialogConfirmButtonText = "确认删除";
     }
 
     [RelayCommand]
@@ -1596,7 +1634,8 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
         }
 
         var request = BuildCreateHostRequest(port);
-        var validationError = HostManagementService.ValidateHostRequest(request);
+        var canKeepExistingPassword = _editingHost is { AuthType: AuthType.Password } && !string.IsNullOrWhiteSpace(_editingHost.CredentialRef);
+        var validationError = HostManagementService.ValidateHostRequest(request, requirePassword: !canKeepExistingPassword);
         if (validationError is not null)
         {
             AddHostError = validationError;
@@ -1669,6 +1708,7 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
                 if (index >= 0) SavedHosts[index] = savedHost;
                 foreach (var workspace in Workspaces.Where(w => w.Host.HostId == savedHost.HostId)) workspace.UpdateHost(savedHost);
                 _editingHost = null; NewHostSecret = string.Empty; IsAddHostDialogOpen = false;
+                RefreshServerManagerView();
                 return;
             }
             var transientSecret = NewHostSecret;
@@ -1680,13 +1720,11 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
             OnPropertyChanged(nameof(HasNoSavedHosts));
 
             var tab = EnsureWorkspaceForHost(savedHost);
+            RefreshServerManagerView();
             SelectWorkspace(tab);
 
-            // 保存后若用户已提供密码/凭据，立即发起真实连接（首次主机将弹出指纹确认）
-            if (!string.IsNullOrEmpty(transientSecret) || savedHost.CredentialRef is not null || savedHost.AuthType == AuthType.PrivateKey)
-            {
-                await ConnectWorkspaceInternalAsync(tab, transientSecret, trustHostKey: false, cancellationToken);
-            }
+            // 「保存并连接」完成后立即自动发起真实 SSH 连接（首次主机将弹出指纹确认）
+            await ConnectWorkspaceInternalAsync(tab, transientSecret, trustHostKey: false, cancellationToken);
         }
         finally
         {
@@ -1708,6 +1746,197 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
         ShowDialog(
             "一键导出完成",
             $"已导出 {count} 台服务器配置到：\n{filePath}\n\n安全说明：导出文件默认不包含任何明文密码或私钥口令。");
+    }
+
+    [RelayCommand]
+    public async Task ImportSavedHostsAsync(CancellationToken cancellationToken)
+    {
+        if (PickOpenJsonFileHandler is null)
+        {
+            ShowDialog("导入不可用", "当前平台文件选择器尚未就绪。");
+            return;
+        }
+
+        var selectedPath = await PickOpenJsonFileHandler("导入服务器配置（JSON）", null);
+        if (string.IsNullOrWhiteSpace(selectedPath))
+        {
+            return;
+        }
+
+        var result = await _hostManagementService.ImportHostsAsync(selectedPath, cancellationToken);
+        if (result.Status != OperationStatus.Ok)
+        {
+            ShowDialog("导入失败", result.Error ?? "无法导入服务器配置文件。");
+            return;
+        }
+
+        var (importedHosts, skippedCount) = result.Data;
+        foreach (var host in importedHosts)
+        {
+            SavedHosts.Add(host);
+            EnsureWorkspaceForHost(host);
+        }
+
+        OnPropertyChanged(nameof(SavedHostCount));
+        OnPropertyChanged(nameof(HasNoSavedHosts));
+        RefreshServerManagerView();
+
+        ShowDialog(
+            "导入服务器完成",
+            $"成功导入 {importedHosts.Count} 台服务器" +
+            (skippedCount > 0 ? $"，自动跳过 {skippedCount} 台重复或无效记录。" : "。") +
+            "\n\n安全提示：导入文件不含凭据，首次连接时按需输入密码或选择私钥。");
+    }
+
+    [RelayCommand]
+    public async Task ToggleHostFavoriteAsync(WorkspaceTabViewModel? tab, CancellationToken cancellationToken)
+    {
+        if (tab is null) return;
+        var nextFavorite = !tab.IsFavorite;
+        var result = await _hostManagementService.SetHostFavoriteAsync(tab.Host, nextFavorite, cancellationToken);
+        if (result.Status != OperationStatus.Ok || result.Data is null)
+        {
+            ShowDialog("更新收藏失败", result.Error ?? "无法更新收藏状态。");
+            return;
+        }
+
+        var updated = result.Data;
+        var idx = SavedHosts.IndexOf(tab.Host);
+        if (idx >= 0) SavedHosts[idx] = updated;
+        tab.UpdateHost(updated);
+        RefreshServerManagerView();
+    }
+
+    [RelayCommand]
+    public void DuplicateHost(WorkspaceTabViewModel? tab)
+    {
+        if (tab is null) return;
+        OpenAddHostDialog();
+        NewHostName = $"{tab.Host.Name} 副本";
+        NewHostAddress = tab.Host.Address;
+        NewHostPortText = tab.Host.Port.ToString();
+        NewHostUsername = tab.Host.Username;
+        NewHostGroupName = tab.Host.GroupName;
+        SelectedEnvironmentIndex = (int)tab.Host.Environment;
+        SelectedAuthTypeIndex = (int)tab.Host.AuthType;
+        NewHostPrivateKeyPath = tab.Host.PrivateKeyPath ?? "~/.ssh/id_ed25519";
+        NewHostIsFavorite = tab.Host.IsFavorite;
+        NewHostSaveCredential = true;
+    }
+
+    [RelayCommand]
+    public async Task ConnectOrEnterWorkspaceAsync(WorkspaceTabViewModel? tab, CancellationToken cancellationToken)
+    {
+        if (tab is null) return;
+        SelectWorkspace(tab);
+        if (!tab.IsConnected && !tab.IsConnecting)
+        {
+            await ConnectActiveWorkspaceAsync(cancellationToken);
+        }
+    }
+
+    [RelayCommand]
+    public void SelectServerManagerNav(ServerManagerNavItem? item)
+    {
+        if (item is null) return;
+        SelectedServerManagerNavKey = item.Key;
+        RefreshServerManagerView();
+    }
+
+    [RelayCommand]
+    public void ClearServerManagerSearch()
+    {
+        ServerManagerSearchQuery = string.Empty;
+        if (SelectedServerManagerNavKey != "all")
+        {
+            SelectedServerManagerNavKey = "all";
+            RefreshServerManagerView();
+        }
+    }
+
+    [RelayCommand]
+    public void SetServerManagerCardView() => IsServerManagerListView = false;
+
+    [RelayCommand]
+    public void SetServerManagerListView() => IsServerManagerListView = true;
+
+    public void RefreshServerManagerView()
+    {
+        var allCount = Workspaces.Count;
+        var favCount = Workspaces.Count(w => w.IsFavorite);
+        var connectedCount = Workspaces.Count(w => w.IsConnected);
+
+        var groups = Workspaces
+            .GroupBy(w => w.GroupName, StringComparer.OrdinalIgnoreCase)
+            .OrderBy(g => g.Key, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        // 若当前选中的分组已无服务器，自动回退到“全部服务器”
+        if (SelectedServerManagerNavKey.StartsWith("group:", StringComparison.Ordinal))
+        {
+            var groupName = SelectedServerManagerNavKey["group:".Length..];
+            if (!groups.Any(g => string.Equals(g.Key, groupName, StringComparison.OrdinalIgnoreCase)))
+            {
+                SelectedServerManagerNavKey = "all";
+            }
+        }
+
+        ServerManagerSystemNavItems.Clear();
+        ServerManagerSystemNavItems.Add(new ServerManagerNavItem("all", "全部服务器", "all", allCount, SelectedServerManagerNavKey == "all"));
+        ServerManagerSystemNavItems.Add(new ServerManagerNavItem("favorites", "已收藏", "favorites", favCount, SelectedServerManagerNavKey == "favorites"));
+        ServerManagerSystemNavItems.Add(new ServerManagerNavItem("connected", "已连接", "connected", connectedCount, SelectedServerManagerNavKey == "connected"));
+
+        ServerManagerGroupNavItems.Clear();
+        foreach (var g in groups)
+        {
+            var key = $"group:{g.Key}";
+            ServerManagerGroupNavItems.Add(new ServerManagerNavItem(
+                key,
+                g.Key,
+                "group",
+                g.Count(),
+                string.Equals(SelectedServerManagerNavKey, key, StringComparison.OrdinalIgnoreCase)));
+        }
+
+        IEnumerable<WorkspaceTabViewModel> query = Workspaces;
+        query = SelectedServerManagerNavKey switch
+        {
+            "favorites" => query.Where(w => w.IsFavorite),
+            "connected" => query.Where(w => w.IsConnected),
+            var key when key.StartsWith("group:", StringComparison.Ordinal) =>
+                query.Where(w => string.Equals(w.GroupName, key["group:".Length..], StringComparison.OrdinalIgnoreCase)),
+            _ => query
+        };
+
+        var keyword = ServerManagerSearchQuery?.Trim();
+        if (!string.IsNullOrEmpty(keyword))
+        {
+            query = query.Where(w =>
+                w.Name.Contains(keyword, StringComparison.OrdinalIgnoreCase) ||
+                w.AddressDisplay.Contains(keyword, StringComparison.OrdinalIgnoreCase) ||
+                w.GroupName.Contains(keyword, StringComparison.OrdinalIgnoreCase) ||
+                w.EnvironmentBadgeText.Contains(keyword, StringComparison.OrdinalIgnoreCase) ||
+                w.AuthTypeDisplay.Contains(keyword, StringComparison.OrdinalIgnoreCase));
+        }
+
+        var ordered = query
+            .OrderByDescending(w => w.IsConnected)
+            .ThenByDescending(w => w.IsFavorite)
+            .ThenBy(w => w.Name, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        FilteredWorkspaces.Clear();
+        foreach (var item in ordered)
+        {
+            FilteredWorkspaces.Add(item);
+        }
+
+        OnPropertyChanged(nameof(HasServerManagerGroups));
+        OnPropertyChanged(nameof(ConnectedHostCount));
+        OnPropertyChanged(nameof(FavoriteHostCount));
+        OnPropertyChanged(nameof(FilteredWorkspaceCount));
+        OnPropertyChanged(nameof(IsServerManagerFilterEmpty));
+        OnPropertyChanged(nameof(CurrentServerManagerSectionTitle));
     }
 
     [RelayCommand]
@@ -1849,6 +2078,7 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
         tab.MemorySummary = "未知";
         tab.DiskSummary = "未知";
         _externalEditorService.NotifyWorkspaceDisconnected(tab.Host.HostId);
+        RefreshServerManagerView();
     }
 
     // ===== 真实文件管理器导航命令（支持多窗口各自独立目录状态） =====
@@ -3428,6 +3658,7 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
             if (hostTab.State != ConnectionState.Disconnected) { ShowDialog("删除失败", "服务器仍在连接中，请先断开。"); return; }
             try
             {
+                var stayInServerManager = IsServerManagerOpen;
                 await _hostManagementService.DeleteHostAsync(hostTab.Host, cancellationToken);
                 SavedHosts.Remove(hostTab.Host);
                 Workspaces.Remove(hostTab);
@@ -3438,7 +3669,9 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
                     ActiveWorkspace = null;
                     if (Workspaces.FirstOrDefault() is { } next) SelectWorkspace(next);
                 }
+                IsServerManagerOpen = stayInServerManager || Workspaces.Count == 0;
                 OnPropertyChanged(nameof(SavedHostCount)); OnPropertyChanged(nameof(HasNoSavedHosts));
+                RefreshServerManagerView();
             }
             catch (Exception ex) { ShowDialog("删除服务器失败", ex.Message); }
             return;
@@ -3826,7 +4059,11 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
     public void ToggleServerManager()
     {
         IsServerManagerOpen = !IsServerManagerOpen;
-        if (IsServerManagerOpen) IsTaskCenterOpen = false;
+        if (IsServerManagerOpen)
+        {
+            IsTaskCenterOpen = false;
+            RefreshServerManagerView();
+        }
     }
 
     [RelayCommand]

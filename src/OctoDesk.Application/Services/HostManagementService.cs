@@ -32,7 +32,8 @@ public sealed class HostManagementService
 
     public string CredentialProviderName => _credentialStore.ProviderName;
 
-    public static string? ValidateHostRequest(CreateHostRequest request) => ValidateRequest(request);
+    public static string? ValidateHostRequest(CreateHostRequest request, bool requirePassword = true)
+        => ValidateRequest(request, requirePassword);
 
     public Task<IReadOnlyList<HostProfile>> ListSavedHostsAsync(CancellationToken cancellationToken)
         => _hostRepository.ListHostsAsync(cancellationToken);
@@ -155,7 +156,8 @@ public sealed class HostManagementService
     public async Task<OperationResult<HostProfile>> UpdateHostAsync(HostProfile host, CreateHostRequest request, CancellationToken cancellationToken)
     {
         var id = Guid.NewGuid();
-        var error = ValidateRequest(request);
+        var canKeepExistingPassword = host.AuthType == AuthType.Password && !string.IsNullOrWhiteSpace(host.CredentialRef);
+        var error = ValidateRequest(request, requirePassword: !canKeepExistingPassword);
         if (error is not null) return new(id, OperationStatus.Failed, null, null, error, 0);
         string? newRef = null;
         try
@@ -218,6 +220,142 @@ public sealed class HostManagementService
                 $"保存到 {_credentialStore.ProviderName} 失败：{ex.Message}",
                 0);
         }
+    }
+
+    /// <summary>
+    /// 快速切换服务器收藏状态并持久化到本地 SQLite。
+    /// </summary>
+    public async Task<OperationResult<HostProfile>> SetHostFavoriteAsync(
+        HostProfile host,
+        bool isFavorite,
+        CancellationToken cancellationToken)
+    {
+        var requestId = Guid.NewGuid();
+        try
+        {
+            var updated = host with { IsFavorite = isFavorite };
+            await _hostRepository.SaveHostAsync(updated, cancellationToken).ConfigureAwait(false);
+            return new OperationResult<HostProfile>(requestId, OperationStatus.Ok, 0, updated, null, 0);
+        }
+        catch (Exception ex)
+        {
+            return new OperationResult<HostProfile>(
+                requestId,
+                OperationStatus.Failed,
+                null,
+                null,
+                $"更新收藏状态失败：{ex.Message}",
+                0);
+        }
+    }
+
+    /// <summary>
+    /// 从 JSON 导出文件批量导入服务器配置（自动按地址、端口与用户名去重，跳过已存在主机）。
+    /// </summary>
+    public async Task<OperationResult<(IReadOnlyList<HostProfile> ImportedHosts, int SkippedCount)>> ImportHostsAsync(
+        string filePath,
+        CancellationToken cancellationToken)
+    {
+        var requestId = Guid.NewGuid();
+        if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath))
+        {
+            return new OperationResult<(IReadOnlyList<HostProfile>, int)>(
+                requestId,
+                OperationStatus.Failed,
+                null,
+                default,
+                "未找到所选的服务器配置文件。",
+                0);
+        }
+
+        HostExportDocument? doc;
+        try
+        {
+            var json = await File.ReadAllTextAsync(filePath, cancellationToken).ConfigureAwait(false);
+            doc = JsonSerializer.Deserialize<HostExportDocument>(json, ExportJsonOptions);
+        }
+        catch (Exception ex)
+        {
+            return new OperationResult<(IReadOnlyList<HostProfile>, int)>(
+                requestId,
+                OperationStatus.Failed,
+                null,
+                default,
+                $"配置文件解析失败：{ex.Message}",
+                0);
+        }
+
+        if (doc?.Hosts is null || doc.Hosts.Count == 0)
+        {
+            return new OperationResult<(IReadOnlyList<HostProfile>, int)>(
+                requestId,
+                OperationStatus.Failed,
+                null,
+                default,
+                "文件中未包含任何可导入的服务器条目。",
+                0);
+        }
+
+        var existingHosts = await _hostRepository.ListHostsAsync(cancellationToken).ConfigureAwait(false);
+        var existingKeys = new HashSet<string>(
+            existingHosts.Select(h => $"{h.Username.Trim()}@{h.Address.Trim()}:{h.Port}"),
+            StringComparer.OrdinalIgnoreCase);
+
+        var imported = new List<HostProfile>();
+        var skipped = 0;
+
+        foreach (var entry in doc.Hosts)
+        {
+            if (string.IsNullOrWhiteSpace(entry.Name) ||
+                string.IsNullOrWhiteSpace(entry.Address) ||
+                string.IsNullOrWhiteSpace(entry.Username) ||
+                entry.Port is < 1 or > 65535)
+            {
+                skipped++;
+                continue;
+            }
+
+            var dedupKey = $"{entry.Username.Trim()}@{entry.Address.Trim()}:{entry.Port}";
+            if (!existingKeys.Add(dedupKey))
+            {
+                skipped++;
+                continue;
+            }
+
+            var authType = Enum.TryParse<AuthType>(entry.AuthType, ignoreCase: true, out var parsedAuth)
+                ? parsedAuth
+                : AuthType.Password;
+            var environment = Enum.TryParse<ServerEnvironment>(entry.Environment, ignoreCase: true, out var parsedEnv)
+                ? parsedEnv
+                : ServerEnvironment.Development;
+            var groupName = string.IsNullOrWhiteSpace(entry.GroupName) ? "默认分组" : entry.GroupName.Trim();
+
+            var profile = new HostProfile(
+                HostId: Guid.NewGuid(),
+                Name: entry.Name.Trim(),
+                Address: entry.Address.Trim(),
+                Port: entry.Port,
+                Username: entry.Username.Trim(),
+                Environment: environment,
+                GroupName: groupName,
+                OsSummary: "已导入 · 待连接探测",
+                IsFavorite: entry.IsFavorite,
+                AuthType: authType,
+                CredentialRef: null,
+                PrivateKeyPath: authType == AuthType.PrivateKey ? entry.PrivateKeyPath?.Trim() : null,
+                CreatedAt: DateTimeOffset.UtcNow);
+
+            await _hostRepository.SaveHostAsync(profile, cancellationToken).ConfigureAwait(false);
+            imported.Add(profile);
+        }
+
+        return new OperationResult<(IReadOnlyList<HostProfile>, int)>(
+            requestId,
+            OperationStatus.Ok,
+            0,
+            (imported, skipped),
+            null,
+            0);
     }
 
     /// <summary>
@@ -292,7 +430,7 @@ public sealed class HostManagementService
         return Path.Combine(baseDir, $"octodesk-hosts-{stamp}.json");
     }
 
-    private static string? ValidateRequest(CreateHostRequest request)
+    private static string? ValidateRequest(CreateHostRequest request, bool requirePassword = true)
     {
         if (string.IsNullOrWhiteSpace(request.Name))
         {
@@ -314,11 +452,41 @@ public sealed class HostManagementService
             return "请输入 SSH 用户名。";
         }
 
-        if (request.AuthType == AuthType.PrivateKey && string.IsNullOrWhiteSpace(request.PrivateKeyPath))
+        if (request.AuthType == AuthType.Password && requirePassword && string.IsNullOrWhiteSpace(request.Secret))
         {
-            return "私钥认证模式下请填写私钥文件路径。";
+            return "密码认证模式下请输入登录密码。";
+        }
+
+        if (request.AuthType == AuthType.PrivateKey)
+        {
+            if (string.IsNullOrWhiteSpace(request.PrivateKeyPath))
+            {
+                return "私钥认证模式下请填写私钥文件路径。";
+            }
+
+            var expandedKeyPath = ExpandHomePath(request.PrivateKeyPath.Trim());
+            if (!File.Exists(expandedKeyPath))
+            {
+                return $"私钥文件不存在，请检查路径：{request.PrivateKeyPath.Trim()}";
+            }
         }
 
         return null;
+    }
+
+    private static string ExpandHomePath(string path)
+    {
+        if (path == "~")
+        {
+            return Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        }
+
+        if (path.StartsWith("~/", StringComparison.Ordinal) || path.StartsWith("~\\", StringComparison.Ordinal))
+        {
+            var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            return Path.Combine(home, path[2..]);
+        }
+
+        return path;
     }
 }

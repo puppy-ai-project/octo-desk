@@ -1149,4 +1149,72 @@ public sealed partial class DesktopShellTests
         Assert.False(tab.IsAutoReconnecting);
         Assert.Equal(connectsBeforeDisconnect, ssh.ConnectCallCount);
     }
+
+    [Fact]
+    public async Task ServerManager_FilterSearchFavoriteAndDuplicate_ShouldWork()
+    {
+        var hostA = new HostProfile(
+            Guid.NewGuid(), "生产网关", "10.1.0.10", 22, "ops",
+            ServerEnvironment.Production, "核心集群", "Ubuntu 24.04", IsFavorite: true);
+        var hostB = new HostProfile(
+            Guid.NewGuid(), "测试数据库", "10.2.0.20", 2222, "dbadmin",
+            ServerEnvironment.Database, "数据层", "Debian 12", IsFavorite: false);
+
+        var ssh = new StubSshSessionManager();
+        var repo = new InMemoryHostRepository(hostA, hostB);
+        var hostService = new HostManagementService(repo, new NoopCredentialStore());
+        using var vm = new DesktopShellViewModel(ssh, hostService);
+
+        await vm.LoadSavedHostsAsync();
+        Assert.Equal(2, vm.FilteredWorkspaces.Count);
+        Assert.Equal(2, vm.ServerManagerGroupNavItems.Count);
+        // 收藏主机优先排在前面
+        Assert.Equal("生产网关", vm.FilteredWorkspaces[0].Name);
+
+        // 切换到「已收藏」筛选
+        var favNav = vm.ServerManagerSystemNavItems.First(n => n.Key == "favorites");
+        vm.SelectServerManagerNav(favNav);
+        Assert.Single(vm.FilteredWorkspaces);
+        Assert.Equal("生产网关", vm.FilteredWorkspaces[0].Name);
+
+        // 切换到「数据层」分组
+        var dbGroupNav = vm.ServerManagerGroupNavItems.First(n => n.Title == "数据层");
+        vm.SelectServerManagerNav(dbGroupNav);
+        Assert.Single(vm.FilteredWorkspaces);
+        Assert.Equal("测试数据库", vm.FilteredWorkspaces[0].Name);
+
+        // 重置并按关键字搜索地址
+        vm.ClearServerManagerSearch();
+        vm.ServerManagerSearchQuery = "10.2.0.20";
+        Assert.Single(vm.FilteredWorkspaces);
+        Assert.Equal("测试数据库", vm.FilteredWorkspaces[0].Name);
+
+        // 一键收藏切换
+        var dbTab = vm.FilteredWorkspaces[0];
+        await vm.ToggleHostFavoriteAsync(dbTab, CancellationToken.None);
+        Assert.True(dbTab.IsFavorite);
+        Assert.Equal(2, vm.FavoriteHostCount);
+
+        // 克隆配置
+        vm.DuplicateHost(dbTab);
+        Assert.True(vm.IsAddHostDialogOpen);
+        Assert.Equal("测试数据库 副本", vm.NewHostName);
+        Assert.Equal("10.2.0.20", vm.NewHostAddress);
+        Assert.Equal("2222", vm.NewHostPortText);
+        Assert.Equal("数据层", vm.NewHostGroupName);
+
+        // 删除服务器必须输入 1 确认，且删除后留在服务器管理页
+        vm.CancelAddHostDialog();
+        vm.IsServerManagerOpen = true;
+        vm.RequestDeleteHost(vm.ActiveWorkspace);
+        Assert.True(vm.IsDialogOpen);
+        Assert.True(vm.IsDialogInputConfirmMode);
+        Assert.False(vm.CanConfirmDialogAction);
+
+        vm.DialogConfirmInput = "1";
+        Assert.True(vm.CanConfirmDialogAction);
+        await vm.ConfirmDialogActionAsync(CancellationToken.None);
+        Assert.Single(vm.Workspaces);
+        Assert.True(vm.IsServerManagerOpen);
+    }
 }

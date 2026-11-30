@@ -41,9 +41,18 @@ public sealed partial class WorkspaceTabViewModel : ObservableObject
 
     public string Name => Host.Name;
     public string AddressDisplay => $"{Host.Username}@{Host.Address}:{Host.Port}";
+    public string HostPortDisplay => $"{Host.Address}:{Host.Port}";
+    public string UsernameDisplay => Host.Username;
+    public string GroupName => string.IsNullOrWhiteSpace(Host.GroupName) ? "默认分组" : Host.GroupName;
+    public bool IsFavorite => Host.IsFavorite;
+    public bool IsPrivateKeyAuth => Host.AuthType == AuthType.PrivateKey;
+    public string AuthTypeDisplay => Host.AuthType == AuthType.PrivateKey ? "私钥认证" : "密码认证";
+    public bool HasSavedCredential => !string.IsNullOrWhiteSpace(Host.CredentialRef);
     public ServerEnvironment Environment => Host.Environment;
     public bool IsProduction => Environment == ServerEnvironment.Production;
     public bool IsStaging => Environment == ServerEnvironment.Staging;
+    public bool IsDatabase => Environment == ServerEnvironment.Database;
+    public bool IsDevelopment => Environment == ServerEnvironment.Development;
 
     public string EnvironmentBadgeText => Environment switch
     {
@@ -71,6 +80,9 @@ public sealed partial class WorkspaceTabViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(IsConnected))]
     [NotifyPropertyChangedFor(nameof(IsConnecting))]
     [NotifyPropertyChangedFor(nameof(IsDisconnected))]
+    [NotifyPropertyChangedFor(nameof(IsConnectingOrReconnecting))]
+    [NotifyPropertyChangedFor(nameof(PrimaryActionText))]
+    [NotifyPropertyChangedFor(nameof(ConnectButtonText))]
     [NotifyPropertyChangedFor(nameof(ConnectionStatusText))]
     private ConnectionState _state = ConnectionState.Disconnected;
 
@@ -113,6 +125,9 @@ public sealed partial class WorkspaceTabViewModel : ObservableObject
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ConnectionStatusText))]
+    [NotifyPropertyChangedFor(nameof(IsConnectingOrReconnecting))]
+    [NotifyPropertyChangedFor(nameof(PrimaryActionText))]
+    [NotifyPropertyChangedFor(nameof(ConnectButtonText))]
     private bool _isAutoReconnecting;
 
     /// <summary>
@@ -127,7 +142,10 @@ public sealed partial class WorkspaceTabViewModel : ObservableObject
 
     public bool IsConnected => State == ConnectionState.Ready;
     public bool IsConnecting => State is ConnectionState.Connecting or ConnectionState.VerifyingHost or ConnectionState.Authenticating or ConnectionState.Probing;
+    public bool IsConnectingOrReconnecting => IsConnecting || IsAutoReconnecting;
     public bool IsDisconnected => !IsConnected;
+    public string PrimaryActionText => IsConnected ? "进入桌面" : IsConnectingOrReconnecting ? "连接中…" : "连接";
+    public string ConnectButtonText => IsConnectingOrReconnecting ? "正在连接…" : "建立 SSH 连接";
 
     public bool CanGoBack => _historyIndex > 0;
     public bool CanGoForward => _historyIndex >= 0 && _historyIndex < _pathHistory.Count - 1;

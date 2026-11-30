@@ -874,7 +874,8 @@
                          TextWrapping="Wrap" />
               <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,4,0,0">
                 <Button Classes="primary"
-                        Content="建立 SSH 连接"
+                        Content="{Binding ActiveWorkspace.ConnectButtonText, FallbackValue=建立 SSH 连接}"
+                        IsEnabled="{Binding !ActiveWorkspace.IsConnectingOrReconnecting, FallbackValue=True}"
                         Command="{Binding ConnectActiveWorkspaceCommand}"
                         Height="32"
                         Padding="16,0" />
@@ -1141,50 +1142,208 @@
 
         <!-- 服务器管理浮窗 -->
         <Border IsVisible="{Binding IsServerManagerOpen}"
-                Background="Transparent"
+                Background="#480F172A"
                 ZIndex="54" />
         <Border IsVisible="{Binding IsServerManagerOpen}"
                 Margin="28,18,28,86"
                 Background="{DynamicResource SurfaceBrush}"
                 BorderBrush="{DynamicResource BorderBrushToken}"
                 BorderThickness="1"
-                CornerRadius="12"
-                BoxShadow="0 20 50 0 #3A000000"
+                CornerRadius="14"
+                BoxShadow="0 22 54 0 #3E000000"
                 ClipToBounds="True"
                 ZIndex="55">
-          <Grid ColumnDefinitions="210,*">
+          <Grid ColumnDefinitions="232,*">
+            <!-- 左侧分组与快捷筛选导航栏 -->
             <Border Grid.Column="0"
                     Background="{DynamicResource SurfaceSidebarBrush}"
                     BorderBrush="{DynamicResource BorderBrushToken}"
                     BorderThickness="0,0,1,0"
-                    Padding="12">
-              <StackPanel Spacing="6">
-                <TextBlock Text="服务器列表" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource MutedBrush}" Margin="6,4" />
-                <Border Background="{DynamicResource AccentSoftBrush}" CornerRadius="6" Padding="8,6">
-                  <TextBlock Text="{Binding SavedHostCount, StringFormat=本地已保存 ({0})}" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" />
+                    CornerRadius="13,0,0,13"
+                    Padding="12,16,12,14">
+              <Grid RowDefinitions="*,Auto">
+                <ScrollViewer Grid.Row="0" VerticalScrollBarVisibility="Auto">
+                  <StackPanel Spacing="14">
+                    <!-- 快捷视图 -->
+                    <StackPanel Spacing="3">
+                      <TextBlock Text="快捷视图"
+                                 FontSize="11"
+                                 FontWeight="SemiBold"
+                                 Foreground="{DynamicResource MutedBrush}"
+                                 Margin="8,0,8,4" />
+                      <ItemsControl ItemsSource="{Binding ServerManagerSystemNavItems}">
+                        <ItemsControl.ItemTemplate>
+                          <DataTemplate x:DataType="vm:ServerManagerNavItem">
+                            <Button Classes="server-nav-item"
+                                    Classes.active="{Binding IsSelected}"
+                                    Command="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).SelectServerManagerNavCommand}"
+                                    CommandParameter="{Binding}"
+                                    Margin="0,0,0,2">
+                              <Grid ColumnDefinitions="Auto,*,Auto">
+                                <Grid Grid.Column="0" Width="16" Height="16" Margin="0,0,9,0" VerticalAlignment="Center">
+                                  <Viewbox Width="15" Height="15" IsVisible="{Binding IsAll}">
+                                    <Path Width="24" Height="24" Data="{DynamicResource IconServer}" Stroke="{DynamicResource AccentBrush}" StrokeThickness="1.65" StrokeLineCap="Round" StrokeJoin="Round" />
+                                  </Viewbox>
+                                  <Viewbox Width="15" Height="15" IsVisible="{Binding IsFavorites}">
+                                    <Path Width="24" Height="24" Data="{DynamicResource IconStar}" Stroke="#D97706" Fill="#F59E0B" StrokeThickness="1.5" StrokeLineCap="Round" StrokeJoin="Round" />
+                                  </Viewbox>
+                                  <Ellipse Width="8.5" Height="8.5"
+                                           IsVisible="{Binding IsConnectedFilter}"
+                                           Fill="{DynamicResource SuccessBrush}"
+                                           HorizontalAlignment="Center"
+                                           VerticalAlignment="Center" />
+                                </Grid>
+                                <TextBlock Grid.Column="1"
+                                           Text="{Binding Title}"
+                                           FontSize="12.5"
+                                           FontWeight="Medium"
+                                           Foreground="{DynamicResource TextBrush}"
+                                           VerticalAlignment="Center"
+                                           TextTrimming="CharacterEllipsis" />
+                                <Border Grid.Column="2"
+                                        Background="{DynamicResource SurfaceBrush}"
+                                        BorderBrush="{DynamicResource BorderBrushToken}"
+                                        BorderThickness="1"
+                                        CornerRadius="999"
+                                        Padding="7,1"
+                                        VerticalAlignment="Center">
+                                  <TextBlock Text="{Binding Count}"
+                                             FontSize="11"
+                                             FontWeight="SemiBold"
+                                             Foreground="{DynamicResource MutedBrush}" />
+                                </Border>
+                              </Grid>
+                            </Button>
+                          </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                      </ItemsControl>
+                    </StackPanel>
+
+                    <!-- 自定义分组 -->
+                    <StackPanel Spacing="3" IsVisible="{Binding HasServerManagerGroups}">
+                      <Border Height="1" Background="{DynamicResource BorderBrushToken}" Margin="6,2,6,8" Opacity="0.7" />
+                      <TextBlock Text="服务器分组"
+                                 FontSize="11"
+                                 FontWeight="SemiBold"
+                                 Foreground="{DynamicResource MutedBrush}"
+                                 Margin="8,0,8,4" />
+                      <ItemsControl ItemsSource="{Binding ServerManagerGroupNavItems}">
+                        <ItemsControl.ItemTemplate>
+                          <DataTemplate x:DataType="vm:ServerManagerNavItem">
+                            <Button Classes="server-nav-item"
+                                    Classes.active="{Binding IsSelected}"
+                                    Command="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).SelectServerManagerNavCommand}"
+                                    CommandParameter="{Binding}"
+                                    Margin="0,0,0,2">
+                              <Grid ColumnDefinitions="Auto,*,Auto">
+                                <Viewbox Grid.Column="0" Width="15" Height="15" Margin="0,0,9,0" VerticalAlignment="Center">
+                                  <Path Width="24" Height="24" Data="{DynamicResource IconFolderGroup}" Stroke="{DynamicResource MutedBrush}" StrokeThickness="1.65" StrokeLineCap="Round" StrokeJoin="Round" />
+                                </Viewbox>
+                                <TextBlock Grid.Column="1"
+                                           Text="{Binding Title}"
+                                           FontSize="12.5"
+                                           FontWeight="Medium"
+                                           Foreground="{DynamicResource TextBrush}"
+                                           VerticalAlignment="Center"
+                                           TextTrimming="CharacterEllipsis" />
+                                <Border Grid.Column="2"
+                                        Background="{DynamicResource SurfaceBrush}"
+                                        BorderBrush="{DynamicResource BorderBrushToken}"
+                                        BorderThickness="1"
+                                        CornerRadius="999"
+                                        Padding="7,1"
+                                        VerticalAlignment="Center">
+                                  <TextBlock Text="{Binding Count}"
+                                             FontSize="11"
+                                             FontWeight="SemiBold"
+                                             Foreground="{DynamicResource MutedBrush}" />
+                                </Border>
+                              </Grid>
+                            </Button>
+                          </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                      </ItemsControl>
+                    </StackPanel>
+                  </StackPanel>
+                </ScrollViewer>
+
+                <!-- 侧边栏底部状态摘要 -->
+                <Border Grid.Row="1"
+                        Background="{DynamicResource SurfaceBrush}"
+                        BorderBrush="{DynamicResource BorderBrushToken}"
+                        BorderThickness="1"
+                        CornerRadius="10"
+                        Padding="11,9"
+                        Margin="0,12,0,0">
+                  <StackPanel Spacing="4">
+                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                      <Ellipse Width="7" Height="7" Fill="{DynamicResource SuccessBrush}" VerticalAlignment="Center" />
+                      <TextBlock FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}">
+                        <Run Text="在线 " />
+                        <Run Text="{Binding ConnectedHostCount}" />
+                        <Run Text=" / 共 " />
+                        <Run Text="{Binding SavedHostCount}" />
+                        <Run Text=" 台" />
+                      </TextBlock>
+                    </StackPanel>
+                    <TextBlock Text="配置本地 SQLite 存储，凭据隔离保存在系统钥匙串"
+                               FontSize="10.5"
+                               Foreground="{DynamicResource MutedBrush}"
+                               TextWrapping="Wrap" />
+                  </StackPanel>
                 </Border>
-              </StackPanel>
+              </Grid>
             </Border>
 
-            <Grid Grid.Column="1" RowDefinitions="Auto,*" Margin="22">
-              <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="0,0,0,16">
-                <StackPanel Grid.Column="0" Spacing="2">
-                  <TextBlock Text="服务器管理" FontSize="20" FontWeight="SemiBold" />
-                  <TextBlock Text="配置保存于本地 SQLite，密码按需存入系统凭据库；支持一键导出（默认不含凭据）" FontSize="12" Foreground="{DynamicResource MutedBrush}" />
+            <!-- 右侧主内容区 -->
+            <Grid Grid.Column="1" RowDefinitions="Auto,Auto,*" Margin="24,20,24,20">
+              <!-- 顶部标题与操作栏 -->
+              <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="0,0,0,14">
+                <StackPanel Grid.Column="0" Spacing="3">
+                  <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding CurrentServerManagerSectionTitle}"
+                               FontSize="20"
+                               FontWeight="SemiBold"
+                               Foreground="{DynamicResource TextBrush}"
+                               VerticalAlignment="Center" />
+                    <Border Background="{DynamicResource SurfaceSecondaryBrush}"
+                            BorderBrush="{DynamicResource BorderBrushToken}"
+                            BorderThickness="1"
+                            CornerRadius="999"
+                            Padding="8,2"
+                            VerticalAlignment="Center">
+                      <TextBlock Text="{Binding FilteredWorkspaceCount, StringFormat={}{0} 台}"
+                                 FontSize="11"
+                                 FontWeight="SemiBold"
+                                 Foreground="{DynamicResource MutedBrush}" />
+                    </Border>
+                  </StackPanel>
+                  <TextBlock Text="点击卡片或「连接」即可进入独立远程虚拟桌面；支持分组筛选、收藏置顶、克隆与 JSON 导入导出"
+                             FontSize="12"
+                             Foreground="{DynamicResource MutedBrush}" />
                 </StackPanel>
+
                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                  <Button Command="{Binding ExportSavedHostsCommand}" Height="30" Padding="10,0">
+                  <Button Command="{Binding ImportSavedHostsCommand}" Height="31" Padding="10,0" ToolTip.Tip="从 JSON 配置文件批量导入服务器">
                     <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                      <Viewbox Width="13" Height="13">
-                        <Path Data="{DynamicResource IconExport}" Stroke="{DynamicResource TextBrush}" StrokeThickness="1.9" StrokeLineCap="Round" StrokeJoin="Round" />
+                      <Viewbox Width="14" Height="14">
+                        <Path Width="24" Height="24" Data="{DynamicResource IconImport}" Stroke="{DynamicResource TextBrush}" StrokeThickness="1.7" StrokeLineCap="Round" StrokeJoin="Round" />
                       </Viewbox>
-                      <TextBlock Text="一键导出" VerticalAlignment="Center" />
+                      <TextBlock Text="导入" VerticalAlignment="Center" />
                     </StackPanel>
                   </Button>
-                  <Button Classes="primary" Command="{Binding OpenAddHostDialogCommand}" Height="30" Padding="12,0">
+                  <Button Command="{Binding ExportSavedHostsCommand}" Height="31" Padding="10,0" ToolTip.Tip="导出全部服务器配置（默认不含密码）">
                     <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                      <Viewbox Width="13" Height="13">
-                        <Path Data="{DynamicResource IconPlus}" Stroke="#FFFFFF" StrokeThickness="2.2" StrokeLineCap="Round" />
+                      <Viewbox Width="14" Height="14">
+                        <Path Width="24" Height="24" Data="{DynamicResource IconExport}" Stroke="{DynamicResource TextBrush}" StrokeThickness="1.7" StrokeLineCap="Round" StrokeJoin="Round" />
+                      </Viewbox>
+                      <TextBlock Text="导出" VerticalAlignment="Center" />
+                    </StackPanel>
+                  </Button>
+                  <Button Classes="primary" Command="{Binding OpenAddHostDialogCommand}" Height="31" Padding="13,0">
+                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                      <Viewbox Width="14" Height="14">
+                        <Path Width="24" Height="24" Data="{DynamicResource IconPlus}" Stroke="#FFFFFF" StrokeThickness="2" StrokeLineCap="Round" />
                       </Viewbox>
                       <TextBlock Text="添加服务器" VerticalAlignment="Center" />
                     </StackPanel>
@@ -1192,13 +1351,84 @@
                   <Button Content="返回桌面"
                           IsVisible="{Binding HasActiveWorkspace}"
                           Command="{Binding ToggleServerManagerCommand}"
-                          Height="30" Padding="10,0" />
+                          Height="31"
+                          Padding="11,0" />
                 </StackPanel>
               </Grid>
 
-              <Grid Grid.Row="1">
-                <ScrollViewer VerticalScrollBarVisibility="Auto">
-                  <ItemsControl ItemsSource="{Binding Workspaces}">
+              <!-- 搜索栏与视图切换工具条 -->
+              <Grid Grid.Row="1" ColumnDefinitions="*,Auto" Margin="0,0,0,16">
+                <Border Grid.Column="0"
+                        Background="{DynamicResource SurfaceSecondaryBrush}"
+                        BorderBrush="{DynamicResource BorderBrushToken}"
+                        BorderThickness="1"
+                        CornerRadius="8"
+                        Height="34"
+                        MaxWidth="420"
+                        HorizontalAlignment="Left"
+                        MinWidth="280">
+                  <Grid ColumnDefinitions="Auto,*,Auto">
+                    <Viewbox Grid.Column="0" Width="15" Height="15" Margin="11,0,6,0" VerticalAlignment="Center">
+                      <Path Width="24" Height="24" Data="{DynamicResource IconSearch}" Stroke="{DynamicResource MutedBrush}" StrokeThickness="1.7" StrokeLineCap="Round" StrokeJoin="Round" />
+                    </Viewbox>
+                    <TextBox Grid.Column="1"
+                             Classes="search-input"
+                             Text="{Binding ServerManagerSearchQuery}"
+                             Watermark="搜索名称、地址、用户名、分组或环境…"
+                             VerticalContentAlignment="Center"
+                             FontSize="12.5"
+                             Padding="2,0" />
+                    <Button Grid.Column="2"
+                            Classes="server-icon-btn"
+                            Width="24" Height="24"
+                            Margin="0,0,5,0"
+                            IsVisible="{Binding HasServerManagerSearchQuery}"
+                            Command="{Binding ClearServerManagerSearchCommand}"
+                            ToolTip.Tip="清空搜索">
+                      <Viewbox Width="11" Height="11">
+                        <Path Width="24" Height="24" Data="{DynamicResource IconCloseSmall}" Stroke="{DynamicResource MutedBrush}" StrokeThickness="2" StrokeLineCap="Round" />
+                      </Viewbox>
+                    </Button>
+                  </Grid>
+                </Border>
+
+                <!-- 卡片/列表分段切换 -->
+                <Border Grid.Column="1"
+                        Background="{DynamicResource SurfaceSecondaryBrush}"
+                        BorderBrush="{DynamicResource BorderBrushToken}"
+                        BorderThickness="1"
+                        CornerRadius="8"
+                        Padding="2"
+                        VerticalAlignment="Center">
+                  <StackPanel Orientation="Horizontal" Spacing="2">
+                    <Button Classes="server-icon-btn"
+                            Classes.active="{Binding IsServerManagerCardView}"
+                            Width="30" Height="28"
+                            Command="{Binding SetServerManagerCardViewCommand}"
+                            ToolTip.Tip="卡片视图">
+                      <Viewbox Width="15" Height="15">
+                        <Path Width="24" Height="24" Data="{DynamicResource IconViewGrid}" Stroke="{DynamicResource TextBrush}" StrokeThickness="1.65" StrokeLineCap="Round" StrokeJoin="Round" />
+                      </Viewbox>
+                    </Button>
+                    <Button Classes="server-icon-btn"
+                            Classes.active="{Binding IsServerManagerListView}"
+                            Width="30" Height="28"
+                            Command="{Binding SetServerManagerListViewCommand}"
+                            ToolTip.Tip="列表视图">
+                      <Viewbox Width="15" Height="15">
+                        <Path Width="24" Height="24" Data="{DynamicResource IconViewList}" Stroke="{DynamicResource TextBrush}" StrokeThickness="1.65" StrokeLineCap="Round" StrokeJoin="Round" />
+                      </Viewbox>
+                    </Button>
+                  </StackPanel>
+                </Border>
+              </Grid>
+
+              <!-- 服务器列表内容区（卡片视图 / 列表视图 / 空状态） -->
+              <Grid Grid.Row="2">
+                <!-- 1. 卡片视图 -->
+                <ScrollViewer VerticalScrollBarVisibility="Auto"
+                              IsVisible="{Binding IsServerManagerCardView}">
+                  <ItemsControl ItemsSource="{Binding FilteredWorkspaces}">
                     <ItemsControl.ItemsPanel>
                       <ItemsPanelTemplate>
                         <WrapPanel Orientation="Horizontal" />
@@ -1206,32 +1436,363 @@
                     </ItemsControl.ItemsPanel>
                     <ItemsControl.ItemTemplate>
                       <DataTemplate x:DataType="vm:WorkspaceTabViewModel">
-                        <Border Width="256" Margin="0,0,12,12" Background="{DynamicResource SurfaceSecondaryBrush}" BorderBrush="{DynamicResource BorderBrushToken}" BorderThickness="1" CornerRadius="10">
-                        <StackPanel Spacing="0">
-                        <Button Command="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).SelectWorkspaceCommand}"
-                                CommandParameter="{Binding}"
-                                Margin="0"
-                                Padding="14"
-                                CornerRadius="10"
-                                HorizontalContentAlignment="Stretch"
-                                Background="{DynamicResource SurfaceSecondaryBrush}"
-                                BorderBrush="{DynamicResource BorderBrushToken}"
-                                BorderThickness="0">
-                          <StackPanel Spacing="6">
-                            <Grid ColumnDefinitions="*,Auto">
-                              <TextBlock Grid.Column="0" Text="{Binding Name}" FontWeight="SemiBold" FontSize="13.5" />
-                              <TextBlock Grid.Column="1" Text="{Binding EnvironmentBadgeText}" FontSize="11" Foreground="{DynamicResource AccentBrush}" FontWeight="SemiBold" />
+                        <Border Classes="server-card" Width="328" Margin="0,0,14,14">
+                          <Border.ContextMenu>
+                            <ContextMenu>
+                              <MenuItem Header="{Binding PrimaryActionText}"
+                                        Tag="connect"
+                                        Click="OnServerMenuActionClick" />
+                              <MenuItem Header="断开连接"
+                                        IsVisible="{Binding IsConnected}"
+                                        Tag="disconnect"
+                                        Click="OnServerMenuActionClick" />
+                              <Separator />
+                              <MenuItem Header="切换收藏"
+                                        Tag="favorite"
+                                        Click="OnServerMenuActionClick" />
+                              <MenuItem Header="复制配置"
+                                        Tag="duplicate"
+                                        Click="OnServerMenuActionClick" />
+                              <MenuItem Header="修改配置"
+                                        Tag="edit"
+                                        Click="OnServerMenuActionClick" />
+                              <Separator />
+                              <MenuItem Header="删除服务器"
+                                        Classes="danger-item"
+                                        Tag="delete"
+                                        Click="OnServerMenuActionClick" />
+                            </ContextMenu>
+                          </Border.ContextMenu>
+
+                          <Grid RowDefinitions="*,Auto">
+                            <!-- 卡片主体 -->
+                            <StackPanel Grid.Row="0" Spacing="10" Margin="16,14,16,12">
+                              <!-- 头部：服务器图标 + 名称 + 收藏星标 + 环境徽章 -->
+                              <Grid ColumnDefinitions="Auto,*,Auto,Auto">
+                                <Border Grid.Column="0"
+                                        Width="36" Height="36"
+                                        CornerRadius="9"
+                                        Background="{DynamicResource AccentSoftBrush}"
+                                        Margin="0,0,11,0"
+                                        VerticalAlignment="Center">
+                                  <Viewbox Width="18" Height="18">
+                                    <Path Width="24" Height="24" Data="{DynamicResource IconServer}" Stroke="{DynamicResource AccentBrush}" StrokeThickness="1.65" StrokeLineCap="Round" StrokeJoin="Round" />
+                                  </Viewbox>
+                                </Border>
+
+                                <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center" Margin="0,0,6,0">
+                                  <TextBlock Text="{Binding Name}"
+                                             FontSize="14"
+                                             FontWeight="SemiBold"
+                                             Foreground="{DynamicResource TextBrush}"
+                                             TextTrimming="CharacterEllipsis" />
+                                  <TextBlock Text="{Binding GroupName}"
+                                             FontSize="11"
+                                             Foreground="{DynamicResource MutedBrush}"
+                                             TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+
+                                <!-- 收藏星标按钮 -->
+                                <Button Grid.Column="2"
+                                        Classes="server-icon-btn"
+                                        Width="26" Height="26"
+                                        Margin="0,0,4,0"
+                                        Command="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).ToggleHostFavoriteCommand}"
+                                        CommandParameter="{Binding}"
+                                        ToolTip.Tip="收藏 / 取消收藏">
+                                  <Grid>
+                                    <Viewbox Width="15" Height="15" IsVisible="{Binding IsFavorite}">
+                                      <Path Width="24" Height="24" Data="{DynamicResource IconStar}" Stroke="#D97706" Fill="#F59E0B" StrokeThickness="1.5" StrokeLineCap="Round" StrokeJoin="Round" />
+                                    </Viewbox>
+                                    <Viewbox Width="15" Height="15" IsVisible="{Binding !IsFavorite}">
+                                      <Path Width="24" Height="24" Data="{DynamicResource IconStar}" Stroke="{DynamicResource MutedBrush}" StrokeThickness="1.55" StrokeLineCap="Round" StrokeJoin="Round" Opacity="0.65" />
+                                    </Viewbox>
+                                  </Grid>
+                                </Button>
+
+                                <!-- 语义化环境胶囊徽章 -->
+                                <Border Grid.Column="3"
+                                        Classes="env-pill"
+                                        Classes.env-prod="{Binding IsProduction}"
+                                        Classes.env-staging="{Binding IsStaging}"
+                                        Classes.env-db="{Binding IsDatabase}"
+                                        Classes.env-dev="{Binding IsDevelopment}"
+                                        VerticalAlignment="Center">
+                                  <TextBlock Text="{Binding EnvironmentBadgeText}"
+                                             FontSize="10.5"
+                                             FontWeight="SemiBold"
+                                             Foreground="{DynamicResource TextBrush}" />
+                                </Border>
+                              </Grid>
+
+                              <!-- 主机地址等宽信息条 -->
+                              <Border Background="{DynamicResource SurfaceSecondaryBrush}"
+                                      CornerRadius="7"
+                                      Padding="9,6">
+                                <TextBlock Text="{Binding AddressDisplay}"
+                                           FontFamily="SF Mono, Menlo, Consolas, monospace"
+                                           FontSize="11.5"
+                                           Foreground="{DynamicResource TextBrush}"
+                                           TextTrimming="CharacterEllipsis" />
+                              </Border>
+
+                              <!-- 认证方式与系统摘要 -->
+                              <Grid ColumnDefinitions="Auto,*" VerticalAlignment="Center">
+                                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="5" VerticalAlignment="Center" Margin="0,0,10,0">
+                                  <Viewbox Width="13" Height="13" IsVisible="{Binding IsPrivateKeyAuth}">
+                                    <Path Width="24" Height="24" Data="{DynamicResource IconKey}" Stroke="{DynamicResource MutedBrush}" StrokeThickness="1.65" StrokeLineCap="Round" StrokeJoin="Round" />
+                                  </Viewbox>
+                                  <Viewbox Width="13" Height="13" IsVisible="{Binding !IsPrivateKeyAuth}">
+                                    <Path Width="24" Height="24" Data="{DynamicResource IconLock}" Stroke="{DynamicResource MutedBrush}" StrokeThickness="1.65" StrokeLineCap="Round" StrokeJoin="Round" />
+                                  </Viewbox>
+                                  <TextBlock Text="{Binding AuthTypeDisplay}" FontSize="11" Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center" />
+                                </StackPanel>
+                                <TextBlock Grid.Column="1"
+                                           Text="{Binding OsSummary}"
+                                           FontSize="11"
+                                           Foreground="{DynamicResource MutedBrush}"
+                                           HorizontalAlignment="Right"
+                                           VerticalAlignment="Center"
+                                           TextTrimming="CharacterEllipsis" />
+                              </Grid>
+                            </StackPanel>
+
+                            <!-- 卡片底部操作条：左侧 Grid 严格截断绝不重叠，右侧精简为「更多 · 断开 · 进入桌面/连接」 -->
+                            <Border Grid.Row="1"
+                                    Background="{DynamicResource SurfaceSecondaryBrush}"
+                                    BorderBrush="{DynamicResource BorderBrushToken}"
+                                    BorderThickness="0,1,0,0"
+                                    CornerRadius="0,0,11,11"
+                                    Padding="14,8">
+                              <Grid ColumnDefinitions="*,Auto">
+                                <!-- 状态指示灯与文字（使用 Grid 确保空间不足时自动省略号，绝不与按钮重叠） -->
+                                <Grid Grid.Column="0" ColumnDefinitions="Auto,*" Margin="0,0,10,0" VerticalAlignment="Center">
+                                  <Grid Grid.Column="0" Width="10" Height="10" Margin="0,0,6,0" VerticalAlignment="Center">
+                                    <Ellipse Width="7.5" Height="7.5" IsVisible="{Binding IsConnected}" Fill="{DynamicResource SuccessBrush}" />
+                                    <Ellipse Width="7.5" Height="7.5" IsVisible="{Binding IsConnectingOrReconnecting}" Fill="{DynamicResource WarningBrush}" />
+                                    <Ellipse Width="7.5" Height="7.5" IsVisible="{Binding IsDisconnected}" Fill="{DynamicResource MutedBrush}" Opacity="0.45" />
+                                  </Grid>
+                                  <TextBlock Grid.Column="1"
+                                             Classes="conn-status"
+                                             Classes.connected="{Binding IsConnected}"
+                                             Classes.connecting="{Binding IsConnectingOrReconnecting}"
+                                             Text="{Binding ConnectionStatusText}"
+                                             FontSize="11.5"
+                                             VerticalAlignment="Center"
+                                             TextTrimming="CharacterEllipsis" />
+                                </Grid>
+
+                                <!-- 右侧精简操作组 -->
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                  <Button Classes="server-icon-btn"
+                                          Width="26" Height="26"
+                                          ToolTip.Tip="更多操作">
+                                    <Button.Flyout>
+                                      <Flyout Placement="BottomEdgeAlignedRight">
+                                        <Border Classes="menu-surface" MinWidth="148">
+                                          <StackPanel Spacing="1">
+                                            <Button Classes="menu-item"
+                                                    Tag="duplicate"
+                                                    Click="OnServerMenuActionClick">
+                                              <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                                <Viewbox Width="13" Height="13">
+                                                  <Path Width="24" Height="24" Data="{DynamicResource IconCopy}" Stroke="{DynamicResource TextBrush}" StrokeThickness="1.65" StrokeLineCap="Round" StrokeJoin="Round" />
+                                                </Viewbox>
+                                                <TextBlock Text="复制配置" VerticalAlignment="Center" />
+                                              </StackPanel>
+                                            </Button>
+                                            <Button Classes="menu-item"
+                                                    Tag="edit"
+                                                    Click="OnServerMenuActionClick">
+                                              <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                                <Viewbox Width="13" Height="13">
+                                                  <Path Width="24" Height="24" Data="{DynamicResource IconEdit}" Stroke="{DynamicResource TextBrush}" StrokeThickness="1.65" StrokeLineCap="Round" StrokeJoin="Round" />
+                                                </Viewbox>
+                                                <TextBlock Text="修改配置" VerticalAlignment="Center" />
+                                              </StackPanel>
+                                            </Button>
+                                            <Border Height="1" Background="{DynamicResource ContextMenuSeparatorBrush}" Margin="8,4" />
+                                            <Button Classes="menu-item"
+                                                    Tag="delete"
+                                                    Click="OnServerMenuActionClick">
+                                              <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                                <Viewbox Width="13" Height="13">
+                                                  <Path Width="24" Height="24" Data="{DynamicResource IconTrash}" Stroke="{DynamicResource DangerTextBrush}" StrokeThickness="1.65" StrokeLineCap="Round" StrokeJoin="Round" />
+                                                </Viewbox>
+                                                <TextBlock Text="删除服务器" Foreground="{DynamicResource DangerTextBrush}" VerticalAlignment="Center" />
+                                              </StackPanel>
+                                            </Button>
+                                          </StackPanel>
+                                        </Border>
+                                      </Flyout>
+                                    </Button.Flyout>
+                                    <Viewbox Width="15" Height="15">
+                                      <Path Width="24" Height="24" Data="{DynamicResource IconMoreHorizontal}" Fill="{DynamicResource MutedBrush}" Stroke="{DynamicResource MutedBrush}" StrokeThickness="0.6" />
+                                    </Viewbox>
+                                  </Button>
+                                  <Button Classes="danger-soft"
+                                          Content="断开"
+                                          IsVisible="{Binding IsConnected}"
+                                          Command="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).DisconnectWorkspaceCommand}"
+                                          CommandParameter="{Binding}"
+                                          Height="26"
+                                          Padding="9,0"
+                                          FontSize="11.5" />
+                                  <Button Classes="primary"
+                                          Content="{Binding PrimaryActionText}"
+                                          Command="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).ConnectOrEnterWorkspaceCommand}"
+                                          CommandParameter="{Binding}"
+                                          Height="26"
+                                          Padding="12,0"
+                                          FontSize="11.5" />
+                                </StackPanel>
+                              </Grid>
+                            </Border>
+                          </Grid>
+                        </Border>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </ScrollViewer>
+
+                <!-- 2. 列表视图 -->
+                <ScrollViewer VerticalScrollBarVisibility="Auto"
+                              IsVisible="{Binding IsServerManagerListView}">
+                  <ItemsControl ItemsSource="{Binding FilteredWorkspaces}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="vm:WorkspaceTabViewModel">
+                        <Border Classes="server-list-row" Margin="0,0,0,8">
+                          <Border.ContextMenu>
+                            <ContextMenu>
+                              <MenuItem Header="{Binding PrimaryActionText}"
+                                        Tag="connect"
+                                        Click="OnServerMenuActionClick" />
+                              <MenuItem Header="断开连接"
+                                        IsVisible="{Binding IsConnected}"
+                                        Tag="disconnect"
+                                        Click="OnServerMenuActionClick" />
+                              <Separator />
+                              <MenuItem Header="切换收藏"
+                                        Tag="favorite"
+                                        Click="OnServerMenuActionClick" />
+                              <MenuItem Header="复制配置"
+                                        Tag="duplicate"
+                                        Click="OnServerMenuActionClick" />
+                              <MenuItem Header="修改配置"
+                                        Tag="edit"
+                                        Click="OnServerMenuActionClick" />
+                              <Separator />
+                              <MenuItem Header="删除服务器"
+                                        Classes="danger-item"
+                                        Tag="delete"
+                                        Click="OnServerMenuActionClick" />
+                            </ContextMenu>
+                          </Border.ContextMenu>
+
+                          <Grid ColumnDefinitions="Auto,Auto,1.4*,1.4*,Auto,Auto,Auto">
+                            <!-- 状态点 -->
+                            <Grid Grid.Column="0" Width="16" VerticalAlignment="Center" Margin="0,0,6,0">
+                              <Ellipse Width="8" Height="8" IsVisible="{Binding IsConnected}" Fill="{DynamicResource SuccessBrush}" />
+                              <Ellipse Width="8" Height="8" IsVisible="{Binding IsConnectingOrReconnecting}" Fill="{DynamicResource WarningBrush}" />
+                              <Ellipse Width="8" Height="8" IsVisible="{Binding IsDisconnected}" Fill="{DynamicResource MutedBrush}" Opacity="0.4" />
                             </Grid>
-                            <TextBlock Text="{Binding AddressDisplay}" FontFamily="SF Mono, Menlo, Consolas, monospace" FontSize="11.5" Foreground="{DynamicResource MutedBrush}" />
-                            <TextBlock Text="{Binding ConnectionStatusText}" FontSize="11.5" Foreground="{DynamicResource MutedBrush}" />
-                          </StackPanel>
-                        </Button>
-                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="6" Margin="0,0,10,10">
-                          <Button Content="断开" IsVisible="{Binding IsConnected}" Command="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).DisconnectWorkspaceCommand}" CommandParameter="{Binding}" Padding="10,3" />
-                          <Button Content="修改" Command="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).EditHostCommand}" CommandParameter="{Binding}" Padding="10,3" />
-                          <Button Content="删除" Classes="danger-soft" Command="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).RequestDeleteHostCommand}" CommandParameter="{Binding}" Padding="10,3" />
-                        </StackPanel>
-                        </StackPanel>
+
+                            <!-- 收藏星标 -->
+                            <Button Grid.Column="1"
+                                    Classes="server-icon-btn"
+                                    Width="26" Height="26"
+                                    Margin="0,0,8,0"
+                                    Command="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).ToggleHostFavoriteCommand}"
+                                    CommandParameter="{Binding}"
+                                    ToolTip.Tip="收藏 / 取消收藏">
+                              <Grid>
+                                <Viewbox Width="14" Height="14" IsVisible="{Binding IsFavorite}">
+                                  <Path Width="24" Height="24" Data="{DynamicResource IconStar}" Stroke="#D97706" Fill="#F59E0B" StrokeThickness="1.5" StrokeLineCap="Round" StrokeJoin="Round" />
+                                </Viewbox>
+                                <Viewbox Width="14" Height="14" IsVisible="{Binding !IsFavorite}">
+                                  <Path Width="24" Height="24" Data="{DynamicResource IconStar}" Stroke="{DynamicResource MutedBrush}" StrokeThickness="1.55" StrokeLineCap="Round" StrokeJoin="Round" Opacity="0.6" />
+                                </Viewbox>
+                              </Grid>
+                            </Button>
+
+                            <!-- 名称 + 分组 -->
+                            <StackPanel Grid.Column="2" Spacing="1" VerticalAlignment="Center" Margin="0,0,12,0">
+                              <TextBlock Text="{Binding Name}" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" TextTrimming="CharacterEllipsis" />
+                              <TextBlock Text="{Binding GroupName}" FontSize="11" Foreground="{DynamicResource MutedBrush}" TextTrimming="CharacterEllipsis" />
+                            </StackPanel>
+
+                            <!-- 地址 + 认证方式 -->
+                            <StackPanel Grid.Column="3" Spacing="1" VerticalAlignment="Center" Margin="0,0,12,0">
+                              <TextBlock Text="{Binding AddressDisplay}" FontFamily="SF Mono, Menlo, Consolas, monospace" FontSize="11.5" Foreground="{DynamicResource TextBrush}" TextTrimming="CharacterEllipsis" />
+                              <TextBlock Text="{Binding AuthTypeDisplay}" FontSize="10.5" Foreground="{DynamicResource MutedBrush}" />
+                            </StackPanel>
+
+                            <!-- 环境徽章 -->
+                            <Border Grid.Column="4"
+                                    Classes="env-pill"
+                                    Classes.env-prod="{Binding IsProduction}"
+                                    Classes.env-staging="{Binding IsStaging}"
+                                    Classes.env-db="{Binding IsDatabase}"
+                                    Classes.env-dev="{Binding IsDevelopment}"
+                                    VerticalAlignment="Center"
+                                    Margin="0,0,14,0">
+                              <TextBlock Text="{Binding EnvironmentBadgeText}" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" />
+                            </Border>
+
+                            <!-- 状态文字 -->
+                            <TextBlock Grid.Column="5"
+                                       Classes="conn-status"
+                                       Classes.connected="{Binding IsConnected}"
+                                       Classes.connecting="{Binding IsConnectingOrReconnecting}"
+                                       Text="{Binding ConnectionStatusText}"
+                                       FontSize="11.5"
+                                       VerticalAlignment="Center"
+                                       MinWidth="86"
+                                       Margin="0,0,10,0" />
+
+                            <!-- 快捷操作 -->
+                            <StackPanel Grid.Column="6" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                              <Button Classes="server-icon-btn"
+                                      Command="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).DuplicateHostCommand}"
+                                      CommandParameter="{Binding}"
+                                      ToolTip.Tip="复制配置（克隆）">
+                                <Viewbox Width="14" Height="14">
+                                  <Path Width="24" Height="24" Data="{DynamicResource IconCopy}" Stroke="{DynamicResource MutedBrush}" StrokeThickness="1.65" StrokeLineCap="Round" StrokeJoin="Round" />
+                                </Viewbox>
+                              </Button>
+                              <Button Classes="server-icon-btn"
+                                      Command="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).EditHostCommand}"
+                                      CommandParameter="{Binding}"
+                                      ToolTip.Tip="修改配置">
+                                <Viewbox Width="14" Height="14">
+                                  <Path Width="24" Height="24" Data="{DynamicResource IconEdit}" Stroke="{DynamicResource MutedBrush}" StrokeThickness="1.65" StrokeLineCap="Round" StrokeJoin="Round" />
+                                </Viewbox>
+                              </Button>
+                              <Button Classes="server-icon-btn danger-icon"
+                                      Command="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).RequestDeleteHostCommand}"
+                                      CommandParameter="{Binding}"
+                                      ToolTip.Tip="删除服务器">
+                                <Viewbox Width="14" Height="14">
+                                  <Path Width="24" Height="24" Data="{DynamicResource IconTrash}" Stroke="{DynamicResource DangerTextBrush}" StrokeThickness="1.65" StrokeLineCap="Round" StrokeJoin="Round" />
+                                </Viewbox>
+                              </Button>
+                              <Button Classes="danger-soft"
+                                      Content="断开"
+                                      IsVisible="{Binding IsConnected}"
+                                      Command="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).DisconnectWorkspaceCommand}"
+                                      CommandParameter="{Binding}"
+                                      Height="26"
+                                      Padding="9,0"
+                                      FontSize="11.5" />
+                              <Button Classes="primary"
+                                      Content="{Binding PrimaryActionText}"
+                                      Command="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).ConnectOrEnterWorkspaceCommand}"
+                                      CommandParameter="{Binding}"
+                                      Height="26"
+                                      Padding="11,0"
+                                      FontSize="11.5" />
+                            </StackPanel>
+                          </Grid>
                         </Border>
                       </DataTemplate>
                     </ItemsControl.ItemTemplate>
@@ -1242,18 +1803,56 @@
                 <StackPanel IsVisible="{Binding HasNoSavedHosts}"
                             HorizontalAlignment="Center"
                             VerticalAlignment="Center"
-                            Spacing="10">
-                  <TextBlock Text="尚未添加任何服务器" FontSize="15" FontWeight="SemiBold" HorizontalAlignment="Center" />
-                  <TextBlock Text="点击「添加服务器」输入真实 Linux 主机信息，连接后即可进入可视化远程桌面。"
+                            Spacing="12">
+                  <Border Width="54" Height="54"
+                          CornerRadius="14"
+                          Background="{DynamicResource AccentSoftBrush}"
+                          HorizontalAlignment="Center">
+                    <Viewbox Width="26" Height="26">
+                      <Path Width="24" Height="24" Data="{DynamicResource IconServer}" Stroke="{DynamicResource AccentBrush}" StrokeThickness="1.6" StrokeLineCap="Round" StrokeJoin="Round" />
+                    </Viewbox>
+                  </Border>
+                  <TextBlock Text="尚未添加任何服务器" FontSize="16" FontWeight="SemiBold" HorizontalAlignment="Center" />
+                  <TextBlock Text="点击「添加服务器」输入真实 Linux 主机信息，或从 JSON 配置文件一键导入。"
                              FontSize="12.5"
                              Foreground="{DynamicResource MutedBrush}"
                              HorizontalAlignment="Center" />
-                  <Button Classes="primary"
-                          Content="+ 添加第一台服务器"
-                          Command="{Binding OpenAddHostDialogCommand}"
+                  <StackPanel Orientation="Horizontal" Spacing="10" HorizontalAlignment="Center" Margin="0,4,0,0">
+                    <Button Classes="primary"
+                            Content="+ 添加第一台服务器"
+                            Command="{Binding OpenAddHostDialogCommand}"
+                            Height="34"
+                            Padding="16,0" />
+                    <Button Content="导入 JSON 配置"
+                            Command="{Binding ImportSavedHostsCommand}"
+                            Height="34"
+                            Padding="14,0" />
+                  </StackPanel>
+                </StackPanel>
+
+                <!-- 搜索/筛选无匹配空状态 -->
+                <StackPanel IsVisible="{Binding IsServerManagerFilterEmpty}"
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Center"
+                            Spacing="10">
+                  <Border Width="48" Height="48"
+                          CornerRadius="12"
+                          Background="{DynamicResource SurfaceSecondaryBrush}"
+                          HorizontalAlignment="Center">
+                    <Viewbox Width="22" Height="22">
+                      <Path Width="24" Height="24" Data="{DynamicResource IconSearch}" Stroke="{DynamicResource MutedBrush}" StrokeThickness="1.65" StrokeLineCap="Round" StrokeJoin="Round" />
+                    </Viewbox>
+                  </Border>
+                  <TextBlock Text="没有找到匹配的服务器" FontSize="15" FontWeight="SemiBold" HorizontalAlignment="Center" />
+                  <TextBlock Text="尝试调整搜索关键词，或切换左侧分组视图查看全部主机。"
+                             FontSize="12"
+                             Foreground="{DynamicResource MutedBrush}"
+                             HorizontalAlignment="Center" />
+                  <Button Content="重置筛选条件"
+                          Command="{Binding ClearServerManagerSearchCommand}"
                           HorizontalAlignment="Center"
-                          Height="32"
-                          Padding="16,0" />
+                          Height="30"
+                          Padding="14,0" />
                 </StackPanel>
               </Grid>
             </Grid>

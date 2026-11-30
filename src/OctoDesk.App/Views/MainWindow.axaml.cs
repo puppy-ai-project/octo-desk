@@ -1118,4 +1118,42 @@ public partial class MainWindow : CustomWindow
         _draggingDesktopIcon = null;
         _isDesktopIconDragging = false;
     }
+
+    private async void OnServerMenuActionClick(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not Control control) return;
+
+        // 必须在关闭 Popup 之前先取出 DataContext 与动作标识（关闭 Popup 后会卸载子视觉树并清空 DataContext）
+        var popup = control.FindAncestorOfType<Popup>()
+            ?? (control.GetVisualRoot() as PopupRoot)?.Parent as Popup;
+        var tab = control.DataContext as WorkspaceTabViewModel
+            ?? (popup?.PlacementTarget as Control)?.DataContext as WorkspaceTabViewModel;
+        var action = control.Tag as string;
+
+        popup?.Close();
+
+        if (tab is null || string.IsNullOrEmpty(action)) return;
+
+        switch (action)
+        {
+            case "connect":
+                await _viewModel.ConnectOrEnterWorkspaceAsync(tab, CancellationToken.None);
+                break;
+            case "disconnect":
+                await _viewModel.DisconnectWorkspaceAsync(tab, CancellationToken.None);
+                break;
+            case "favorite":
+                await _viewModel.ToggleHostFavoriteAsync(tab, CancellationToken.None);
+                break;
+            case "duplicate":
+                _viewModel.DuplicateHost(tab);
+                break;
+            case "edit":
+                _viewModel.EditHost(tab);
+                break;
+            case "delete":
+                _viewModel.RequestDeleteHost(tab);
+                break;
+        }
+    }
 }
