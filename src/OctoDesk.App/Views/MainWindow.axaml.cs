@@ -67,7 +67,11 @@ public partial class MainWindow : CustomWindow
         }
         if (WorkspaceHostGrid is not null)
         {
-            WorkspaceHostGrid.SizeChanged += (_, _) => LayoutAndClampDesktopIcons();
+            WorkspaceHostGrid.SizeChanged += (_, _) =>
+            {
+                _viewModel.UpdateDesktopViewportSize(WorkspaceHostGrid.Bounds.Width, WorkspaceHostGrid.Bounds.Height);
+                LayoutAndClampDesktopIcons();
+            };
         }
         _viewModel.PropertyChanged += OnViewModelPropertyChanged;
         _viewModel.DesktopIconLayoutChanged += LayoutAndClampDesktopIcons;

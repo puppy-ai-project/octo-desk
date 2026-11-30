@@ -347,6 +347,28 @@ public sealed partial class DesktopShellTests
     }
 
     [Fact]
+    public void ResolveNewWindowPosition_ShouldCenterAndCascadeLikeMacOs()
+    {
+        // 1280x760 视口，扣除 86px Dock 预留高度 -> 可用高 674
+        // 760x490 窗口居中位置：(1280-760)/2 = 260, (674-490)/2 = 92
+        var first = VirtualWindowCoordinator.ResolveNewWindowPosition(760, 490, 1280, 760, null, []);
+        Assert.Equal((260, 92), first);
+
+        // 第 2 个同类窗口：最近活动窗口在中心 -> 向右下偏移 +(26, 26)
+        var second = VirtualWindowCoordinator.ResolveNewWindowPosition(760, 490, 1280, 760, first, [first]);
+        Assert.Equal((286, 118), second);
+
+        // 第 3 个同类窗口：最近活动窗口在级联链上且中心仍被占用 -> 继续向右下偏移 +(26, 26)
+        var third = VirtualWindowCoordinator.ResolveNewWindowPosition(760, 490, 1280, 760, second, [second, first]);
+        Assert.Equal((312, 144), third);
+
+        // 若最近活动窗口已被用户拖离中心 -> 新窗口回到中心
+        var moved = (40.0, 20.0);
+        var backToCenter = VirtualWindowCoordinator.ResolveNewWindowPosition(760, 490, 1280, 760, moved, [moved]);
+        Assert.Equal((260, 92), backToCenter);
+    }
+
+    [Fact]
     public void DesktopIconLayoutStore_ShouldPersistAndRestorePerHost()
     {
         var tempFile = Path.Combine(Path.GetTempPath(), $"octodesk-icons-{Guid.NewGuid():N}.json");

@@ -1860,10 +1860,7 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
 
         var width = anchor is not null ? anchor.Width : 740;
         var height = anchor is not null ? anchor.Height : 490;
-        var left = (anchor?.Left ?? 28) + 28;
-        var top = (anchor?.Top ?? 24) + 28;
-        if (left > 320) left = 48;
-        if (top > 220) top = 36;
+        var (left, top) = ComputeNewWindowPosition(windows, VirtualWindowKind.FileManager.ToString(), width, height);
 
         var newWindowModel = new VirtualWindowModel(
             WindowKey: $"files-{Guid.NewGuid():N}",
@@ -3448,6 +3445,13 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
             win.IsFocused = false;
         }
 
+        if (!target.IsOpen)
+        {
+            var (left, top) = ComputeNewWindowPosition(ActiveWindows, target.CategoryKey, target.Width, target.Height, excludeWindow: target);
+            target.Left = left;
+            target.Top = top;
+        }
+
         target.IsOpen = true;
         target.IsMinimized = false;
         if (target.ApplicationInstance != null) _ = target.ApplicationInstance.SetVisualSuspendedAsync(false, CancellationToken.None);
@@ -3467,12 +3471,60 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
             win.IsFocused = false;
         }
 
+        if (!target.IsOpen)
+        {
+            var (left, top) = ComputeNewWindowPosition(windows, target.CategoryKey, target.Width, target.Height, excludeWindow: target);
+            target.Left = left;
+            target.Top = top;
+        }
+
         target.IsOpen = true;
         target.IsMinimized = false;
         if (target.ApplicationInstance != null) _ = target.ApplicationInstance.SetVisualSuspendedAsync(false, CancellationToken.None);
         target.IsFocused = true;
         target.ZIndex = ++_topZIndex;
         NotifyDockRunningStates();
+    }
+
+    private double _desktopViewportWidth = 1280;
+    private double _desktopViewportHeight = 760;
+
+    public void UpdateDesktopViewportSize(double width, double height)
+    {
+        if (width > 100 && height > 100)
+        {
+            _desktopViewportWidth = width;
+            _desktopViewportHeight = height;
+        }
+    }
+
+    private (double Left, double Top) ComputeNewWindowPosition(
+        IEnumerable<VirtualWindowViewModel> windows,
+        string categoryKey,
+        double windowWidth,
+        double windowHeight,
+        VirtualWindowViewModel? excludeWindow = null)
+    {
+        var openSameKind = windows
+            .Where(w => w.IsOpen &&
+                        !ReferenceEquals(w, excludeWindow) &&
+                        string.Equals(w.CategoryKey, categoryKey, StringComparison.Ordinal))
+            .OrderByDescending(w => w.ZIndex)
+            .ToArray();
+
+        (double Left, double Top)? lastActive = openSameKind.Length > 0
+            ? (openSameKind[0].Left, openSameKind[0].Top)
+            : null;
+
+        var positions = openSameKind.Select(w => (w.Left, w.Top)).ToArray();
+
+        return VirtualWindowCoordinator.ResolveNewWindowPosition(
+            windowWidth,
+            windowHeight,
+            _desktopViewportWidth,
+            _desktopViewportHeight,
+            lastActive,
+            positions);
     }
 
     private async Task LaunchHostTerminalForActiveWorkspaceAsync()

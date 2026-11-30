@@ -59,6 +59,72 @@ public sealed class VirtualWindowCoordinator
     }
 
     /// <summary>
+    /// 按 macOS 原生窗口定位规则计算新打开窗口的初始位置：
+    /// 1. 默认居中于虚拟桌面可用区域；
+    /// 2. 若同类未关闭且最近活动的窗口位于中心（或处于由中心开始的自动级联阶梯上且中心仍被占用），
+    ///    则新窗口相对该最近活动窗口向右、向下偏移 cascadeStep；
+    /// 3. 若同类最近活动窗口已被移离中心，则新窗口重新打开在中心；
+    /// 4. 若继续向右下偏移将超出桌面范围，则自动回绕至中心。
+    /// </summary>
+    public static (double Left, double Top) ResolveNewWindowPosition(
+        double windowWidth,
+        double windowHeight,
+        double viewportWidth,
+        double viewportHeight,
+        (double Left, double Top)? lastActiveSameKind,
+        IReadOnlyList<(double Left, double Top)> openSameKindPositions,
+        double cascadeStep = 26,
+        double dockReserveHeight = 86)
+    {
+        var safeViewportW = viewportWidth > 100 ? viewportWidth : 1280;
+        var safeViewportH = viewportHeight > 100 ? viewportHeight : 760;
+        var usableHeight = Math.Max(windowHeight + 16, safeViewportH - dockReserveHeight);
+
+        var centerLeft = Math.Max(12, Math.Round((safeViewportW - windowWidth) * 0.5));
+        var centerTop = Math.Max(12, Math.Round((usableHeight - windowHeight) * 0.5));
+
+        if (lastActiveSameKind is null)
+        {
+            return (centerLeft, centerTop);
+        }
+
+        const double tolerance = 14.0;
+        var (lastLeft, lastTop) = lastActiveSameKind.Value;
+
+        var isLastAtCenter =
+            Math.Abs(lastLeft - centerLeft) <= tolerance &&
+            Math.Abs(lastTop - centerTop) <= tolerance;
+
+        var hasAnyAtCenter = openSameKindPositions.Any(p =>
+            Math.Abs(p.Left - centerLeft) <= tolerance &&
+            Math.Abs(p.Top - centerTop) <= tolerance);
+
+        var dxFromCenter = lastLeft - centerLeft;
+        var dyFromCenter = lastTop - centerTop;
+        var isLastOnCascadeChain =
+            hasAnyAtCenter &&
+            dxFromCenter >= -tolerance &&
+            dyFromCenter >= -tolerance &&
+            Math.Abs(dxFromCenter - dyFromCenter) <= tolerance;
+
+        if (!isLastAtCenter && !isLastOnCascadeChain)
+        {
+            return (centerLeft, centerTop);
+        }
+
+        var nextLeft = Math.Round(lastLeft + cascadeStep);
+        var nextTop = Math.Round(lastTop + cascadeStep);
+
+        if (nextLeft + windowWidth > safeViewportW - 12 ||
+            nextTop + windowHeight > usableHeight - 8)
+        {
+            return (centerLeft, centerTop);
+        }
+
+        return (nextLeft, nextTop);
+    }
+
+    /// <summary>
     /// 将目标窗口置顶聚焦，并自动取消其余窗口的焦点状态。
     /// </summary>
     public static IReadOnlyList<VirtualWindowModel> FocusWindow(

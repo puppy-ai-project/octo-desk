@@ -173,8 +173,14 @@ public sealed partial class DesktopShellViewModel
             }
             if (!tab.IsConnected || tab.SessionId != session || tab.Generation != generation) return;
             var id = Guid.NewGuid();
+            var windows = _windowsByWorkspace[tab.WorkspaceId];
+            var categoryKey = $"app:{app.Name ?? "default"}";
+            var (left, top) = ComputeNewWindowPosition(windows, categoryKey, 760, 490);
             var window = new VirtualWindowViewModel(new VirtualWindowModel(id.ToString("N"), VirtualWindowKind.Application,
-                path?.Split('/').Last() ?? app.Name!, tab.Name, 64, 48, 760, 490, ++_topZIndex, true, false, false, true));
+                path?.Split('/').Last() ?? app.Name!, tab.Name, left, top, 760, 490, ++_topZIndex, true, false, false, true))
+            {
+                CategoryKey = categoryKey
+            };
             var panel = new Grid();
             var context = new InstanceContext(this, tab, session, generation, window, panel, paths, app.AllowsWriting);
             var instance = await app.CreateAsync(new(tab.Host.HostId, tab.WorkspaceId, session, id, path, paths) { Intent = intent },
@@ -184,7 +190,6 @@ public sealed partial class DesktopShellViewModel
             window.ApplicationTitleBarContent = instance.CreateTitleBarContent();
             window.ApplicationView = panel;
             panel.Children.Insert(0, instance.CreateView());
-            var windows = _windowsByWorkspace[tab.WorkspaceId];
             foreach (var other in windows) other.IsFocused = false;
             windows.Add(window);
             OnPropertyChanged(nameof(RunningApplicationWindows));

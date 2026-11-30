@@ -17,6 +17,7 @@ public sealed partial class VirtualWindowViewModel : ObservableObject
     {
         WindowKey = model.WindowKey;
         Kind = model.Kind;
+        CategoryKey = model.Kind.ToString();
         Title = model.Title;
         Subtitle = model.Subtitle;
         Left = model.Left;
@@ -44,6 +45,7 @@ public sealed partial class VirtualWindowViewModel : ObservableObject
 
     public string WindowKey { get; }
     public VirtualWindowKind Kind { get; }
+    public string CategoryKey { get; set; }
 
     public double RestoreLeft { get; set; }
     public double RestoreTop { get; set; }
