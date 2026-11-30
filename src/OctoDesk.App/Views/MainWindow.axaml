@@ -1727,18 +1727,18 @@
                             </StackPanel>
 
                             <!-- 地址 + 认证方式 -->
-                            <StackPanel Grid.Column="3" Spacing="1" VerticalAlignment="Center" Margin="0,0,12,0">
-                              <Grid ColumnDefinitions="*,Auto">
-                                <TextBlock Text="{Binding PrivacyAddressDisplay}" FontFamily="SF Mono, Menlo, Consolas, monospace" FontSize="11.5" Foreground="{DynamicResource TextBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                                <Button Grid.Column="1" Classes="toolbar-icon" Command="{Binding ToggleAddressVisibilityCommand}" ToolTip.Tip="{Binding AddressVisibilityHint}" AutomationProperties.Name="{Binding AddressVisibilityHint}">
+                            <Grid Grid.Column="3" ColumnDefinitions="*,Auto" VerticalAlignment="Center" Margin="0,0,12,0">
+                              <StackPanel Grid.Column="0" Spacing="1" VerticalAlignment="Center">
+                                <TextBlock Text="{Binding PrivacyAddressDisplay}" FontFamily="SF Mono, Menlo, Consolas, monospace" FontSize="11.5" Foreground="{DynamicResource TextBrush}" TextTrimming="CharacterEllipsis" />
+                                <TextBlock Text="{Binding AuthTypeDisplay}" FontSize="10.5" Foreground="{DynamicResource MutedBrush}" />
+                              </StackPanel>
+                                <Button Grid.Column="1" Classes="toolbar-icon" VerticalAlignment="Center" Command="{Binding ToggleAddressVisibilityCommand}" ToolTip.Tip="{Binding AddressVisibilityHint}" AutomationProperties.Name="{Binding AddressVisibilityHint}">
                                   <Viewbox Width="15" Height="15"><Grid>
                                     <Path Data="{DynamicResource IconEye}" IsVisible="{Binding !IsAddressRevealed}" Stroke="{DynamicResource MutedBrush}" StrokeThickness="1.8" />
                                     <Path Data="{DynamicResource IconEyeOff}" IsVisible="{Binding IsAddressRevealed}" Stroke="{DynamicResource MutedBrush}" StrokeThickness="1.8" />
                                   </Grid></Viewbox>
                                 </Button>
-                              </Grid>
-                              <TextBlock Text="{Binding AuthTypeDisplay}" FontSize="10.5" Foreground="{DynamicResource MutedBrush}" />
-                            </StackPanel>
+                            </Grid>
 
                             <!-- 环境徽章 -->
                             <Border Grid.Column="4"

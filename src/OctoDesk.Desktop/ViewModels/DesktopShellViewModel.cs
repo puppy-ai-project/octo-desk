@@ -125,6 +125,11 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
     [NotifyPropertyChangedFor(nameof(IsServerManagerCardView))]
     private bool _isServerManagerListView;
 
+    partial void OnIsServerManagerListViewChanged(bool value)
+    {
+        if (!_isLoadingPreferences) SaveLocalPreferences();
+    }
+
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CurrentServerManagerSectionTitle))]
     private string _selectedServerManagerNavKey = "all";
@@ -1229,7 +1234,8 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
                 GlobalWallpaperCustomPath,
                 IsWorkspaceStatusBarVisible,
                 MainWindowWidth,
-                MainWindowHeight),
+                MainWindowHeight,
+                IsServerManagerListView),
             new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
     }
 
@@ -1271,6 +1277,7 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
             IsWorkspaceStatusBarVisible = doc.IsWorkspaceStatusBarVisible;
             MainWindowWidth = doc.MainWindowWidth;
             MainWindowHeight = doc.MainWindowHeight;
+            IsServerManagerListView = doc.IsServerManagerListView;
             if (notifyTheme)
             {
                 _ = RefreshGlobalWallpaperAsync();
@@ -1340,7 +1347,8 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
         string? GlobalWallpaperCustomPath = "",
         bool IsWorkspaceStatusBarVisible = true,
         double MainWindowWidth = 1440,
-        double MainWindowHeight = 900);
+        double MainWindowHeight = 900,
+        bool IsServerManagerListView = false);
 
     public double MainWindowWidth { get; private set; } = 1440;
     public double MainWindowHeight { get; private set; } = 900;
