@@ -6,6 +6,7 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
 using Avalonia.VisualTree;
+using OctoDesk.App.Controls;
 using OctoDesk.Application.Services;
 using OctoDesk.Desktop.Controls;
 using OctoDesk.Desktop.ViewModels;
@@ -21,6 +22,7 @@ public partial class MainWindow : CustomWindow
     private const double VirtualCornerResizeGripSize = 16;
 
     private readonly DesktopShellViewModel _viewModel;
+    private readonly VirtualWindowTransitionAnimator _windowTransitionAnimator;
     private VirtualWindowViewModel? _draggingWindow;
     private Point _dragStartPointer;
     private double _dragStartLeft;
@@ -44,12 +46,15 @@ public partial class MainWindow : CustomWindow
         _viewModel.PickImageFileHandler = PickImageFileAsync;
         DataContext = viewModel;
         InitializeComponent();
+        _windowTransitionAnimator = new VirtualWindowTransitionAnimator(VirtualWindowsHost, WorkspaceDockControl);
+        _windowTransitionAnimator.BindWindows(_viewModel.ActiveWindows);
         AddHandler(PointerPressedEvent, OnWindowTunnelPointerPressed, RoutingStrategies.Tunnel, handledEventsToo: true);
         _viewModel.PropertyChanged += OnViewModelPropertyChanged;
         Opened += OnMainWindowOpened;
         Closed += (_, _) =>
         {
             _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
+            _windowTransitionAnimator.Dispose();
             WorkspaceDockTooltipPresenter?.HideImmediately();
         };
     }
@@ -59,6 +64,11 @@ public partial class MainWindow : CustomWindow
         if (string.Equals(e.PropertyName, nameof(DesktopShellViewModel.ActiveWorkspace), StringComparison.Ordinal))
         {
             WorkspaceDockTooltipPresenter?.HideImmediately();
+            _windowTransitionAnimator.BindWindows(_viewModel.ActiveWindows);
+        }
+        else if (string.Equals(e.PropertyName, nameof(DesktopShellViewModel.ActiveWindows), StringComparison.Ordinal))
+        {
+            _windowTransitionAnimator.BindWindows(_viewModel.ActiveWindows);
         }
     }
 

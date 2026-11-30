@@ -89,6 +89,9 @@ public partial class FileManagerView : UserControl
     public static readonly StyledProperty<Func<RemoteFileEntry, string, Task<bool>>?> RenameEntryHandlerProperty =
         AvaloniaProperty.Register<FileManagerView, Func<RemoteFileEntry, string, Task<bool>>?>(nameof(RenameEntryHandler));
 
+    public static readonly StyledProperty<Func<IReadOnlyList<RemoteFileEntry>, RemoteFileEntry, Task<bool>>?> MoveEntriesToDirectoryHandlerProperty =
+        AvaloniaProperty.Register<FileManagerView, Func<IReadOnlyList<RemoteFileEntry>, RemoteFileEntry, Task<bool>>?>(nameof(MoveEntriesToDirectoryHandler));
+
     public static readonly StyledProperty<Func<bool, Task<RemoteFileEntry?>>?> CreateEntryHandlerProperty =
         AvaloniaProperty.Register<FileManagerView, Func<bool, Task<RemoteFileEntry?>>?>(nameof(CreateEntryHandler));
 
@@ -149,6 +152,8 @@ public partial class FileManagerView : UserControl
     private RemoteFileEntry? _dragCandidateEntry;
     private Point _dragStartPoint;
     private bool _isDraggingRemoteEntry;
+    private IReadOnlyList<RemoteFileEntry> _draggedEntries = [];
+    private RemoteFileEntry? _hoveredDropFolder;
 
     private string? _resizingColumnKey;
     private double _columnResizeStartX;
@@ -257,6 +262,7 @@ public partial class FileManagerView : UserControl
     public ICommand? DownloadRemoteEntryCommand { get => GetValue(DownloadRemoteEntryCommandProperty); set => SetValue(DownloadRemoteEntryCommandProperty, value); }
     public Func<RemoteFileEntry, string, string?, Task<bool>>? DownloadToDestinationHandler { get => GetValue(DownloadToDestinationHandlerProperty); set => SetValue(DownloadToDestinationHandlerProperty, value); }
     public Func<RemoteFileEntry, string, Task<bool>>? RenameEntryHandler { get => GetValue(RenameEntryHandlerProperty); set => SetValue(RenameEntryHandlerProperty, value); }
+    public Func<IReadOnlyList<RemoteFileEntry>, RemoteFileEntry, Task<bool>>? MoveEntriesToDirectoryHandler { get => GetValue(MoveEntriesToDirectoryHandlerProperty); set => SetValue(MoveEntriesToDirectoryHandlerProperty, value); }
     public Func<bool, Task<RemoteFileEntry?>>? CreateEntryHandler { get => GetValue(CreateEntryHandlerProperty); set => SetValue(CreateEntryHandlerProperty, value); }
     public ICommand? DeleteEntryCommand { get => GetValue(DeleteEntryCommandProperty); set => SetValue(DeleteEntryCommandProperty, value); }
     public ICommand? CopyEntriesCommand { get => GetValue(CopyEntriesCommandProperty); set => SetValue(CopyEntriesCommandProperty, value); }
@@ -1526,7 +1532,7 @@ public partial class FileManagerView : UserControl
             return;
         }
 
-        // 2. 原有远端文件拖出下载
+        // 2. 远端文件/目录拖拽：窗口内拖到子目录移动，拖出窗口边界无缝移交宿主机原生拖出下载
         if (_dragCandidateEntry is null) return;
         if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
         {
@@ -1534,39 +1540,124 @@ public partial class FileManagerView : UserControl
             return;
         }
 
+        var currentInView = e.GetPosition(this);
         if (!_isDraggingRemoteEntry)
         {
-            var current = e.GetPosition(this);
-            var dx = current.X - _dragStartPoint.X;
-            var dy = current.Y - _dragStartPoint.Y;
+            var dx = currentInView.X - _dragStartPoint.X;
+            var dy = currentInView.Y - _dragStartPoint.Y;
             if ((dx * dx) + (dy * dy) >= 36)
             {
                 _pendingSingleSelectOnRelease = null;
                 CancelPendingClickRename();
-                var entry = _dragCandidateEntry;
 
-                // 双平台统一原生拖拽入口（macOS NSFilePromiseProvider / Windows OLE DoDragDrop + IDragSourceHelper）：
-                // 鼠标旁实时跟随显示文件/目录图标与名称，松手直接落盘到宿主机目标目录
-                if (DownloadToDestinationHandler is { } downloadHandler)
-                {
-                    ResetRemoteDragState(e.Pointer);
-                    var started = NativeFileDragService.TryBeginRemoteFileDrag(
-                        this,
-                        entry,
-                        (destDir, destName) => downloadHandler(entry, destDir, destName));
-                    if (started)
-                    {
-                        e.Handled = true;
-                        return;
-                    }
-                }
+                var selected = GetActiveListBox()?.SelectedItems?.OfType<RemoteFileEntry>().ToList() ?? [];
+                _draggedEntries = selected.Any(x => string.Equals(x.Name, _dragCandidateEntry.Name, StringComparison.Ordinal))
+                    ? selected
+                    : [_dragCandidateEntry];
+                _hoveredDropFolder = null;
 
                 _isDraggingRemoteEntry = true;
                 IsRemoteDragActive = true;
                 e.Pointer.Capture(DropTargetGrid);
-                Cursor = new Cursor(StandardCursorType.DragCopy);
+                Cursor = new Cursor(StandardCursorType.DragMove);
+            }
+            else
+            {
+                return;
             }
         }
+
+        // 若鼠标拖出文件管理器边界，无缝移交给双平台原生拖出下载（macOS NSFilePromiseProvider / Windows OLE）
+        var outsideView = currentInView.X < 0 || currentInView.Y < 0
+                          || currentInView.X > Bounds.Width || currentInView.Y > Bounds.Height;
+        if (outsideView && DownloadToDestinationHandler is { } downloadHandler)
+        {
+            var primaryEntry = _dragCandidateEntry;
+            ResetRemoteDragState(e.Pointer);
+            var started = NativeFileDragService.TryBeginRemoteFileDrag(
+                this,
+                primaryEntry,
+                (destDir, destName) => downloadHandler(primaryEntry, destDir, destName));
+            if (started)
+            {
+                e.Handled = true;
+                return;
+            }
+        }
+
+        UpdateInWindowDragFeedback(e.GetPosition(DropTargetGrid));
+        e.Handled = true;
+    }
+
+    private void UpdateInWindowDragFeedback(Point posInGrid)
+    {
+        RemoteFileEntry? hitFolder = null;
+        Rect hitRect = default;
+
+        var activeListBox = GetActiveListBox();
+        if (activeListBox is not null)
+        {
+            foreach (var itemContainer in activeListBox.GetVisualDescendants().OfType<ListBoxItem>())
+            {
+                if (!itemContainer.IsVisible || itemContainer.DataContext is not RemoteFileEntry candidate)
+                {
+                    continue;
+                }
+
+                if (!candidate.IsDirectory) continue;
+                if (_draggedEntries.Any(d => string.Equals(d.Name, candidate.Name, StringComparison.Ordinal)))
+                {
+                    continue;
+                }
+
+                var topLeft = itemContainer.TranslatePoint(new Point(0, 0), DropTargetGrid);
+                if (topLeft is null) continue;
+
+                var rect = new Rect(topLeft.Value, itemContainer.Bounds.Size);
+                if (rect.Contains(posInGrid))
+                {
+                    hitFolder = candidate;
+                    hitRect = rect;
+                    break;
+                }
+            }
+        }
+
+        _hoveredDropFolder = hitFolder;
+
+        if (FolderDropHighlightBox is not null)
+        {
+            if (hitFolder is not null)
+            {
+                Canvas.SetLeft(FolderDropHighlightBox, hitRect.X);
+                Canvas.SetTop(FolderDropHighlightBox, hitRect.Y);
+                FolderDropHighlightBox.Width = Math.Max(0, hitRect.Width);
+                FolderDropHighlightBox.Height = Math.Max(0, hitRect.Height);
+                FolderDropHighlightBox.IsVisible = true;
+            }
+            else
+            {
+                FolderDropHighlightBox.IsVisible = false;
+            }
+        }
+
+        if (DragMoveGhostBadge is not null && DragMoveGhostText is not null)
+        {
+            var count = _draggedEntries.Count;
+            DragMoveGhostText.Text = hitFolder is not null
+                ? (count == 1 ? $"移动到「{hitFolder.Name}」" : $"移动 {count} 项到「{hitFolder.Name}」")
+                : (count == 1 ? _draggedEntries[0].Name : $"拖动 {count} 个项目");
+
+            var ghostX = Math.Clamp(posInGrid.X + 14, 4, Math.Max(4, DropTargetGrid.Bounds.Width - 160));
+            var ghostY = Math.Clamp(posInGrid.Y + 14, 4, Math.Max(4, DropTargetGrid.Bounds.Height - 34));
+            Canvas.SetLeft(DragMoveGhostBadge, ghostX);
+            Canvas.SetTop(DragMoveGhostBadge, ghostY);
+            DragMoveGhostBadge.IsVisible = true;
+        }
+
+        Cursor = hitFolder is not null
+            ? new Cursor(StandardCursorType.DragMove)
+            : new Cursor(StandardCursorType.DragCopy);
     }
 
     private void UpdateMarqueeSelection(Point currentPoint)
@@ -1681,13 +1772,23 @@ public partial class FileManagerView : UserControl
         if (_dragCandidateEntry is null) return;
 
         var entry = _dragCandidateEntry;
+        var draggedEntries = _draggedEntries;
+        var targetFolder = _hoveredDropFolder;
         var wasDragging = _isDraggingRemoteEntry;
         var releasePos = e.GetPosition(this);
         ResetRemoteDragState(e.Pointer);
 
         if (!wasDragging) return;
 
-        // 拖出文件管理器边界（释放到桌面或宿主机区域）即触发下载到宿主机 ~/Downloads
+        // 1. 若松手位置落在当前目录的某个子目录上，执行移动到该目录
+        if (targetFolder is not null && draggedEntries.Count > 0 && MoveEntriesToDirectoryHandler is { } moveHandler)
+        {
+            e.Handled = true;
+            _ = moveHandler(draggedEntries, targetFolder);
+            return;
+        }
+
+        // 2. 拖出文件管理器边界（释放到桌面或宿主机区域）即触发下载到宿主机 ~/Downloads
         var droppedOutsideFileManager =
             releasePos.X < 0 ||
             releasePos.Y < 0 ||
@@ -1709,8 +1810,18 @@ public partial class FileManagerView : UserControl
     private void ResetRemoteDragState(IPointer? pointer)
     {
         _dragCandidateEntry = null;
+        _draggedEntries = [];
+        _hoveredDropFolder = null;
         _isDraggingRemoteEntry = false;
         IsRemoteDragActive = false;
+        if (FolderDropHighlightBox is not null)
+        {
+            FolderDropHighlightBox.IsVisible = false;
+        }
+        if (DragMoveGhostBadge is not null)
+        {
+            DragMoveGhostBadge.IsVisible = false;
+        }
         Cursor = Cursor.Default;
         if (pointer is not null && ReferenceEquals(pointer.Captured, DropTargetGrid))
         {

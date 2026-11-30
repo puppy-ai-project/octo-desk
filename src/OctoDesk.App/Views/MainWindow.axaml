@@ -336,7 +336,9 @@
           <ItemsControl.ItemTemplate>
             <DataTemplate x:DataType="vm:VirtualWindowViewModel">
               <!-- 外层透明 5px 缩放热区容器：缩放区域落在边框外侧，完全不与窗口右侧滚动条冲突 -->
-              <Border IsVisible="{Binding IsVisibleOnDesktop}"
+              <Border IsVisible="{Binding IsRenderedOnDesktop}"
+                      IsHitTestVisible="{Binding IsVisibleOnDesktop}"
+                      RenderTransformOrigin="50%,50%"
                       Width="{Binding Width}"
                       Height="{Binding Height}"
                       Padding="5"
@@ -431,6 +433,7 @@
                                              DownloadToDestinationHandler="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).DownloadToDestinationHandler}"
                                              ThumbnailLoader="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).LoadThumbnailHandler}"
                                              RenameEntryHandler="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).RenameEntryHandler}"
+                                             MoveEntriesToDirectoryHandler="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).MoveEntriesToDirectoryHandler}"
                                              CreateEntryHandler="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).CreateEntryHandler}"
                                              DeleteEntryCommand="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).RequestDeleteEntryCommand}"
                                              CopyEntriesCommand="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).CopyEntriesCommand}"

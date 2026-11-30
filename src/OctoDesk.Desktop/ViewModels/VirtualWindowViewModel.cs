@@ -73,11 +73,20 @@ public sealed partial class VirtualWindowViewModel : ObservableObject
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsVisibleOnDesktop))]
+    [NotifyPropertyChangedFor(nameof(IsRenderedOnDesktop))]
     private bool _isOpen;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsVisibleOnDesktop))]
+    [NotifyPropertyChangedFor(nameof(IsRenderedOnDesktop))]
     private bool _isMinimized;
+
+    /// <summary>
+    /// 最小化退场过渡动画进行中标志（仅用于视图层在动画完成前保持窗口可见，不影响业务状态 IsVisibleOnDesktop）。
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsRenderedOnDesktop))]
+    private bool _isMinimizeAnimating;
 
     [ObservableProperty]
     private bool _isMaximized;
@@ -110,6 +119,7 @@ public sealed partial class VirtualWindowViewModel : ObservableObject
     public bool CanGoForward => _historyIndex >= 0 && _historyIndex < _pathHistory.Count - 1;
 
     public bool IsVisibleOnDesktop => IsOpen && !IsMinimized;
+    public bool IsRenderedOnDesktop => IsVisibleOnDesktop || IsMinimizeAnimating;
     public bool IsFileManager => Kind == VirtualWindowKind.FileManager;
     public bool IsSecondaryFileManager => IsFileManager && WindowKey.StartsWith("files-", StringComparison.Ordinal);
     public bool IsTerminal => Kind == VirtualWindowKind.Terminal;

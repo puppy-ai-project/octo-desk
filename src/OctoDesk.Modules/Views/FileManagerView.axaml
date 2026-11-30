@@ -733,7 +733,7 @@
           </StackPanel>
         </Border>
 
-        <!-- 鼠标拖动范围框选（橡胶带）反馈层 -->
+        <!-- 鼠标拖动范围框选（橡胶带）与目录拖拽移动反馈层 -->
         <Canvas x:Name="MarqueeCanvas" IsHitTestVisible="False" ClipToBounds="True">
           <Border x:Name="SelectionMarqueeBox"
                   IsVisible="False"
@@ -742,6 +742,26 @@
                   BorderBrush="{DynamicResource AccentBrush}"
                   BorderThickness="1"
                   CornerRadius="3" />
+          <Border x:Name="FolderDropHighlightBox"
+                  IsVisible="False"
+                  Background="{DynamicResource AccentSoftBrush}"
+                  BorderBrush="{DynamicResource AccentBrush}"
+                  BorderThickness="1.5"
+                  CornerRadius="7" />
+          <Border x:Name="DragMoveGhostBadge"
+                  IsVisible="False"
+                  Background="{DynamicResource SurfaceBrush}"
+                  BorderBrush="{DynamicResource AccentBrush}"
+                  BorderThickness="1"
+                  CornerRadius="8"
+                  Padding="10,5"
+                  BoxShadow="0 6 16 0 #33000000">
+            <TextBlock x:Name="DragMoveGhostText"
+                       FontSize="12"
+                       FontWeight="Medium"
+                       Foreground="{DynamicResource TextBrush}"
+                       TextWrapping="NoWrap" />
+          </Border>
         </Canvas>
       </Grid>
 

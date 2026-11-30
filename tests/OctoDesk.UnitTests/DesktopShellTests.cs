@@ -1,4 +1,5 @@
 using System.Text;
+using OctoDesk.App.Controls;
 using OctoDesk.Application.Services;
 using OctoDesk.Core.Abstractions;
 using OctoDesk.Core.Models;
@@ -248,6 +249,27 @@ public sealed partial class DesktopShellTests
             await Task.Delay(20, cancellationToken);
             progress?.Report(new UploadProgressReport(taskId, "已完成", 1024 * 1024, 1024 * 1024, 4 * 1024 * 1024, 1, 1, itemName));
             return new OperationResult<int>(Guid.NewGuid(), OperationStatus.Ok, 0, 1, null, 20);
+        }
+
+        public List<(string SourceDir, string EntryName, string DestDir, string DestName, bool IsMove)> RecordedMoves { get; } = [];
+
+        public Task<OperationResult<string>> CopyOrMoveSameSessionAsync(
+            Guid sessionId,
+            string sourceDirectory,
+            string entryName,
+            string destinationDirectory,
+            string destinationName,
+            bool isMove,
+            CancellationToken cancellationToken)
+        {
+            RecordedMoves.Add((sourceDirectory, entryName, destinationDirectory, destinationName, isMove));
+            return Task.FromResult(new OperationResult<string>(
+                Guid.NewGuid(),
+                OperationStatus.Ok,
+                0,
+                $"{destinationDirectory.TrimEnd('/')}/{destinationName}",
+                null,
+                4));
         }
 
         public Task DisconnectAsync(Guid sessionId, CancellationToken cancellationToken) => Task.CompletedTask;
@@ -842,5 +864,103 @@ public sealed partial class DesktopShellTests
         // 服务器 B 不受服务器 A 的壁纸路径污染
         Assert.Null(tabB.RemoteWallpaperPath);
         Assert.Null(tabB.ToRemoteSettings().WallpaperRemotePath);
+    }
+
+    [Fact]
+    public void VirtualWindowTransitionAnimator_ShouldComputeSmoothMinimizeAndRestoreFrames()
+    {
+        const double dx = -120.0;
+        const double dy = 360.0;
+
+        // 最小化首帧 -> 中间帧 -> 尾帧
+        var minStart = VirtualWindowTransitionAnimator.ComputeFrame(0.0, isMinimizing: true, dx, dy);
+        var minMid = VirtualWindowTransitionAnimator.ComputeFrame(0.5, isMinimizing: true, dx, dy);
+        var minEnd = VirtualWindowTransitionAnimator.ComputeFrame(1.0, isMinimizing: true, dx, dy);
+
+        Assert.Equal(0.0, minStart.TranslateX, 3);
+        Assert.Equal(1.0, minStart.ScaleX, 3);
+        Assert.Equal(1.0, minStart.Opacity, 3);
+        Assert.True(minMid.ScaleX < 1.0 && minMid.ScaleX > VirtualWindowTransitionAnimator.MinScaleX);
+        Assert.Equal(dx, minEnd.TranslateX, 3);
+        Assert.Equal(dy, minEnd.TranslateY, 3);
+        Assert.Equal(VirtualWindowTransitionAnimator.MinScaleX, minEnd.ScaleX, 3);
+        Assert.Equal(0.0, minEnd.Opacity, 3);
+
+        // 还原首帧 -> 尾帧
+        var resStart = VirtualWindowTransitionAnimator.ComputeFrame(0.0, isMinimizing: false, dx, dy);
+        var resEnd = VirtualWindowTransitionAnimator.ComputeFrame(1.0, isMinimizing: false, dx, dy);
+
+        Assert.Equal(dx, resStart.TranslateX, 3);
+        Assert.Equal(dy, resStart.TranslateY, 3);
+        Assert.Equal(0.0, resStart.Opacity, 3);
+        Assert.Equal(0.0, resEnd.TranslateX, 3);
+        Assert.Equal(0.0, resEnd.TranslateY, 3);
+        Assert.Equal(1.0, resEnd.ScaleX, 3);
+        Assert.Equal(1.0, resEnd.ScaleY, 3);
+        Assert.Equal(1.0, resEnd.Opacity, 3);
+    }
+
+    [Fact]
+    public void VirtualWindowViewModel_IsMinimizeAnimating_ShouldKeepRenderedWithoutAffectingBusinessVisibility()
+    {
+        var model = new VirtualWindowModel("files", VirtualWindowKind.FileManager, "文件管理器", "srv", 40, 40, 720, 480, 10, true, false, false, true);
+        var vm = new VirtualWindowViewModel(model);
+
+        Assert.True(vm.IsVisibleOnDesktop);
+        Assert.True(vm.IsRenderedOnDesktop);
+
+        vm.IsMinimized = true;
+        vm.IsMinimizeAnimating = true;
+        Assert.False(vm.IsVisibleOnDesktop);
+        Assert.True(vm.IsRenderedOnDesktop);
+
+        vm.IsMinimizeAnimating = false;
+        Assert.False(vm.IsRenderedOnDesktop);
+        Assert.Equal("files", VirtualWindowTransitionAnimator.ResolveDockKey(vm));
+    }
+
+    [Fact]
+    public async Task MoveFileEntriesToDirectory_ShouldMoveValidItemsAndSkipSelfOrFileTarget()
+    {
+        var host = new HostProfile(
+            Guid.NewGuid(),
+            "移动测试主机",
+            "10.0.0.20",
+            22,
+            "ubuntu",
+            ServerEnvironment.Production,
+            "默认分组",
+            "Linux",
+            false);
+
+        var ssh = new StubSshSessionManager();
+        var hostService = new HostManagementService(new InMemoryHostRepository(host), new NoopCredentialStore());
+        using var vm = new DesktopShellViewModel(ssh, hostService);
+
+        await vm.LoadSavedHostsAsync();
+        await vm.ConnectActiveWorkspaceAsync(CancellationToken.None);
+        await vm.TrustHostKeyAndConnectAsync(CancellationToken.None);
+
+        var targetDir = new RemoteFileEntry("archive", true, "—", "2026-11-30 07:00", "drwxr-xr-x", "1000");
+        var fileA = new RemoteFileEntry("notes.txt", false, "1 KB", "2026-11-30 07:00", "-rw-r--r--", "1000");
+        var dirB = new RemoteFileEntry("logs", true, "—", "2026-11-30 07:00", "drwxr-xr-x", "1000");
+
+        // 1. 拖到普通文件上不允许移动
+        var rejected = await vm.MoveFileEntriesToDirectoryAsync([fileA], fileA);
+        Assert.False(rejected);
+        Assert.Empty(ssh.RecordedMoves);
+
+        // 2. 拖到目录上：自动跳过目标目录自身，只移动有效的文件与目录
+        var moved = await vm.MoveFileEntriesToDirectoryAsync([fileA, dirB, targetDir], targetDir);
+        Assert.True(moved);
+        Assert.Equal(2, ssh.RecordedMoves.Count);
+        Assert.All(ssh.RecordedMoves, m =>
+        {
+            Assert.True(m.IsMove);
+            Assert.Equal("/home/ubuntu", m.SourceDir);
+            Assert.Equal("/home/ubuntu/archive", m.DestDir);
+        });
+        Assert.Contains(ssh.RecordedMoves, m => m.EntryName == "notes.txt");
+        Assert.Contains(ssh.RecordedMoves, m => m.EntryName == "logs");
     }
 }

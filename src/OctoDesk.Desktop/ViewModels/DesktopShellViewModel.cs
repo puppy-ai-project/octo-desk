@@ -1968,6 +1968,125 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
     public Func<RemoteFileEntry, string, Task<bool>> RenameEntryHandler => RenameFileEntryAsync;
 
     /// <summary>
+    /// 供文件管理器拖拽移动调用：将一个或多个文件/目录移动到当前目录下的目标子目录。
+    /// </summary>
+    public Func<IReadOnlyList<RemoteFileEntry>, RemoteFileEntry, Task<bool>> MoveEntriesToDirectoryHandler => MoveFileEntriesToDirectoryAsync;
+
+    public async Task<bool> MoveFileEntriesToDirectoryAsync(
+        IReadOnlyList<RemoteFileEntry> entries,
+        RemoteFileEntry targetDirectory)
+    {
+        if (entries.Count == 0 || targetDirectory is null || !targetDirectory.IsDirectory)
+        {
+            return false;
+        }
+
+        var targetTab = ActiveWorkspace;
+        if (targetTab is null || !targetTab.IsConnected || targetTab.SessionId == Guid.Empty)
+        {
+            ShowDialog("无法移动", "请先建立 SSH 连接后再移动文件或目录。");
+            return false;
+        }
+
+        var targetWindow = GetActiveFileManagerWindow(targetTab);
+        var sourceDir = targetWindow?.CurrentPath ?? targetTab.CurrentPath;
+        var destinationDir = string.IsNullOrEmpty(sourceDir) || sourceDir == "/"
+            ? $"/{targetDirectory.Name}"
+            : $"{sourceDir.TrimEnd('/')}/{targetDirectory.Name}";
+
+        // 过滤掉无效项与目标目录自身（严禁将目录移动到其自身）
+        var validEntries = entries
+            .Where(e => !string.IsNullOrWhiteSpace(e.Name)
+                        && !string.Equals(e.Name, targetDirectory.Name, StringComparison.Ordinal))
+            .GroupBy(e => e.Name, StringComparer.Ordinal)
+            .Select(g => g.First())
+            .ToList();
+
+        if (validEntries.Count == 0)
+        {
+            return false;
+        }
+
+        // 先读取目标目录现有条目以防重名静默覆盖
+        var existingNames = new HashSet<string>(StringComparer.Ordinal);
+        var listing = await _sshSessionManager.ListDirectoryAsync(targetTab.SessionId, destinationDir, CancellationToken.None);
+        if (listing.Status == OperationStatus.Ok && listing.Data is not null)
+        {
+            foreach (var item in listing.Data.Entries)
+            {
+                existingNames.Add(item.Name);
+            }
+        }
+
+        var succeeded = 0;
+        var failures = new List<string>();
+        foreach (var entry in validEntries)
+        {
+            var resolvedName = FileNameConflictResolver.ResolveUniqueName(entry.Name, entry.IsDirectory, existingNames.Contains);
+            existingNames.Add(resolvedName);
+
+            var res = await _sshSessionManager.CopyOrMoveSameSessionAsync(
+                targetTab.SessionId,
+                sourceDir,
+                entry.Name,
+                destinationDir,
+                resolvedName,
+                isMove: true,
+                CancellationToken.None);
+
+            if (res.Status == OperationStatus.Ok)
+            {
+                succeeded++;
+            }
+            else
+            {
+                failures.Add($"{entry.Name}：{res.Error ?? "移动失败"}");
+            }
+        }
+
+        if (succeeded > 0)
+        {
+            if (targetTab.IsConnected && string.Equals((targetWindow?.CurrentPath ?? targetTab.CurrentPath).TrimEnd('/'), sourceDir.TrimEnd('/'), StringComparison.Ordinal))
+            {
+                await LoadDirectoryForWindowAsync(targetTab, targetWindow, sourceDir, pushHistory: false, CancellationToken.None);
+            }
+
+            // 若同服务器有其他已打开的文件管理器窗口停留在源目录或目标目录，同步刷新
+            if (_windowsByWorkspace.TryGetValue(targetTab.WorkspaceId, out var wins))
+            {
+                foreach (var w in wins.Where(w => w.IsFileManager && !ReferenceEquals(w, targetWindow)))
+                {
+                    var wPath = w.CurrentPath.TrimEnd('/');
+                    if (string.Equals(wPath, sourceDir.TrimEnd('/'), StringComparison.Ordinal)
+                        || string.Equals(wPath, destinationDir.TrimEnd('/'), StringComparison.Ordinal))
+                    {
+                        await LoadDirectoryForWindowAsync(targetTab, w, w.CurrentPath, pushHistory: false, CancellationToken.None);
+                    }
+                }
+            }
+        }
+
+        var summary = failures.Count == 0
+            ? (succeeded == 1
+                ? $"已移动「{validEntries[0].Name}」到「{targetDirectory.Name}」"
+                : $"已移动 {succeeded} 个项目到「{targetDirectory.Name}」")
+            : $"移动完成（成功 {succeeded}，失败 {failures.Count}）：{string.Join("；", failures.Take(2))}";
+
+        if (targetWindow is not null)
+        {
+            targetWindow.FileManagerMessage = summary;
+        }
+        targetTab.FileManagerMessage = summary;
+
+        if (failures.Count > 0 && succeeded == 0)
+        {
+            ShowDialog("移动失败", string.Join("\n", failures));
+        }
+
+        return succeeded > 0;
+    }
+
+    /// <summary>
     /// 供文件管理器空白处右键菜单调用：新建文件夹或新建文件，创建成功后刷新并选中返回新条目以便直接重命名。
     /// </summary>
     public Func<bool, Task<RemoteFileEntry?>> CreateEntryHandler => CreateNewEntryAsync;
