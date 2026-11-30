@@ -325,10 +325,6 @@ public partial class FileManagerView : UserControl
             CancelAllThumbLoads();
             ScheduleThumbnailScan();
             RebuildDisplayFiles();
-            if (change.Property == ShowHiddenFilesProperty && ToggleHiddenBtn is not null)
-            {
-                ToggleHiddenBtn.Opacity = ShowHiddenFiles ? 1.0 : 0.45;
-            }
         }
         else if (change.Property == IsGridViewProperty)
         {

@@ -12,11 +12,11 @@ public sealed record DockGlassOptions
     /// </summary>
     public static DockGlassOptions Default { get; } = new();
 
-    /// <summary>高斯模糊半径（DIP，Liquid Glass 液态柔滑融合）。</summary>
-    public double BlurSigma { get; init; } = 14.0;
+    /// <summary>高斯模糊半径（DIP，保留柔滑液态质感与壁纸层次穿透感）。</summary>
+    public double BlurSigma { get; init; } = 7.5;
 
     /// <summary>背景采样饱和度倍率（>1 保留壁纸色彩层次）。</summary>
-    public double Saturation { get; init; } = 1.28;
+    public double Saturation { get; init; } = 1.25;
 
     /// <summary>深色玻璃色调基色（#141A20）。</summary>
     public SKColor DarkTintColor { get; init; } = new SKColor(0x14, 0x1A, 0x20);
@@ -24,11 +24,14 @@ public sealed record DockGlassOptions
     /// <summary>浅色玻璃色调基色（#FFFFFF）。</summary>
     public SKColor LightTintColor { get; init; } = new SKColor(0xFF, 0xFF, 0xFF);
 
-    /// <summary>玻璃色调覆盖不透明度（深色液态玻璃默认 0.20）。</summary>
-    public double TintOpacity { get; init; } = 0.20;
+    /// <summary>玻璃色调覆盖不透明度（低透明清透玻璃，默认 0.08）。</summary>
+    public double TintOpacity { get; init; } = 0.08;
 
     /// <summary>浅色模式下的色调覆盖不透明度。</summary>
-    public double LightTintOpacity { get; init; } = 0.16;
+    public double LightTintOpacity { get; init; } = 0.12;
+
+    /// <summary>背景采样层透明度（< 1.0 使 Dock 后方窗口与壁纸具备真实半透明穿透感）。</summary>
+    public double BackdropOpacity { get; init; } = 0.72;
 
     /// <summary>是否使用深色玻璃色调。</summary>
     public bool IsDarkMode { get; init; } = true;

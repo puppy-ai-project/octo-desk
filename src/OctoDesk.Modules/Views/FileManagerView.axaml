@@ -227,8 +227,23 @@
                   ToolTip.Tip="显示 / 隐藏隐藏文件（以 . 开头）"
                   Margin="0,0,4,0"
                   VerticalAlignment="Center">
-            <Viewbox Width="15" Height="15">
-              <Path Data="{DynamicResource IconEye}" Stroke="{DynamicResource AccentBrush}" StrokeThickness="1.8" StrokeLineCap="Round" StrokeJoin="Round" />
+            <Viewbox Width="14" Height="14" HorizontalAlignment="Center" VerticalAlignment="Center">
+              <Canvas Width="24" Height="24">
+                <Path x:Name="EyeVisibleIcon"
+                      Data="{DynamicResource IconEye}"
+                      Stroke="{DynamicResource TextBrush}"
+                      StrokeThickness="1.8"
+                      StrokeLineCap="Round"
+                      StrokeJoin="Round"
+                      IsVisible="{Binding ShowHiddenFiles, RelativeSource={RelativeSource AncestorType=views:FileManagerView}}" />
+                <Path x:Name="EyeHiddenIcon"
+                      Data="{DynamicResource IconEyeOff}"
+                      Stroke="{DynamicResource MutedBrush}"
+                      StrokeThickness="1.8"
+                      StrokeLineCap="Round"
+                      StrokeJoin="Round"
+                      IsVisible="{Binding !ShowHiddenFiles, RelativeSource={RelativeSource AncestorType=views:FileManagerView}}" />
+              </Canvas>
             </Viewbox>
           </Button>
 
@@ -252,29 +267,28 @@
                   VerticalAlignment="Center">
             <Button.Flyout>
               <Flyout Placement="BottomEdgeAlignedRight" ShowMode="TransientWithDismissOnPointerMoveAway">
-                <Border Background="{DynamicResource ContextMenuBgBrush}"
-                        BorderBrush="{DynamicResource ContextMenuBorderBrush}"
-                        BorderThickness="1"
-                        CornerRadius="8"
-                        Padding="3"
-                        MinWidth="132">
+                <Border Classes="menu-surface" MinWidth="148">
                   <StackPanel Spacing="1">
                     <Button Classes="menu-item"
                             Click="OnNewWindowMenuItemClick">
                       <Grid ColumnDefinitions="Auto,*,Auto" VerticalAlignment="Center">
-                        <Viewbox Grid.Column="0" Width="13" Height="13" Margin="0,-0.5,7,0" VerticalAlignment="Center">
+                        <Viewbox Grid.Column="0" Width="13" Height="13" Margin="0,-0.5,8,0" VerticalAlignment="Center">
                           <Canvas Width="24" Height="24">
-                            <Path Data="{DynamicResource IconNewWindow}" Stroke="{DynamicResource AccentBrush}" StrokeThickness="1.9" StrokeLineCap="Round" StrokeJoin="Round" />
+                            <Path Data="{DynamicResource IconNewWindow}"
+                                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                  StrokeThickness="1.9"
+                                  StrokeLineCap="Round"
+                                  StrokeJoin="Round" />
                           </Canvas>
                         </Viewbox>
-                        <TextBlock Grid.Column="1" Text="新建窗口" FontSize="11.5" LineHeight="15" VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="1" Text="新建窗口" FontSize="12" LineHeight="16" VerticalAlignment="Center" />
                         <TextBlock Grid.Column="2"
                                    x:Name="NewWindowShortcutLabel"
                                    FontFamily="SF Mono, Menlo, Consolas, monospace"
-                                   FontSize="10"
-                                   LineHeight="15"
-                                   Foreground="{DynamicResource MutedBrush}"
-                                   Margin="12,0,0,0"
+                                   FontSize="10.5"
+                                   LineHeight="16"
+                                   Opacity="0.72"
+                                   Margin="14,0,0,0"
                                    VerticalAlignment="Center" />
                       </Grid>
                     </Button>

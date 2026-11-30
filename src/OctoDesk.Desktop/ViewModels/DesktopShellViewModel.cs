@@ -1649,6 +1649,7 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
         {
             ActiveWindows = windows;
             OnPropertyChanged(nameof(ActiveWindows));
+            NotifyDockRunningStates();
             OnPropertyChanged(nameof(RunningApplicationWindows));
         }
 
@@ -3452,6 +3453,7 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
         if (target.ApplicationInstance != null) _ = target.ApplicationInstance.SetVisualSuspendedAsync(false, CancellationToken.None);
         target.IsFocused = true;
         target.ZIndex = ++_topZIndex;
+        NotifyDockRunningStates();
     }
 
     private void OpenOrFocusWindowForWorkspace(WorkspaceTabViewModel tab, string windowKey)
@@ -3470,6 +3472,7 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
         if (target.ApplicationInstance != null) _ = target.ApplicationInstance.SetVisualSuspendedAsync(false, CancellationToken.None);
         target.IsFocused = true;
         target.ZIndex = ++_topZIndex;
+        NotifyDockRunningStates();
     }
 
     private async Task LaunchHostTerminalForActiveWorkspaceAsync()
@@ -3544,6 +3547,7 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
                 nextTop.IsFocused = true;
             }
 
+            NotifyDockRunningStates();
             return;
         }
 
@@ -3551,6 +3555,23 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
         window.IsMinimized = false;
         window.IsMaximized = false;
         window.IsFocused = false;
+        NotifyDockRunningStates();
+    }
+
+    // ===== Dock 应用运行态指示灯（仅内置窗口点亮；调用外部应用如宿主机终端不点亮） =====
+    public bool IsFilesDockRunning => ActiveWindows.Any(w => w.IsOpen && w.IsFileManager);
+    public bool IsServicesDockRunning => ActiveWindows.Any(w => w.IsOpen && string.Equals(w.WindowKey, "services", StringComparison.Ordinal));
+    public bool IsMonitorDockRunning => ActiveWindows.Any(w => w.IsOpen && string.Equals(w.WindowKey, "monitor", StringComparison.Ordinal));
+    public bool IsEditTasksDockRunning => ActiveWindows.Any(w => w.IsOpen && string.Equals(w.WindowKey, "edit-tasks", StringComparison.Ordinal));
+    public bool IsPreferencesDockRunning => ActiveWindows.Any(w => w.IsOpen && string.Equals(w.WindowKey, "server-preferences", StringComparison.Ordinal));
+
+    private void NotifyDockRunningStates()
+    {
+        OnPropertyChanged(nameof(IsFilesDockRunning));
+        OnPropertyChanged(nameof(IsServicesDockRunning));
+        OnPropertyChanged(nameof(IsMonitorDockRunning));
+        OnPropertyChanged(nameof(IsEditTasksDockRunning));
+        OnPropertyChanged(nameof(IsPreferencesDockRunning));
     }
 
     public void MoveVirtualWindow(

@@ -11,12 +11,13 @@ public sealed class DockGlassRendererTests
     public void DockGlassOptions_Default_ShouldMatchUserTunedParameters()
     {
         var opt = DockGlassOptions.Default;
-        Assert.Equal(14.0, opt.BlurSigma);
-        Assert.Equal(0.20, opt.TintOpacity);
-        Assert.Equal(1.28, opt.Saturation);
+        Assert.Equal(7.5, opt.BlurSigma);
+        Assert.Equal(0.08, opt.TintOpacity);
+        Assert.Equal(1.25, opt.Saturation);
         Assert.Equal(24.0, opt.CornerRadius);
         Assert.Equal(0.56, opt.BorderOpacity);
         Assert.Equal(0.30, opt.HighlightOpacity);
+        Assert.Equal(0.72, opt.BackdropOpacity);
         Assert.True(opt.IsDarkMode);
     }
 

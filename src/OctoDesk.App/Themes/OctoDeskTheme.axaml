@@ -41,9 +41,15 @@
       <Color x:Key="DangerSoftColor">#1EDC2626</Color>
       <Color x:Key="DangerTextColor">#B42332</Color>
 
-      <Color x:Key="ContextMenuBgColor">#FFFFFF</Color>
-      <Color x:Key="ContextMenuBorderColor">#D8DFE8</Color>
-      <Color x:Key="ContextMenuSeparatorColor">#E5EAF0</Color>
+      <Color x:Key="ContextMenuBgColor">#E8F5F7FB</Color>
+      <Color x:Key="ContextMenuBorderColor">#BCC7D8</Color>
+      <Color x:Key="ContextMenuInnerRimColor">#B8FFFFFF</Color>
+      <Color x:Key="ContextMenuSeparatorColor">#20172334</Color>
+      <Color x:Key="MenuHoverBgColor">#2563EB</Color>
+      <Color x:Key="MenuHoverFgColor">#FFFFFF</Color>
+      <Color x:Key="ToolTipBgColor">#D8F4F7FC</Color>
+      <Color x:Key="ToolTipBorderColor">#B5C2D4</Color>
+      <Color x:Key="ToolTipInnerRimColor">#CCFFFFFF</Color>
       <Color x:Key="MetricMemoryColor">#7C3AED</Color>
 
       <!-- 桌面保持克制中性背景，避免大面积蓝色与过度渐变 -->
@@ -86,9 +92,15 @@
       <Color x:Key="DangerSoftColor">#26FF8995</Color>
       <Color x:Key="DangerTextColor">#FF8995</Color>
 
-      <Color x:Key="ContextMenuBgColor">#242A35</Color>
-      <Color x:Key="ContextMenuBorderColor">#414B5B</Color>
-      <Color x:Key="ContextMenuSeparatorColor">#343C49</Color>
+      <Color x:Key="ContextMenuBgColor">#E022262E</Color>
+      <Color x:Key="ContextMenuBorderColor">#46FFFFFF</Color>
+      <Color x:Key="ContextMenuInnerRimColor">#16FFFFFF</Color>
+      <Color x:Key="ContextMenuSeparatorColor">#29FFFFFF</Color>
+      <Color x:Key="MenuHoverBgColor">#2563EB</Color>
+      <Color x:Key="MenuHoverFgColor">#FFFFFF</Color>
+      <Color x:Key="ToolTipBgColor">#D81E232B</Color>
+      <Color x:Key="ToolTipBorderColor">#44FFFFFF</Color>
+      <Color x:Key="ToolTipInnerRimColor">#18FFFFFF</Color>
       <Color x:Key="MetricMemoryColor">#A78BFA</Color>
 
       <SolidColorBrush x:Key="DesktopWallpaperBrush" Color="#171B24" />
@@ -132,9 +144,13 @@
 
   <SolidColorBrush x:Key="ContextMenuBgBrush" Color="{DynamicResource ContextMenuBgColor}" />
   <SolidColorBrush x:Key="ContextMenuBorderBrush" Color="{DynamicResource ContextMenuBorderColor}" />
+  <SolidColorBrush x:Key="ContextMenuInnerRimBrush" Color="{DynamicResource ContextMenuInnerRimColor}" />
   <SolidColorBrush x:Key="ContextMenuSeparatorBrush" Color="{DynamicResource ContextMenuSeparatorColor}" />
-  <SolidColorBrush x:Key="MenuHoverBgBrush" Color="{DynamicResource SelectionColor}" />
-  <SolidColorBrush x:Key="MenuHoverFgBrush" Color="{DynamicResource SelectionTextColor}" />
+  <SolidColorBrush x:Key="MenuHoverBgBrush" Color="{DynamicResource MenuHoverBgColor}" />
+  <SolidColorBrush x:Key="MenuHoverFgBrush" Color="{DynamicResource MenuHoverFgColor}" />
+  <SolidColorBrush x:Key="ToolTipBgBrush" Color="{DynamicResource ToolTipBgColor}" />
+  <SolidColorBrush x:Key="ToolTipBorderBrush" Color="{DynamicResource ToolTipBorderColor}" />
+  <SolidColorBrush x:Key="ToolTipInnerRimBrush" Color="{DynamicResource ToolTipInnerRimColor}" />
   <SolidColorBrush x:Key="MetricMemoryBrush" Color="{DynamicResource MetricMemoryColor}" />
 
   <!-- macOS 终端固定深色视口（ANSI 调色板独立于应用品牌色） -->

@@ -1500,76 +1500,109 @@
                           FallbackDesktopColor="{DynamicResource DesktopColor}"
                           IsHitTestVisible="{Binding ActiveWorkspace.IsConnected, FallbackValue=False}"
                           ZIndex="30">
-          <StackPanel Orientation="Horizontal" Spacing="13" VerticalAlignment="Center" Margin="20,0">
-              <Button Classes="dock-item" Command="{Binding ToggleServerManagerCommand}"
-                      Background="{DynamicResource IconBgServerManager}"
-                      Tag="服务器管理">
-                <Viewbox Width="29" Height="29" HorizontalAlignment="Center" VerticalAlignment="Center">
-                  <Canvas Width="24" Height="24">
-                    <Border Canvas.Left="3.5" Canvas.Top="4" Width="17" Height="4.6" CornerRadius="1.8" Background="#F1F5F9" />
-                    <Border Canvas.Left="3.5" Canvas.Top="9.7" Width="17" Height="4.6" CornerRadius="1.8" Background="#CBD5E1" />
-                    <Border Canvas.Left="3.5" Canvas.Top="15.4" Width="17" Height="4.6" CornerRadius="1.8" Background="#94A3B8" />
-                    <Ellipse Canvas.Left="5.5" Canvas.Top="5.3" Width="2" Height="2" Fill="#22C55E" />
-                    <Ellipse Canvas.Left="5.5" Canvas.Top="11" Width="2" Height="2" Fill="#38BDF8" />
-                    <Ellipse Canvas.Left="5.5" Canvas.Top="16.7" Width="2" Height="2" Fill="#F59E0B" />
-                  </Canvas>
-                </Viewbox>
-              </Button>
+          <StackPanel Orientation="Horizontal" Spacing="13" VerticalAlignment="Center" Margin="20,4,20,0">
+              <Grid Height="62" VerticalAlignment="Center">
+                <Button Classes="dock-item" Command="{Binding ToggleServerManagerCommand}"
+                        Background="{DynamicResource IconBgServerManager}"
+                        VerticalAlignment="Top"
+                        Tag="服务器管理">
+                  <Viewbox Width="29" Height="29" HorizontalAlignment="Center" VerticalAlignment="Center">
+                    <Canvas Width="24" Height="24">
+                      <Border Canvas.Left="3.5" Canvas.Top="4" Width="17" Height="4.6" CornerRadius="1.8" Background="#F1F5F9" />
+                      <Border Canvas.Left="3.5" Canvas.Top="9.7" Width="17" Height="4.6" CornerRadius="1.8" Background="#CBD5E1" />
+                      <Border Canvas.Left="3.5" Canvas.Top="15.4" Width="17" Height="4.6" CornerRadius="1.8" Background="#94A3B8" />
+                      <Ellipse Canvas.Left="5.5" Canvas.Top="5.3" Width="2" Height="2" Fill="#22C55E" />
+                      <Ellipse Canvas.Left="5.5" Canvas.Top="11" Width="2" Height="2" Fill="#38BDF8" />
+                      <Ellipse Canvas.Left="5.5" Canvas.Top="16.7" Width="2" Height="2" Fill="#F59E0B" />
+                    </Canvas>
+                  </Viewbox>
+                </Button>
+                <Ellipse Width="4.5" Height="4.5" Fill="#F5FFFFFF"
+                         HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,2"
+                         IsHitTestVisible="False"
+                         IsVisible="{Binding IsServerManagerOpen}" />
+              </Grid>
 
-              <Border Width="1" Height="38" Background="#48FFFFFF" />
+              <Border Width="1" Height="38" Background="#48FFFFFF" VerticalAlignment="Center" Margin="0,0,0,6" />
 
-              <Button Classes="dock-item" Command="{Binding OpenOrFocusWindowCommand}" CommandParameter="files"
-                      Background="{DynamicResource FolderBlueBrush}"
-                      Tag="文件管理器">
-                <Viewbox Width="30" Height="30" HorizontalAlignment="Center" VerticalAlignment="Center">
-                  <Canvas Width="24" Height="24">
-                    <Path Data="M3,7.2 C3,5.8 4.1,4.8 5.5,4.8 L9.4,4.8 C10.1,4.8 10.8,5.1 11.3,5.6 L12.4,6.8 L18.5,6.8 C19.9,6.8 21,7.9 21,9.3 L21,17.2 C21,18.6 19.9,19.7 18.5,19.7 L5.5,19.7 C4.1,19.7 3,18.6 3,17.2 Z" Fill="#DDF2FF" />
-                    <Path Data="M3,9.8 C3,8.7 3.9,7.8 5,7.8 L19,7.8 C20.1,7.8 21,8.7 21,9.8 L21,17.4 C21,18.7 19.9,19.8 18.6,19.8 L5.4,19.8 C4.1,19.8 3,18.7 3,17.4 Z" Fill="#FFFFFF" />
-                  </Canvas>
-                </Viewbox>
-              </Button>
+              <Grid Height="62" VerticalAlignment="Center">
+                <Button Classes="dock-item" Command="{Binding OpenOrFocusWindowCommand}" CommandParameter="files"
+                        Background="{DynamicResource FolderBlueBrush}"
+                        VerticalAlignment="Top"
+                        Tag="文件管理器">
+                  <Viewbox Width="30" Height="30" HorizontalAlignment="Center" VerticalAlignment="Center">
+                    <Canvas Width="24" Height="24">
+                      <Path Data="M3,7.2 C3,5.8 4.1,4.8 5.5,4.8 L9.4,4.8 C10.1,4.8 10.8,5.1 11.3,5.6 L12.4,6.8 L18.5,6.8 C19.9,6.8 21,7.9 21,9.3 L21,17.2 C21,18.6 19.9,19.7 18.5,19.7 L5.5,19.7 C4.1,19.7 3,18.6 3,17.2 Z" Fill="#DDF2FF" />
+                      <Path Data="M3,9.8 C3,8.7 3.9,7.8 5,7.8 L19,7.8 C20.1,7.8 21,8.7 21,9.8 L21,17.4 C21,18.7 19.9,19.8 18.6,19.8 L5.4,19.8 C4.1,19.8 3,18.7 3,17.4 Z" Fill="#FFFFFF" />
+                    </Canvas>
+                  </Viewbox>
+                </Button>
+                <Ellipse Width="4.5" Height="4.5" Fill="#F5FFFFFF"
+                         HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,2"
+                         IsHitTestVisible="False"
+                         IsVisible="{Binding IsFilesDockRunning}" />
+              </Grid>
 
-              <Button Classes="dock-item" Command="{Binding OpenOrFocusWindowCommand}" CommandParameter="terminal"
-                      Background="{DynamicResource IconBgTerminal}"
-                      Tag="终端">
-                <Viewbox Width="30" Height="30" HorizontalAlignment="Center" VerticalAlignment="Center">
-                  <Canvas Width="24" Height="24">
-                    <Border Canvas.Left="2.5" Canvas.Top="4" Width="19" Height="16" CornerRadius="3.5" Background="#16000000" BorderBrush="#38FFFFFF" BorderThickness="1" />
-                    <Path Data="M6.5,15 L10.5,11.5 L6.5,8" Stroke="#4ADE80" StrokeThickness="2.2" StrokeLineCap="Round" StrokeJoin="Round" />
-                    <Path Data="M12.5,15.5 L17.5,15.5" Stroke="#93C5FD" StrokeThickness="2.2" StrokeLineCap="Round" />
-                  </Canvas>
-                </Viewbox>
-              </Button>
+              <!-- 终端调用外部宿主机应用，不点亮运行指示灯 -->
+              <Grid Height="62" VerticalAlignment="Center">
+                <Button Classes="dock-item" Command="{Binding OpenOrFocusWindowCommand}" CommandParameter="terminal"
+                        Background="{DynamicResource IconBgTerminal}"
+                        VerticalAlignment="Top"
+                        Tag="终端">
+                  <Viewbox Width="30" Height="30" HorizontalAlignment="Center" VerticalAlignment="Center">
+                    <Canvas Width="24" Height="24">
+                      <Border Canvas.Left="2.5" Canvas.Top="4" Width="19" Height="16" CornerRadius="3.5" Background="#16000000" BorderBrush="#38FFFFFF" BorderThickness="1" />
+                      <Path Data="M6.5,15 L10.5,11.5 L6.5,8" Stroke="#4ADE80" StrokeThickness="2.2" StrokeLineCap="Round" StrokeJoin="Round" />
+                      <Path Data="M12.5,15.5 L17.5,15.5" Stroke="#93C5FD" StrokeThickness="2.2" StrokeLineCap="Round" />
+                    </Canvas>
+                  </Viewbox>
+                </Button>
+              </Grid>
 
-              <Button Classes="dock-item" Command="{Binding OpenOrFocusWindowCommand}" CommandParameter="services"
-                      Background="{DynamicResource IconBgServices}"
-                      Tag="服务管理">
-                <Viewbox Width="30" Height="30" HorizontalAlignment="Center" VerticalAlignment="Center">
-                  <Canvas Width="24" Height="24">
-                    <Border Canvas.Left="3" Canvas.Top="4" Width="18" Height="6.8" CornerRadius="2.2" Background="#F0F9FF" />
-                    <Border Canvas.Left="3" Canvas.Top="13.2" Width="18" Height="6.8" CornerRadius="2.2" Background="#CBEAFE" />
-                    <Ellipse Canvas.Left="5.5" Canvas.Top="6.1" Width="2.6" Height="2.6" Fill="#10B981" />
-                    <Ellipse Canvas.Left="5.5" Canvas.Top="15.3" Width="2.6" Height="2.6" Fill="#0284C7" />
-                    <Border Canvas.Left="10.5" Canvas.Top="6.6" Width="7.5" Height="1.6" CornerRadius="0.8" Background="#7DD3FC" />
-                    <Border Canvas.Left="10.5" Canvas.Top="15.8" Width="7.5" Height="1.6" CornerRadius="0.8" Background="#38BDF8" />
-                  </Canvas>
-                </Viewbox>
-              </Button>
+              <Grid Height="62" VerticalAlignment="Center">
+                <Button Classes="dock-item" Command="{Binding OpenOrFocusWindowCommand}" CommandParameter="services"
+                        Background="{DynamicResource IconBgServices}"
+                        VerticalAlignment="Top"
+                        Tag="服务管理">
+                  <Viewbox Width="30" Height="30" HorizontalAlignment="Center" VerticalAlignment="Center">
+                    <Canvas Width="24" Height="24">
+                      <Border Canvas.Left="3" Canvas.Top="4" Width="18" Height="6.8" CornerRadius="2.2" Background="#F0F9FF" />
+                      <Border Canvas.Left="3" Canvas.Top="13.2" Width="18" Height="6.8" CornerRadius="2.2" Background="#CBEAFE" />
+                      <Ellipse Canvas.Left="5.5" Canvas.Top="6.1" Width="2.6" Height="2.6" Fill="#10B981" />
+                      <Ellipse Canvas.Left="5.5" Canvas.Top="15.3" Width="2.6" Height="2.6" Fill="#0284C7" />
+                      <Border Canvas.Left="10.5" Canvas.Top="6.6" Width="7.5" Height="1.6" CornerRadius="0.8" Background="#7DD3FC" />
+                      <Border Canvas.Left="10.5" Canvas.Top="15.8" Width="7.5" Height="1.6" CornerRadius="0.8" Background="#38BDF8" />
+                    </Canvas>
+                  </Viewbox>
+                </Button>
+                <Ellipse Width="4.5" Height="4.5" Fill="#F5FFFFFF"
+                         HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,2"
+                         IsHitTestVisible="False"
+                         IsVisible="{Binding IsServicesDockRunning}" />
+              </Grid>
 
-              <Button Classes="dock-item" Command="{Binding OpenOrFocusWindowCommand}" CommandParameter="monitor"
-                      Background="{DynamicResource IconBgMonitor}"
-                      Tag="活动监视器">
-                <Viewbox Width="30" Height="30" HorizontalAlignment="Center" VerticalAlignment="Center">
-                  <Canvas Width="24" Height="24">
-                    <Path Data="M3,14 L7,14 L9.8,6.5 L14.2,17.5 L17,11.5 L21,11.5 L21,20 L3,20 Z" Fill="#35FFFFFF" />
-                    <Path Data="M3,14 L7,14 L9.8,6.5 L14.2,17.5 L17,11.5 L21,11.5" Stroke="#FFFFFF" StrokeThickness="2.2" StrokeLineCap="Round" StrokeJoin="Round" />
-                  </Canvas>
-                </Viewbox>
-              </Button>
+              <Grid Height="62" VerticalAlignment="Center">
+                <Button Classes="dock-item" Command="{Binding OpenOrFocusWindowCommand}" CommandParameter="monitor"
+                        Background="{DynamicResource IconBgMonitor}"
+                        VerticalAlignment="Top"
+                        Tag="活动监视器">
+                  <Viewbox Width="30" Height="30" HorizontalAlignment="Center" VerticalAlignment="Center">
+                    <Canvas Width="24" Height="24">
+                      <Path Data="M3,14 L7,14 L9.8,6.5 L14.2,17.5 L17,11.5 L21,11.5 L21,20 L3,20 Z" Fill="#35FFFFFF" />
+                      <Path Data="M3,14 L7,14 L9.8,6.5 L14.2,17.5 L17,11.5 L21,11.5" Stroke="#FFFFFF" StrokeThickness="2.2" StrokeLineCap="Round" StrokeJoin="Round" />
+                    </Canvas>
+                  </Viewbox>
+                </Button>
+                <Ellipse Width="4.5" Height="4.5" Fill="#F5FFFFFF"
+                         HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,2"
+                         IsHitTestVisible="False"
+                         IsVisible="{Binding IsMonitorDockRunning}" />
+              </Grid>
 
-              <Grid>
+              <Grid Height="62" VerticalAlignment="Center">
                 <Button Classes="dock-item" Command="{Binding OpenOrFocusWindowCommand}" CommandParameter="edit-tasks"
                         Background="{DynamicResource IconBgEditTasks}"
+                        VerticalAlignment="Top"
                         Tag="文件编辑任务">
                   <Viewbox Width="30" Height="30" HorizontalAlignment="Center" VerticalAlignment="Center">
                     <Canvas Width="24" Height="24">
@@ -1588,31 +1621,49 @@
                              FontSize="10.5" FontWeight="Bold" Foreground="#FFFFFF"
                              HorizontalAlignment="Center" VerticalAlignment="Center" />
                 </Border>
+                <Ellipse Width="4.5" Height="4.5" Fill="#F5FFFFFF"
+                         HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,2"
+                         IsHitTestVisible="False"
+                         IsVisible="{Binding IsEditTasksDockRunning}" />
               </Grid>
 
-              <Border Width="1" Height="38" Background="#48FFFFFF" />
+              <Border Width="1" Height="38" Background="#48FFFFFF" VerticalAlignment="Center" Margin="0,0,0,6" />
 
-              <Button Classes="dock-item" Command="{Binding ToggleTaskCenterCommand}"
-                      Background="{DynamicResource IconBgTransfer}"
-                      Tag="全局传输任务中心">
-                <Viewbox Width="29" Height="29" HorizontalAlignment="Center" VerticalAlignment="Center">
-                  <Canvas Width="24" Height="24">
-                    <Path Data="M8,18.5 L8,5.5 M8,5.5 L4.5,9 M8,5.5 L11.5,9" Stroke="#FFFFFF" StrokeThickness="2.2" StrokeLineCap="Round" StrokeJoin="Round" />
-                    <Path Data="M16,5.5 L16,18.5 M16,18.5 L12.5,15 M16,18.5 L19.5,15" Stroke="#BAE6FD" StrokeThickness="2.2" StrokeLineCap="Round" StrokeJoin="Round" />
-                  </Canvas>
-                </Viewbox>
-              </Button>
+              <Grid Height="62" VerticalAlignment="Center">
+                <Button Classes="dock-item" Command="{Binding ToggleTaskCenterCommand}"
+                        Background="{DynamicResource IconBgTransfer}"
+                        VerticalAlignment="Top"
+                        Tag="全局传输任务中心">
+                  <Viewbox Width="29" Height="29" HorizontalAlignment="Center" VerticalAlignment="Center">
+                    <Canvas Width="24" Height="24">
+                      <Path Data="M8,18.5 L8,5.5 M8,5.5 L4.5,9 M8,5.5 L11.5,9" Stroke="#FFFFFF" StrokeThickness="2.2" StrokeLineCap="Round" StrokeJoin="Round" />
+                      <Path Data="M16,5.5 L16,18.5 M16,18.5 L12.5,15 M16,18.5 L19.5,15" Stroke="#BAE6FD" StrokeThickness="2.2" StrokeLineCap="Round" StrokeJoin="Round" />
+                    </Canvas>
+                  </Viewbox>
+                </Button>
+                <Ellipse Width="4.5" Height="4.5" Fill="#F5FFFFFF"
+                         HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,2"
+                         IsHitTestVisible="False"
+                         IsVisible="{Binding IsTaskCenterOpen}" />
+              </Grid>
 
-              <Button Classes="dock-item" Command="{Binding OpenOrFocusWindowCommand}" CommandParameter="server-preferences"
-                      Background="{DynamicResource IconBgPreferences}"
-                      Tag="偏好设置">
-                <Viewbox Width="29" Height="29" HorizontalAlignment="Center" VerticalAlignment="Center">
-                  <Canvas Width="24" Height="24">
-                    <Path Data="{DynamicResource IconSettings}" Stroke="#FFFFFF" StrokeThickness="1.9" StrokeLineCap="Round" StrokeJoin="Round" />
-                    <Ellipse Canvas.Left="9" Canvas.Top="9" Width="6" Height="6" Fill="#E2E8F0" />
-                  </Canvas>
-                </Viewbox>
-              </Button>
+              <Grid Height="62" VerticalAlignment="Center">
+                <Button Classes="dock-item" Command="{Binding OpenOrFocusWindowCommand}" CommandParameter="server-preferences"
+                        Background="{DynamicResource IconBgPreferences}"
+                        VerticalAlignment="Top"
+                        Tag="偏好设置">
+                  <Viewbox Width="29" Height="29" HorizontalAlignment="Center" VerticalAlignment="Center">
+                    <Canvas Width="24" Height="24">
+                      <Path Data="{DynamicResource IconSettings}" Stroke="#FFFFFF" StrokeThickness="1.9" StrokeLineCap="Round" StrokeJoin="Round" />
+                      <Ellipse Canvas.Left="9" Canvas.Top="9" Width="6" Height="6" Fill="#E2E8F0" />
+                    </Canvas>
+                  </Viewbox>
+                </Button>
+                <Ellipse Width="4.5" Height="4.5" Fill="#F5FFFFFF"
+                         HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,2"
+                         IsHitTestVisible="False"
+                         IsVisible="{Binding IsPreferencesDockRunning}" />
+              </Grid>
           </StackPanel>
         </dock:DockControl>
 

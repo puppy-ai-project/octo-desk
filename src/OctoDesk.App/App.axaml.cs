@@ -3,6 +3,7 @@ using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
 using Avalonia.Styling;
 using Microsoft.Extensions.DependencyInjection;
+using OctoDesk.App.Services;
 using OctoDesk.App.Views;
 using OctoDesk.Application.Services;
 using OctoDesk.Core.Abstractions;
@@ -39,6 +40,7 @@ public partial class App : Avalonia.Application
 
             _ = viewModel.InitializeApplicationsAsync();
             var mainWindow = new MainWindow(viewModel);
+            PlatformAppIconService.ApplyAppIcon(mainWindow);
             desktop.MainWindow = mainWindow;
             desktop.Exit += (_, _) =>
             {

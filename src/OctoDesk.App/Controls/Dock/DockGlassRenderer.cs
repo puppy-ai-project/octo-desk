@@ -112,10 +112,12 @@ public static class DockGlassRenderer
         {
             if (blurredBackdrop is not null)
             {
+                var backdropAlpha = (byte)Math.Round(Math.Clamp(options.BackdropOpacity, 0.1, 1.0) * 255);
                 using var blitPaint = new SKPaint
                 {
                     IsAntialias = true,
-                    FilterQuality = SKFilterQuality.High
+                    FilterQuality = SKFilterQuality.High,
+                    Color = new SKColor(255, 255, 255, backdropAlpha)
                 };
                 canvas.DrawImage(blurredBackdrop, dockPxRect, blitPaint);
             }
@@ -337,10 +339,10 @@ public static class DockGlassRenderer
         var highlightOpacity = Math.Clamp(options.HighlightOpacity, 0.0, 1.0);
         if (highlightOpacity <= 0.001) return;
 
-        // 4.1 玻璃体纵深折射渐变：顶部高光下方微暗（营造厚玻璃凸面感），底部微亮承托图标
-        var topDepthAlpha = (byte)Math.Round(highlightOpacity * 0.52 * 255);
-        var midClearAlpha = (byte)Math.Round(highlightOpacity * 0.08 * 255);
-        var bottomBounceAlpha = (byte)Math.Round(highlightOpacity * 0.42 * 255);
+        // 4.1 玻璃体纵深折射渐变：顶部高光下方极轻暗带（保留通透感），底部微亮承托图标与指示点
+        var topDepthAlpha = (byte)Math.Round(highlightOpacity * 0.24 * 255);
+        var midClearAlpha = (byte)Math.Round(highlightOpacity * 0.03 * 255);
+        var bottomBounceAlpha = (byte)Math.Round(highlightOpacity * 0.30 * 255);
 
         using (var bodyShader = SKShader.CreateLinearGradient(
             new SKPoint(dockRect.Left, dockRect.Top),

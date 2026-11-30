@@ -517,24 +517,31 @@
     <Setter Property="BorderThickness" Value="1.5" />
   </Style>
   <Style Selector="ComboBox /template/ Border#PopupBorder">
-    <Setter Property="Background" Value="{DynamicResource SurfaceBrush}" />
-    <Setter Property="BorderBrush" Value="{DynamicResource BorderBrushToken}" />
+    <Setter Property="Background" Value="{DynamicResource ContextMenuBgBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource ContextMenuBorderBrush}" />
     <Setter Property="BorderThickness" Value="1" />
-    <Setter Property="CornerRadius" Value="8" />
-    <Setter Property="Padding" Value="4" />
+    <Setter Property="CornerRadius" Value="11" />
+    <Setter Property="Padding" Value="5" />
+    <Setter Property="BoxShadow" Value="0 10 24 0 #2E000000, 0 2 6 0 #16000000" />
   </Style>
   <Style Selector="ComboBoxItem">
-    <Setter Property="CornerRadius" Value="5" />
-    <Setter Property="Padding" Value="9,6" />
-    <Setter Property="FontSize" Value="12.5" />
+    <Setter Property="CornerRadius" Value="7" />
+    <Setter Property="Padding" Value="10,6" />
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="Margin" Value="0,0.5" />
   </Style>
   <Style Selector="ComboBoxItem:pointerover /template/ ContentPresenter">
-    <Setter Property="Background" Value="{DynamicResource HoverBrush}" />
+    <Setter Property="Background" Value="{DynamicResource MenuHoverBgBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource MenuHoverFgBrush}" />
   </Style>
   <Style Selector="ComboBoxItem:selected /template/ ContentPresenter">
-    <Setter Property="Background" Value="{DynamicResource AccentSoftBrush}" />
-    <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
+    <Setter Property="Background" Value="{DynamicResource SelectionBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource SelectionTextBrush}" />
     <Setter Property="FontWeight" Value="SemiBold" />
+  </Style>
+  <Style Selector="ComboBoxItem:selected:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource MenuHoverBgBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource MenuHoverFgBrush}" />
   </Style>
 
   <!-- ==================== 4. 统一 CheckBox 样式（完全自定义 macOS 精致 15px 模板） ==================== -->
@@ -626,26 +633,47 @@
     <Setter Property="Background" Value="{DynamicResource SelectionBrush}" />
   </Style>
 
-  <!-- ==================== 6. 紧凑柔和 macOS 风格右键菜单 & 下拉浮层（无外框阴影、双主题协调） ==================== -->
+  <!-- ==================== 6. macOS 原生风格半透明毛玻璃右键菜单 & 展开浮层（双主题协调） ==================== -->
+  <Style Selector="Border.menu-surface">
+    <Setter Property="Background" Value="{DynamicResource ContextMenuBgBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource ContextMenuBorderBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="11" />
+    <Setter Property="Padding" Value="5" />
+    <Setter Property="Margin" Value="12,8,12,16" />
+    <Setter Property="BoxShadow" Value="0 10 26 0 #30000000, 0 2 6 0 #18000000" />
+  </Style>
+
   <Style Selector="ContextMenu">
     <Setter Property="Background" Value="{DynamicResource ContextMenuBgBrush}" />
     <Setter Property="BorderBrush" Value="{DynamicResource ContextMenuBorderBrush}" />
     <Setter Property="BorderThickness" Value="1" />
-    <Setter Property="CornerRadius" Value="8" />
-    <Setter Property="Padding" Value="3" />
-    <Setter Property="MinWidth" Value="124" />
+    <Setter Property="CornerRadius" Value="11" />
+    <Setter Property="Padding" Value="5" />
+    <Setter Property="MinWidth" Value="144" />
     <Setter Property="Template">
       <ControlTemplate>
-        <Border Background="{TemplateBinding Background}"
-                BorderBrush="{TemplateBinding BorderBrush}"
-                BorderThickness="{TemplateBinding BorderThickness}"
-                CornerRadius="{TemplateBinding CornerRadius}"
-                Padding="{TemplateBinding Padding}">
-          <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-            <ItemsPresenter Name="PART_ItemsPresenter"
-                            ItemsPanel="{TemplateBinding ItemsPanel}"
-                            KeyboardNavigation.TabNavigation="Continue" />
-          </ScrollViewer>
+        <!-- 外层留白给 BoxShadow 完整自然散开，彻底避免 Popup 窗口边界切出方角阴影 -->
+        <Border Background="Transparent" Padding="12,8,12,16">
+          <Border Background="{TemplateBinding Background}"
+                  BorderBrush="{TemplateBinding BorderBrush}"
+                  BorderThickness="{TemplateBinding BorderThickness}"
+                  CornerRadius="{TemplateBinding CornerRadius}"
+                  BoxShadow="0 10 26 0 #30000000, 0 2 6 0 #18000000">
+            <Grid>
+              <Border CornerRadius="10"
+                      BorderBrush="{DynamicResource ContextMenuInnerRimBrush}"
+                      BorderThickness="0.75"
+                      IsHitTestVisible="False" />
+              <Border Padding="{TemplateBinding Padding}">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                  <ItemsPresenter Name="PART_ItemsPresenter"
+                                  ItemsPanel="{TemplateBinding ItemsPanel}"
+                                  KeyboardNavigation.TabNavigation="Continue" />
+                </ScrollViewer>
+              </Border>
+            </Grid>
+          </Border>
         </Border>
       </ControlTemplate>
     </Setter>
@@ -654,12 +682,12 @@
   <Style Selector="ContextMenu MenuItem">
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
-    <Setter Property="FontSize" Value="11.5" />
+    <Setter Property="FontSize" Value="12" />
     <Setter Property="FontWeight" Value="Normal" />
-    <Setter Property="Padding" Value="8,4" />
+    <Setter Property="Padding" Value="10,5" />
     <Setter Property="Margin" Value="0,0.5" />
-    <Setter Property="CornerRadius" Value="5" />
-    <Setter Property="Cursor" Value="Hand" />
+    <Setter Property="CornerRadius" Value="7" />
+    <Setter Property="Cursor" Value="Arrow" />
     <Setter Property="Template">
       <ControlTemplate>
         <Border x:Name="MenuItemBg"
@@ -671,7 +699,7 @@
                               Grid.Column="0"
                               Content="{TemplateBinding Icon}"
                               IsVisible="{TemplateBinding Icon, Converter={x:Static ObjectConverters.IsNotNull}}"
-                              Margin="0,0,7,0"
+                              Margin="0,0,8,0"
                               Width="13"
                               Height="13"
                               VerticalAlignment="Center" />
@@ -687,39 +715,52 @@
                        Grid.Column="2"
                        Text="{TemplateBinding InputGesture, Converter={StaticResource KeyGestureConverter}}"
                        FontFamily="SF Mono, Menlo, Consolas, monospace"
-                       FontSize="10"
+                       FontSize="10.5"
                        Foreground="{DynamicResource MutedBrush}"
-                       Margin="12,0,0,0"
+                       Margin="16,0,0,0"
                        VerticalAlignment="Center"
                        IsVisible="{TemplateBinding InputGesture, Converter={x:Static ObjectConverters.IsNotNull}}" />
             <Viewbox x:Name="SubMenuChevron"
                      Grid.Column="3"
                      Width="10"
                      Height="10"
-                     Margin="8,0,0,0"
+                     Margin="10,0,0,0"
                      VerticalAlignment="Center"
                      IsVisible="False">
-              <Path Data="{DynamicResource IconChevronRight}"
-                    Stroke="{TemplateBinding Foreground}"
-                    StrokeThickness="2"
-                    StrokeLineCap="Round"
-                    StrokeJoin="Round" />
+              <Canvas Width="24" Height="24">
+                <Path Data="{DynamicResource IconChevronRight}"
+                      Stroke="{TemplateBinding Foreground}"
+                      StrokeThickness="2.2"
+                      StrokeLineCap="Round"
+                      StrokeJoin="Round" />
+              </Canvas>
             </Viewbox>
             <Popup x:Name="PART_Popup"
                    Placement="RightEdgeAlignedTop"
-                   HorizontalOffset="-2"
+                   HorizontalOffset="-10"
+                   VerticalOffset="-13"
                    IsLightDismissEnabled="False"
                    IsOpen="{TemplateBinding IsSubMenuOpen, Mode=TwoWay}">
-              <Border Background="{DynamicResource ContextMenuBgBrush}"
-                      BorderBrush="{DynamicResource ContextMenuBorderBrush}"
-                      BorderThickness="1"
-                      CornerRadius="8"
-                      Padding="3"
-                      MinWidth="124">
-                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                  <ItemsPresenter Name="PART_ItemsPresenter"
-                                  ItemsPanel="{TemplateBinding ItemsPanel}" />
-                </ScrollViewer>
+              <Border Background="Transparent" Padding="12,8,12,16">
+                <Border Background="{DynamicResource ContextMenuBgBrush}"
+                        BorderBrush="{DynamicResource ContextMenuBorderBrush}"
+                        BorderThickness="1"
+                        CornerRadius="11"
+                        MinWidth="144"
+                        BoxShadow="0 10 26 0 #30000000, 0 2 6 0 #18000000">
+                  <Grid>
+                    <Border CornerRadius="10"
+                            BorderBrush="{DynamicResource ContextMenuInnerRimBrush}"
+                            BorderThickness="0.75"
+                            IsHitTestVisible="False" />
+                    <Border Padding="5">
+                      <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                        <ItemsPresenter Name="PART_ItemsPresenter"
+                                        ItemsPanel="{TemplateBinding ItemsPanel}" />
+                      </ScrollViewer>
+                    </Border>
+                  </Grid>
+                </Border>
               </Border>
             </Popup>
           </Grid>
@@ -741,7 +782,7 @@
     <Setter Property="Foreground" Value="{DynamicResource MenuHoverFgBrush}" />
   </Style>
   <Style Selector="ContextMenu MenuItem:disabled">
-    <Setter Property="Opacity" Value="0.42" />
+    <Setter Property="Opacity" Value="0.40" />
     <Setter Property="Cursor" Value="Arrow" />
   </Style>
   <Style Selector="ContextMenu MenuItem:not(:empty) /template/ Viewbox#SubMenuChevron">
@@ -750,7 +791,7 @@
 
   <Style Selector="ContextMenu Separator">
     <Setter Property="Height" Value="1" />
-    <Setter Property="Margin" Value="6,2.5" />
+    <Setter Property="Margin" Value="10,4" />
     <Setter Property="Background" Value="{DynamicResource ContextMenuSeparatorBrush}" />
     <Setter Property="Template">
       <ControlTemplate>
@@ -766,15 +807,15 @@
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
     <Setter Property="BorderThickness" Value="0" />
-    <Setter Property="CornerRadius" Value="5" />
-    <Setter Property="Padding" Value="8,4" />
-    <Setter Property="Margin" Value="0" />
+    <Setter Property="CornerRadius" Value="7" />
+    <Setter Property="Padding" Value="10,5" />
+    <Setter Property="Margin" Value="0,0.5" />
     <Setter Property="MinHeight" Value="0" />
-    <Setter Property="FontSize" Value="11.5" />
+    <Setter Property="FontSize" Value="12" />
     <Setter Property="FontWeight" Value="Normal" />
     <Setter Property="HorizontalAlignment" Value="Stretch" />
     <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-    <Setter Property="Cursor" Value="Hand" />
+    <Setter Property="Cursor" Value="Arrow" />
     <Setter Property="RenderTransform" Value="none" />
     <Setter Property="Template">
       <ControlTemplate>
@@ -814,6 +855,46 @@
       <ControlTemplate>
         <ContentPresenter Content="{TemplateBinding Content}"
                           ContentTemplate="{TemplateBinding ContentTemplate}" />
+      </ControlTemplate>
+    </Setter>
+  </Style>
+
+  <!-- ==================== 7. 全局半透明玻璃 ToolTip 提示气泡（覆盖全应用所有 ToolTip.Tip） ==================== -->
+  <Style Selector="ToolTip">
+    <Setter Property="Background" Value="{DynamicResource ToolTipBgBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource ToolTipBorderBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+    <Setter Property="CornerRadius" Value="8" />
+    <Setter Property="Padding" Value="9,4.5" />
+    <Setter Property="FontSize" Value="11.5" />
+    <Setter Property="FontWeight" Value="Medium" />
+    <Setter Property="MaxWidth" Value="320" />
+    <Setter Property="Template">
+      <ControlTemplate>
+        <!-- 外层透明留白供柔和投影完整散开，杜绝 Popup 裁出方角 -->
+        <Border Background="Transparent" Padding="8,5,8,10">
+          <Border Background="{TemplateBinding Background}"
+                  BorderBrush="{TemplateBinding BorderBrush}"
+                  BorderThickness="{TemplateBinding BorderThickness}"
+                  CornerRadius="{TemplateBinding CornerRadius}"
+                  BoxShadow="0 6 16 0 #24000000, 0 1 3 0 #14000000">
+            <Grid>
+              <Border CornerRadius="7"
+                      BorderBrush="{DynamicResource ToolTipInnerRimBrush}"
+                      BorderThickness="0.75"
+                      IsHitTestVisible="False" />
+              <ContentPresenter Name="PART_ContentPresenter"
+                                Margin="{TemplateBinding Padding}"
+                                MaxWidth="{TemplateBinding MaxWidth}"
+                                Content="{TemplateBinding Content}"
+                                ContentTemplate="{TemplateBinding ContentTemplate}"
+                                TextElement.Foreground="{TemplateBinding Foreground}"
+                                TextElement.FontSize="{TemplateBinding FontSize}"
+                                TextElement.FontWeight="{TemplateBinding FontWeight}" />
+            </Grid>
+          </Border>
+        </Border>
       </ControlTemplate>
     </Setter>
   </Style>
