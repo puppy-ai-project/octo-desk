@@ -107,6 +107,20 @@ public sealed partial class WorkspaceTabViewModel : ObservableObject
     [ObservableProperty]
     private bool _showHiddenFiles = true;
 
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ConnectionStatusText))]
+    private bool _isAutoReconnecting;
+
+    /// <summary>
+    /// 标记是否为用户主动点击「断开」。仅在非用户主动断开时允许心跳触发 1 秒间隔自动重连。
+    /// </summary>
+    public bool IsUserDisconnected { get; set; }
+
+    /// <summary>
+    /// 运行期内存暂存凭据（绝不落盘、绝不记录日志），用于非用户断线时无感自动重连；主动断开时立即清空。
+    /// </summary>
+    internal string? RuntimeReconnectSecret { get; set; }
+
     public bool IsConnected => State == ConnectionState.Ready;
     public bool IsConnecting => State is ConnectionState.Connecting or ConnectionState.VerifyingHost or ConnectionState.Authenticating or ConnectionState.Probing;
     public bool IsDisconnected => !IsConnected;
@@ -114,15 +128,17 @@ public sealed partial class WorkspaceTabViewModel : ObservableObject
     public bool CanGoBack => _historyIndex > 0;
     public bool CanGoForward => _historyIndex >= 0 && _historyIndex < _pathHistory.Count - 1;
 
-    public string ConnectionStatusText => State switch
-    {
-        ConnectionState.Ready => $"已连接 · {LatencyMs ?? 0}ms",
-        ConnectionState.Connecting => "连接中…",
-        ConnectionState.VerifyingHost => "校验主机指纹…",
-        ConnectionState.Authenticating => "身份认证中…",
-        ConnectionState.Probing => "探测系统能力…",
-        _ => "未连接"
-    };
+    public string ConnectionStatusText => IsAutoReconnecting
+        ? "连接断开，正在重连…"
+        : State switch
+        {
+            ConnectionState.Ready => $"已连接 · {LatencyMs ?? 0}ms",
+            ConnectionState.Connecting => "连接中…",
+            ConnectionState.VerifyingHost => "校验主机指纹…",
+            ConnectionState.Authenticating => "身份认证中…",
+            ConnectionState.Probing => "探测系统能力…",
+            _ => "未连接"
+        };
 
     public void RecordPathVisit(string path, bool pushHistory = true)
     {

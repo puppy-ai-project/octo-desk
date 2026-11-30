@@ -164,6 +164,8 @@ public interface ISshSessionManager
         CancellationToken cancellationToken,
         string? preferredLocalName = null);
 
+    Task<bool> CheckSessionAliveAsync(Guid sessionId, CancellationToken cancellationToken);
+
     Task DisconnectAsync(Guid sessionId, CancellationToken cancellationToken);
 }
 

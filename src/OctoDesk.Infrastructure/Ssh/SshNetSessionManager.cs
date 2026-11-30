@@ -22,7 +22,7 @@ namespace OctoDesk.Infrastructure.Ssh;
 public sealed partial class SshNetSessionManager : ISshSessionManager, IDisposable
 {
     private static readonly TimeSpan DefaultConnectTimeout = TimeSpan.FromSeconds(15);
-    private static readonly TimeSpan DefaultKeepAlive = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan DefaultKeepAlive = TimeSpan.FromSeconds(10);
     private static readonly HashSet<string> AllowedServiceActions = ["start", "stop", "restart"];
     private static readonly JsonSerializerOptions SettingsJsonOptions = new()
     {
@@ -2617,6 +2617,51 @@ public sealed partial class SshNetSessionManager : ISshSessionManager, IDisposab
         }
 
         return (dirs, files);
+    }
+
+    public async Task<bool> CheckSessionAliveAsync(Guid sessionId, CancellationToken cancellationToken)
+    {
+        if (!_sessions.TryGetValue(sessionId, out var session))
+        {
+            return false;
+        }
+
+        try
+        {
+            var alive = await Task.Run(() =>
+            {
+                if (!session.SshClient.IsConnected || session.SftpClient?.IsConnected != true)
+                {
+                    return false;
+                }
+
+                // 主动发送轻量 SSH KeepAlive 探测链路真实存活（快速发现断网/服务端重启）
+#pragma warning disable CS0618
+                session.SshClient.SendKeepAlive();
+#pragma warning restore CS0618
+                return session.SshClient.IsConnected && session.SftpClient?.IsConnected == true;
+            }, cancellationToken).ConfigureAwait(false);
+
+            if (!alive && _sessions.TryRemove(sessionId, out var dead))
+            {
+                dead.Dispose();
+            }
+
+            return alive;
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch
+        {
+            if (_sessions.TryRemove(sessionId, out var dead))
+            {
+                dead.Dispose();
+            }
+
+            return false;
+        }
     }
 
     public Task DisconnectAsync(Guid sessionId, CancellationToken cancellationToken)

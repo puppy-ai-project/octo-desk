@@ -28,6 +28,7 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
     private readonly ConcurrentDictionary<Guid, string> _sessionSecrets = new();
     private readonly Dictionary<Guid, ObservableCollection<VirtualWindowViewModel>> _windowsByWorkspace = [];
     private readonly ConcurrentDictionary<Guid, CancellationTokenSource> _uploadCtsMap = new();
+    private readonly ConcurrentDictionary<Guid, CancellationTokenSource> _heartbeatCtsMap = new();
     private readonly ConcurrentDictionary<string, CancellationTokenSource> _dirProbeCtsMap = new();
     private CancellationTokenSource? _testConnectionCts;
     private CancellationTokenSource? _metricsLoopCts;
@@ -1748,6 +1749,10 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
             return;
         }
 
+        ActiveWorkspace.IsUserDisconnected = true;
+        ActiveWorkspace.IsAutoReconnecting = false;
+        ActiveWorkspace.RuntimeReconnectSecret = null;
+        StopWorkspaceHeartbeat(ActiveWorkspace.WorkspaceId);
         StopMetricsPolling();
         if (ActiveWorkspace.SessionId != Guid.Empty)
         {
@@ -3767,6 +3772,14 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
                 cts.Dispose();
             }
         }
+        foreach (var kv in _heartbeatCtsMap)
+        {
+            if (_heartbeatCtsMap.TryRemove(kv.Key, out var cts))
+            {
+                try { cts.Cancel(); } catch { }
+                cts.Dispose();
+            }
+        }
     }
 
     private async Task ConnectWorkspaceInternalAsync(
@@ -3775,6 +3788,13 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
         bool trustHostKey,
         CancellationToken cancellationToken)
     {
+        tab.IsUserDisconnected = false;
+        tab.IsAutoReconnecting = false;
+        if (!string.IsNullOrEmpty(runtimeSecret))
+        {
+            tab.RuntimeReconnectSecret = runtimeSecret;
+        }
+
         tab.State = ConnectionState.Connecting;
         var result = await _sshSessionManager.ConnectHostAsync(tab.Host, runtimeSecret, trustHostKey, cancellationToken);
 
@@ -3790,6 +3810,7 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
             }
 
             tab.State = ConnectionState.Ready;
+            tab.IsAutoReconnecting = false;
 
             await Task.WhenAll(
                 LoadRemoteSettingsInternalAsync(tab, cancellationToken),
@@ -3798,6 +3819,7 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
                 LoadServicesInternalAsync(tab, cancellationToken));
 
             RestartMetricsPollingIfConnected(tab);
+            StartWorkspaceHeartbeat(tab);
             await _externalEditorService.NotifyWorkspaceReconnectedAsync(tab.Host.HostId, tab.SessionId);
             RefreshActiveWorkspaceEditSessions();
             if (_externalEditorService.HasSessionsForServer(tab.Host.HostId))
@@ -4137,6 +4159,135 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
         if (result.Status == OperationStatus.Ok && result.Data is not null)
         {
             tab.ApplyMetrics(result.Data);
+        }
+    }
+
+    /// <summary>
+    /// 心跳检测与断线自动重连间隔（默认心跳 2 秒、非用户断开后重连间隔 1 秒）。
+    /// </summary>
+    public TimeSpan HeartbeatInterval { get; set; } = TimeSpan.FromSeconds(2);
+    public TimeSpan AutoReconnectInterval { get; set; } = TimeSpan.FromSeconds(1);
+
+    private void StartWorkspaceHeartbeat(WorkspaceTabViewModel tab)
+    {
+        StopWorkspaceHeartbeat(tab.WorkspaceId);
+        if (tab.IsUserDisconnected) return;
+
+        var cts = new CancellationTokenSource();
+        _heartbeatCtsMap[tab.WorkspaceId] = cts;
+        _ = RunWorkspaceHeartbeatAndReconnectLoopAsync(tab, cts.Token);
+    }
+
+    private void StopWorkspaceHeartbeat(Guid workspaceId)
+    {
+        if (_heartbeatCtsMap.TryRemove(workspaceId, out var cts))
+        {
+            try { cts.Cancel(); } catch { }
+            cts.Dispose();
+        }
+    }
+
+    private async Task RunWorkspaceHeartbeatAndReconnectLoopAsync(WorkspaceTabViewModel tab, CancellationToken token)
+    {
+        try
+        {
+            while (!token.IsCancellationRequested && !tab.IsUserDisconnected)
+            {
+                var needsReconnect = !tab.IsConnected || tab.SessionId == Guid.Empty;
+                if (!needsReconnect)
+                {
+                    await Task.Delay(HeartbeatInterval, token).ConfigureAwait(false);
+                    if (token.IsCancellationRequested || tab.IsUserDisconnected) break;
+
+                    var alive = await _sshSessionManager.CheckSessionAliveAsync(tab.SessionId, token).ConfigureAwait(false);
+                    if (alive)
+                    {
+                        continue;
+                    }
+
+                    needsReconnect = true;
+                    // 非用户主动断开：立即切入自动重连状态并每 1 秒重试
+                    PostToUi(() =>
+                    {
+                        if (tab.IsUserDisconnected) return;
+                        tab.SessionId = Guid.Empty;
+                        tab.State = ConnectionState.Connecting;
+                        tab.IsAutoReconnecting = true;
+                        tab.LatencyMs = null;
+                    });
+
+                    _externalEditorService.NotifyWorkspaceDisconnected(tab.Host.HostId);
+                }
+
+                // 1 秒间隔自动重连循环（直到恢复连接或用户主动点击断开）
+                while (!token.IsCancellationRequested && !tab.IsUserDisconnected && needsReconnect)
+                {
+                    var reconnectResult = await _sshSessionManager.ConnectHostAsync(
+                        tab.Host,
+                        tab.RuntimeReconnectSecret,
+                        trustPresentedHostKey: false,
+                        token).ConfigureAwait(false);
+
+                    if (token.IsCancellationRequested || tab.IsUserDisconnected) break;
+
+                    if (reconnectResult.Status == OperationStatus.Ok && reconnectResult.Data is { Connected: true } data)
+                    {
+                        needsReconnect = false;
+                        PostToUi(() =>
+                        {
+                            if (tab.IsUserDisconnected) return;
+                            tab.SessionId = data.SessionId;
+                            tab.Generation = data.Generation;
+                            tab.LatencyMs = data.LatencyMs;
+                            tab.HomeDirectory = data.HomeDirectory ?? tab.HomeDirectory;
+                            if (!string.IsNullOrWhiteSpace(data.OsPrettyName))
+                            {
+                                tab.OsSummary = data.OsPrettyName;
+                            }
+
+                            tab.IsAutoReconnecting = false;
+                            tab.State = ConnectionState.Ready;
+                            if (ActiveWorkspace?.WorkspaceId == tab.WorkspaceId)
+                            {
+                                RestartMetricsPollingIfConnected(tab);
+                            }
+                        });
+
+                        var refreshDir = GetActiveFileManagerWindow(tab)?.CurrentPath ?? tab.CurrentPath;
+                        await Task.WhenAll(
+                            LoadDirectoryInternalAsync(tab, refreshDir, pushHistory: false, token),
+                            SampleMetricsOnceAsync(tab, token),
+                            LoadServicesInternalAsync(tab, token)).ConfigureAwait(false);
+                        await _externalEditorService.NotifyWorkspaceReconnectedAsync(tab.Host.HostId, data.SessionId).ConfigureAwait(false);
+                        break;
+                    }
+
+                    if (reconnectResult.Data is { HostKeyMismatch: true } mismatch)
+                    {
+                        // 安全告警：主机指纹发生变化，立即中止自动重连并提示用户核验
+                        PostToUi(() =>
+                        {
+                            tab.IsAutoReconnecting = false;
+                            tab.State = ConnectionState.Disconnected;
+                            ShowDialog(
+                                "主机指纹变化 — 已阻断自动重连",
+                                $"服务器 {tab.Name}（{tab.AddressDisplay}）的远端主机密钥发生变化，已停止自动重连。\n\n" +
+                                $"本地已信任指纹：{mismatch.ExpectedFingerprintSha256}\n" +
+                                $"远端当前指纹：{mismatch.HostKeySha256Fingerprint}");
+                        });
+                        return;
+                    }
+
+                    await Task.Delay(AutoReconnectInterval, token).ConfigureAwait(false);
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch
+        {
+            // 心跳后台异常不得崩溃进程
         }
     }
 

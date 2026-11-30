@@ -15,6 +15,13 @@ public sealed partial class DesktopShellTests
     {
         public bool IsRealBackendAvailable => true;
         public byte[] FileContents { get; set; } = Convert.FromBase64String("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7");
+        public bool IsSessionAlive { get; set; } = true;
+        public bool AllowTrustedReconnect { get; set; }
+        public int ConnectCallCount { get; private set; }
+        public int FailNextReconnectCount { get; set; }
+
+        public Task<bool> CheckSessionAliveAsync(Guid sessionId, CancellationToken cancellationToken)
+            => Task.FromResult(IsSessionAlive);
 
         public Task<(long, DateTime)> StatRegularFileAsync(Guid sessionId, string path, CancellationToken ct)
             => Task.FromResult(((long)FileContents.Length, DateTime.UnixEpoch));
@@ -29,7 +36,8 @@ public sealed partial class DesktopShellTests
             bool trustPresentedHostKey,
             CancellationToken cancellationToken)
         {
-            if (!trustPresentedHostKey)
+            ConnectCallCount++;
+            if (!trustPresentedHostKey && !AllowTrustedReconnect)
             {
                 return Task.FromResult(new OperationResult<SessionConnectResult>(
                     Guid.NewGuid(),
@@ -40,11 +48,24 @@ public sealed partial class DesktopShellTests
                     5));
             }
 
+            if (FailNextReconnectCount > 0)
+            {
+                FailNextReconnectCount--;
+                return Task.FromResult(new OperationResult<SessionConnectResult>(
+                    Guid.NewGuid(),
+                    OperationStatus.Failed,
+                    null,
+                    new SessionConnectResult(false, Guid.Empty, 0, null, null, null, null, false, false, null, null, null, "临时网络不可达"),
+                    "临时网络不可达",
+                    5));
+            }
+
+            IsSessionAlive = true;
             return Task.FromResult(new OperationResult<SessionConnectResult>(
                 Guid.NewGuid(),
                 OperationStatus.Ok,
                 0,
-                new SessionConnectResult(true, Guid.NewGuid(), 1, 12, "/home/ubuntu", "Ubuntu 24.04", "6.8.0", false, false, "ssh-ed25519", "SHA256:FirstSeenKey", null, null),
+                new SessionConnectResult(true, Guid.NewGuid(), ConnectCallCount, 12, "/home/ubuntu", "Ubuntu 24.04", "6.8.0", false, false, "ssh-ed25519", "SHA256:FirstSeenKey", null, null),
                 null,
                 12));
         }
@@ -1037,5 +1058,95 @@ public sealed partial class DesktopShellTests
         });
         Assert.Contains(ssh.RecordedMoves, m => m.EntryName == "notes.txt");
         Assert.Contains(ssh.RecordedMoves, m => m.EntryName == "logs");
+    }
+
+    [Fact]
+    public async Task HeartbeatAutoReconnect_ShouldReconnectAfterUnexpectedDisconnect()
+    {
+        var host = new HostProfile(
+            Guid.NewGuid(),
+            "自动重连测试主机",
+            "10.0.0.21",
+            22,
+            "ubuntu",
+            ServerEnvironment.Production,
+            "默认分组",
+            "Linux",
+            false);
+
+        var ssh = new StubSshSessionManager { AllowTrustedReconnect = true };
+        var hostService = new HostManagementService(new InMemoryHostRepository(host), new NoopCredentialStore());
+        using var vm = new DesktopShellViewModel(ssh, hostService);
+
+        // 验证默认自动重连间隔严格为 1 秒
+        Assert.Equal(TimeSpan.FromSeconds(1), vm.AutoReconnectInterval);
+
+        vm.HeartbeatInterval = TimeSpan.FromMilliseconds(30);
+        vm.AutoReconnectInterval = TimeSpan.FromMilliseconds(30);
+
+        await vm.LoadSavedHostsAsync();
+        vm.RuntimePasswordInput = "test-secret";
+        await vm.SubmitRuntimePasswordAsync(CancellationToken.None);
+
+        var tab = Assert.IsType<WorkspaceTabViewModel>(vm.ActiveWorkspace);
+        Assert.True(tab.IsConnected);
+        var originalSessionId = tab.SessionId;
+        var initialConnects = ssh.ConnectCallCount;
+
+        // 模拟意外断线且第一次重连失败，第二次重连成功
+        ssh.FailNextReconnectCount = 1;
+        ssh.IsSessionAlive = false;
+
+        var deadline = DateTime.UtcNow.AddSeconds(3);
+        while (DateTime.UtcNow < deadline && (tab.SessionId == originalSessionId || !tab.IsConnected))
+        {
+            await Task.Delay(25);
+        }
+
+        Assert.True(tab.IsConnected);
+        Assert.False(tab.IsAutoReconnecting);
+        Assert.NotEqual(originalSessionId, tab.SessionId);
+        Assert.True(ssh.ConnectCallCount >= initialConnects + 2);
+    }
+
+    [Fact]
+    public async Task HeartbeatAutoReconnect_ShouldNotReconnectWhenUserDisconnected()
+    {
+        var host = new HostProfile(
+            Guid.NewGuid(),
+            "主动断开测试主机",
+            "10.0.0.22",
+            22,
+            "ubuntu",
+            ServerEnvironment.Production,
+            "默认分组",
+            "Linux",
+            false);
+
+        var ssh = new StubSshSessionManager { AllowTrustedReconnect = true };
+        var hostService = new HostManagementService(new InMemoryHostRepository(host), new NoopCredentialStore());
+        using var vm = new DesktopShellViewModel(ssh, hostService)
+        {
+            HeartbeatInterval = TimeSpan.FromMilliseconds(25),
+            AutoReconnectInterval = TimeSpan.FromMilliseconds(25)
+        };
+
+        await vm.LoadSavedHostsAsync();
+        vm.RuntimePasswordInput = "test-secret";
+        await vm.SubmitRuntimePasswordAsync(CancellationToken.None);
+
+        var tab = Assert.IsType<WorkspaceTabViewModel>(vm.ActiveWorkspace);
+        Assert.True(tab.IsConnected);
+        var connectsBeforeDisconnect = ssh.ConnectCallCount;
+
+        // 用户主动点击断开后，即使底层会话不可用也不应触发自动重连
+        await vm.DisconnectActiveWorkspaceAsync(CancellationToken.None);
+        ssh.IsSessionAlive = false;
+        await Task.Delay(150);
+
+        Assert.True(tab.IsUserDisconnected);
+        Assert.False(tab.IsConnected);
+        Assert.False(tab.IsAutoReconnecting);
+        Assert.Equal(connectsBeforeDisconnect, ssh.ConnectCallCount);
     }
 }

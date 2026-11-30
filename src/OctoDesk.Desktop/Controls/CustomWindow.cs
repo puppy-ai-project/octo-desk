@@ -16,6 +16,9 @@ public class CustomWindow : Window
     private const double CornerResizeGripSize = 16;
 
     private WindowEdge? _activeMacResizeEdge;
+    private bool _isMacChromeDragging;
+    private PixelPoint _dragStartScreenPos;
+    private PixelPoint _dragStartWindowPos;
     private PixelPoint _resizeStartScreenPos;
     private PixelPoint _resizeStartWindowPos;
     private double _resizeStartWidth;
@@ -38,6 +41,7 @@ public class CustomWindow : Window
         AddHandler(PointerMovedEvent, OnWindowTunnelPointerMoved, RoutingStrategies.Tunnel);
         AddHandler(PointerPressedEvent, OnWindowTunnelPointerPressed, RoutingStrategies.Tunnel);
         AddHandler(PointerReleasedEvent, OnWindowTunnelPointerReleased, RoutingStrategies.Tunnel);
+        AddHandler(PointerCaptureLostEvent, OnWindowPointerCaptureLost, RoutingStrategies.Tunnel);
     }
 
     /// <summary>
@@ -61,6 +65,17 @@ public class CustomWindow : Window
             return;
         }
 
+        if (OperatingSystem.IsMacOS() && WindowState == WindowState.Normal)
+        {
+            // macOS 下绕过 performWindowDragWithEvent 的系统起始拖拽滞后，使用屏幕坐标 1px 零延迟跟手拖动
+            _isMacChromeDragging = true;
+            _dragStartScreenPos = this.PointToScreen(e.GetPosition(this));
+            _dragStartWindowPos = Position;
+            e.Pointer.Capture(this);
+            e.Handled = true;
+            return;
+        }
+
         BeginMoveDrag(e);
     }
 
@@ -78,6 +93,23 @@ public class CustomWindow : Window
         if (WindowState == WindowState.Maximized)
         {
             Cursor = Cursor.Default;
+            return;
+        }
+
+        if (_isMacChromeDragging)
+        {
+            if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
+            {
+                _isMacChromeDragging = false;
+                e.Pointer.Capture(null);
+                return;
+            }
+
+            var currentScreen = this.PointToScreen(e.GetPosition(this));
+            var dx = currentScreen.X - _dragStartScreenPos.X;
+            var dy = currentScreen.Y - _dragStartScreenPos.Y;
+            Position = new PixelPoint(_dragStartWindowPos.X + dx, _dragStartWindowPos.Y + dy);
+            e.Handled = true;
             return;
         }
 
@@ -132,12 +164,26 @@ public class CustomWindow : Window
 
     private void OnWindowTunnelPointerReleased(object? sender, PointerReleasedEventArgs e)
     {
+        if (_isMacChromeDragging)
+        {
+            _isMacChromeDragging = false;
+            e.Pointer.Capture(null);
+            e.Handled = true;
+            return;
+        }
+
         if (_activeMacResizeEdge.HasValue)
         {
             _activeMacResizeEdge = null;
             e.Pointer.Capture(null);
             e.Handled = true;
         }
+    }
+
+    private void OnWindowPointerCaptureLost(object? sender, PointerCaptureLostEventArgs e)
+    {
+        _isMacChromeDragging = false;
+        _activeMacResizeEdge = null;
     }
 
     private void ApplyMacResize(PointerEventArgs e)

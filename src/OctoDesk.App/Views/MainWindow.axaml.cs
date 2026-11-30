@@ -67,6 +67,9 @@ public partial class MainWindow : CustomWindow
         }
         if (WorkspaceHostGrid is not null)
         {
+            WorkspaceHostGrid.PointerMoved += OnWorkspaceHostPointerMoved;
+            WorkspaceHostGrid.PointerReleased += OnWorkspaceHostPointerReleased;
+            WorkspaceHostGrid.PointerCaptureLost += OnWorkspaceHostPointerCaptureLost;
             WorkspaceHostGrid.SizeChanged += (_, _) =>
             {
                 _viewModel.UpdateDesktopViewportSize(WorkspaceHostGrid.Bounds.Width, WorkspaceHostGrid.Bounds.Height);
@@ -480,7 +483,7 @@ public partial class MainWindow : CustomWindow
             _resizeStartTop = vm.Top;
             _resizeStartWidth = vm.Width;
             _resizeStartHeight = vm.Height;
-            e.Pointer.Capture(frame);
+            e.Pointer.Capture(WorkspaceHostGrid);
             e.Handled = true;
             return;
         }
@@ -499,7 +502,8 @@ public partial class MainWindow : CustomWindow
             _dragStartPointer = e.GetPosition(WorkspaceHostGrid);
             _dragStartLeft = vm.Left;
             _dragStartTop = vm.Top;
-            e.Pointer.Capture(frame);
+            // 将指针捕获固定在静止的 WorkspaceHostGrid 上，避免捕获移动中的窗口子控件导致起始帧滑移延迟
+            e.Pointer.Capture(WorkspaceHostGrid);
             e.Handled = true;
         }
     }
@@ -654,7 +658,8 @@ public partial class MainWindow : CustomWindow
         _dragStartPointer = e.GetPosition(WorkspaceHostGrid);
         _dragStartLeft = vm.Left;
         _dragStartTop = vm.Top;
-        e.Pointer.Capture(sender as IInputElement);
+        // 将指针捕获固定在静止的 WorkspaceHostGrid 上，实现 1px 零延迟即时跟手拖动
+        e.Pointer.Capture(WorkspaceHostGrid);
         e.Handled = true;
     }
 
@@ -684,6 +689,111 @@ public partial class MainWindow : CustomWindow
             _draggingWindow = null;
             e.Pointer.Capture(null);
         }
+    }
+
+    private void OnWorkspaceHostPointerMoved(object? sender, PointerEventArgs e)
+    {
+        if (_draggingWindow is not null)
+        {
+            if (!e.GetCurrentPoint(WorkspaceHostGrid).Properties.IsLeftButtonPressed)
+            {
+                _draggingWindow = null;
+                e.Pointer.Capture(null);
+                return;
+            }
+
+            var current = e.GetPosition(WorkspaceHostGrid);
+            var desiredLeft = _dragStartLeft + (current.X - _dragStartPointer.X);
+            var desiredTop = _dragStartTop + (current.Y - _dragStartPointer.Y);
+
+            _viewModel.MoveVirtualWindow(
+                _draggingWindow,
+                desiredLeft,
+                desiredTop,
+                WorkspaceHostGrid.Bounds.Width,
+                WorkspaceHostGrid.Bounds.Height);
+            e.Handled = true;
+            return;
+        }
+
+        if (_resizingWindow is not null && _resizingEdge.HasValue)
+        {
+            if (!e.GetCurrentPoint(WorkspaceHostGrid).Properties.IsLeftButtonPressed)
+            {
+                _resizingWindow = null;
+                _resizingEdge = null;
+                e.Pointer.Capture(null);
+                return;
+            }
+
+            var current = e.GetPosition(WorkspaceHostGrid);
+            var dx = current.X - _resizeStartPointer.X;
+            var dy = current.Y - _resizeStartPointer.Y;
+            var edge = _resizingEdge.Value;
+
+            var newLeft = _resizeStartLeft;
+            var newTop = _resizeStartTop;
+            var newWidth = _resizeStartWidth;
+            var newHeight = _resizeStartHeight;
+
+            if (edge is WindowEdge.East or WindowEdge.NorthEast or WindowEdge.SouthEast)
+            {
+                newWidth = Math.Max(VirtualWindowCoordinator.MinWindowWidth, _resizeStartWidth + dx);
+            }
+            else if (edge is WindowEdge.West or WindowEdge.NorthWest or WindowEdge.SouthWest)
+            {
+                var proposed = Math.Max(VirtualWindowCoordinator.MinWindowWidth, _resizeStartWidth - dx);
+                newLeft = _resizeStartLeft + (_resizeStartWidth - proposed);
+                newWidth = proposed;
+            }
+
+            if (edge is WindowEdge.South or WindowEdge.SouthWest or WindowEdge.SouthEast)
+            {
+                newHeight = Math.Max(VirtualWindowCoordinator.MinWindowHeight, _resizeStartHeight + dy);
+            }
+            else if (edge is WindowEdge.North or WindowEdge.NorthWest or WindowEdge.NorthEast)
+            {
+                var proposed = Math.Max(VirtualWindowCoordinator.MinWindowHeight, _resizeStartHeight - dy);
+                newTop = _resizeStartTop + (_resizeStartHeight - proposed);
+                newHeight = proposed;
+            }
+
+            _viewModel.ResizeVirtualWindow(
+                _resizingWindow,
+                newLeft,
+                newTop,
+                newWidth,
+                newHeight,
+                WorkspaceHostGrid.Bounds.Width,
+                WorkspaceHostGrid.Bounds.Height);
+            e.Handled = true;
+        }
+    }
+
+    private void OnWorkspaceHostPointerReleased(object? sender, PointerReleasedEventArgs e)
+    {
+        if (_resizingWindow is not null)
+        {
+            _resizingWindow = null;
+            _resizingEdge = null;
+            e.Pointer.Capture(null);
+            e.Handled = true;
+            return;
+        }
+
+        if (_draggingWindow is not null)
+        {
+            _draggingWindow = null;
+            e.Pointer.Capture(null);
+            e.Handled = true;
+        }
+    }
+
+    private void OnWorkspaceHostPointerCaptureLost(object? sender, PointerCaptureLostEventArgs e)
+    {
+        _draggingWindow = null;
+        _resizingWindow = null;
+        _resizingEdge = null;
     }
 
     private static WindowEdge? HitTestVirtualEdge(Point point, double width, double height)

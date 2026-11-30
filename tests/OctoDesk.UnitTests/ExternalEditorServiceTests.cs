@@ -571,5 +571,6 @@ public sealed class ExternalEditorServiceTests
         public Task<OperationResult<int>> UploadLocalPathAsync(Guid sessionId, Guid taskId, string localPath, string remoteDestinationDirectory, IProgress<UploadProgressReport>? progress, CancellationToken cancellationToken) => throw new NotImplementedException();
         public Task<OperationResult<int>> DownloadRemotePathAsync(Guid sessionId, Guid taskId, string remoteSourcePath, bool isDirectory, string localDestinationDirectory, IProgress<UploadProgressReport>? progress, CancellationToken cancellationToken, string? preferredLocalName = null) => throw new NotImplementedException();
         public Task DisconnectAsync(Guid sessionId, CancellationToken cancellationToken) => Task.CompletedTask;
+        public Task<bool> CheckSessionAliveAsync(Guid sessionId, CancellationToken cancellationToken) => Task.FromResult(true);
     }
 }
