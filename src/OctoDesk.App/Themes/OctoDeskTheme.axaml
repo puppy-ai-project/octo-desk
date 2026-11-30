@@ -15,6 +15,7 @@
       <Color x:Key="SelectionColor">#EDF4FF</Color>
       <Color x:Key="SelectionTextColor">#1D4ED8</Color>
       <Color x:Key="AccentSoftColor">#EDF4FF</Color>
+      <Color x:Key="InlineRenameSelectionColor">#B7D2FE</Color>
       <Color x:Key="SidebarActiveBgColor">#D8E7FF</Color>
       <Color x:Key="SidebarActiveBorderColor">#B7D2FE</Color>
 
@@ -66,6 +67,7 @@
       <Color x:Key="SelectionColor">#203755</Color>
       <Color x:Key="SelectionTextColor">#83B0FF</Color>
       <Color x:Key="AccentSoftColor">#203755</Color>
+      <Color x:Key="InlineRenameSelectionColor">#3B5F92</Color>
       <Color x:Key="SidebarActiveBgColor">#243C5E</Color>
       <Color x:Key="SidebarActiveBorderColor">#3B5F92</Color>
 
@@ -116,6 +118,7 @@
   <SolidColorBrush x:Key="SelectionBrush" Color="{DynamicResource SelectionColor}" />
   <SolidColorBrush x:Key="SelectionTextBrush" Color="{DynamicResource SelectionTextColor}" />
   <SolidColorBrush x:Key="AccentSoftBrush" Color="{DynamicResource AccentSoftColor}" />
+  <SolidColorBrush x:Key="InlineRenameSelectionBrush" Color="{DynamicResource InlineRenameSelectionColor}" />
   <SolidColorBrush x:Key="SidebarActiveBgBrush" Color="{DynamicResource SidebarActiveBgColor}" />
   <SolidColorBrush x:Key="SidebarActiveBorderBrush" Color="{DynamicResource SidebarActiveBorderColor}" />
 

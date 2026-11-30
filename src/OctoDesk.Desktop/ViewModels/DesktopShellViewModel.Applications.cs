@@ -163,6 +163,19 @@ public sealed partial class DesktopShellViewModel
             .Select(e => directory.TrimEnd('/') + "/" + e.Name).ToArray();
         try
         {
+            if (path is not null && intent == "open")
+            {
+                var entry = (source?.Files ?? tab.Files).FirstOrDefault(file =>
+                    string.Equals(file.Name, Path.GetFileName(path), StringComparison.Ordinal));
+                if (entry is not null && entry.FileKind is not (RemoteFileKind.Code or RemoteFileKind.Config or RemoteFileKind.Text))
+                {
+                    if (_applications.Handles(path))
+                        await LaunchAssociatedApplicationAsync(tab, source, path, paths, session, generation);
+                    else if (source is not null)
+                        source.FileManagerMessage = "此文件类型没有关联的应用。";
+                    return;
+                }
+            }
             await _applications.InitializeAsync();
             var app = intent != "open" || path != null && !_applications.Handles(path) ? _editor : _applications;
             if (app != null) await app.InitializeAsync();
@@ -195,6 +208,31 @@ public sealed partial class DesktopShellViewModel
             OnPropertyChanged(nameof(RunningApplicationWindows));
         }
         catch (Exception ex) { ShowDialog("无法启动应用", ex.Message); }
+    }
+
+    private async Task LaunchAssociatedApplicationAsync(WorkspaceTabViewModel tab, VirtualWindowViewModel? source,
+        string path, string[] paths, Guid session, long generation)
+    {
+        if (!tab.IsConnected || tab.SessionId != session || tab.Generation != generation) return;
+        var id = Guid.NewGuid();
+        var windows = _windowsByWorkspace[tab.WorkspaceId];
+        const string categoryKey = "app:图片查看器";
+        var (left, top) = ComputeNewWindowPosition(windows, categoryKey, 760, 490);
+        var window = new VirtualWindowViewModel(new VirtualWindowModel(id.ToString("N"), VirtualWindowKind.Application,
+            Path.GetFileName(path), tab.Name, left, top, 760, 490, ++_topZIndex, true, false, false, true))
+        { CategoryKey = categoryKey };
+        var panel = new Grid();
+        var context = new InstanceContext(this, tab, session, generation, window, panel, paths, _applications!.AllowsWriting);
+        var instance = await _applications.CreateAsync(new(tab.Host.HostId, tab.WorkspaceId, session, id, path, paths),
+            context, CancellationToken.None);
+        window.RestoreApplicationCommand = new RelayCommand(() => OpenOrFocusWindow(window.WindowKey));
+        window.ApplicationInstance = instance;
+        window.ApplicationTitleBarContent = instance.CreateTitleBarContent();
+        window.ApplicationView = panel;
+        panel.Children.Insert(0, instance.CreateView());
+        foreach (var other in windows) other.IsFocused = false;
+        windows.Add(window);
+        OnPropertyChanged(nameof(RunningApplicationWindows));
     }
 
     public async Task<bool> CanCloseApplicationsAsync()

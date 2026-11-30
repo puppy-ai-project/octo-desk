@@ -806,7 +806,8 @@ public partial class FileManagerView : UserControl
                 var selectedCount = _selectedEntries.Count;
                 var isMultiSelect = selectedCount > 1;
 
-                if (TextToolsMenuItem != null) TextToolsMenuItem.IsVisible = !isMultiSelect && !entry.IsDirectory;
+                if (TextToolsMenuItem != null)
+                    TextToolsMenuItem.IsVisible = !isMultiSelect && !entry.IsDirectory && IsTextToolSupported(entry);
                 if (ExternalEditorNameText is not null)
                 {
                     var shortName = string.IsNullOrWhiteSpace(ExternalEditorShortName) ? "系统默认" : ExternalEditorShortName;
@@ -880,6 +881,9 @@ public partial class FileManagerView : UserControl
             }
         }
     }
+
+    private static bool IsTextToolSupported(RemoteFileEntry entry) => entry.FileKind is
+        RemoteFileKind.Code or RemoteFileKind.Config or RemoteFileKind.Text;
 
     private void OnCopySelectedContextClick(object? sender, RoutedEventArgs e)
     {

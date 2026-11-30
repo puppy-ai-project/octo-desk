@@ -491,13 +491,15 @@
   <!-- 文件/目录原地内联重命名无边框输入框（正常/悬停/聚焦均无边框） -->
   <Style Selector="TextBox.inline-rename">
     <Setter Property="Background" Value="{DynamicResource SurfaceBrush}" />
+    <Setter Property="SelectionBrush" Value="{DynamicResource InlineRenameSelectionBrush}" />
+    <Setter Property="SelectionForegroundBrush" Value="{DynamicResource TextBrush}" />
     <Setter Property="BorderBrush" Value="Transparent" />
     <Setter Property="BorderThickness" Value="0" />
     <Setter Property="CornerRadius" Value="4" />
     <Setter Property="Padding" Value="4,1" />
     <Setter Property="MinHeight" Value="22" />
-    <Setter Property="Height" Value="22" />
-    <Setter Property="VerticalContentAlignment" Value="Center" />
+    <Setter Property="MaxHeight" Value="88" />
+    <Setter Property="VerticalContentAlignment" Value="Top" />
   </Style>
   <Style Selector="TextBox.inline-rename:pointerover /template/ Border#PART_BorderElement">
     <Setter Property="Background" Value="{DynamicResource SurfaceBrush}" />
