@@ -1193,7 +1193,10 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
                 ExternalEditorMaxSizeMb,
                 DownloadDirectoryPath,
                 GlobalWallpaperMode,
-                GlobalWallpaperCustomPath),
+                GlobalWallpaperCustomPath,
+                IsWorkspaceStatusBarVisible,
+                MainWindowWidth,
+                MainWindowHeight),
             new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
     }
 
@@ -1232,6 +1235,9 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
                 ? HostWallpaperService.ModeHostDesktop
                 : doc.GlobalWallpaperMode.Trim();
             GlobalWallpaperCustomPath = doc.GlobalWallpaperCustomPath?.Trim() ?? string.Empty;
+            IsWorkspaceStatusBarVisible = doc.IsWorkspaceStatusBarVisible;
+            MainWindowWidth = doc.MainWindowWidth;
+            MainWindowHeight = doc.MainWindowHeight;
             if (notifyTheme)
             {
                 _ = RefreshGlobalWallpaperAsync();
@@ -1298,7 +1304,35 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
         int ExternalEditorMaxSizeMb = 50,
         string? DownloadDirectoryPath = "",
         string? GlobalWallpaperMode = HostWallpaperService.ModeHostDesktop,
-        string? GlobalWallpaperCustomPath = "");
+        string? GlobalWallpaperCustomPath = "",
+        bool IsWorkspaceStatusBarVisible = true,
+        double MainWindowWidth = 1440,
+        double MainWindowHeight = 900);
+
+    public double MainWindowWidth { get; private set; } = 1440;
+    public double MainWindowHeight { get; private set; } = 900;
+
+    public void SaveMainWindowSize(double width, double height)
+    {
+        if (!double.IsFinite(width) || !double.IsFinite(height) || width < 900 || height < 600) return;
+        MainWindowWidth = width;
+        MainWindowHeight = height;
+        SaveLocalPreferences();
+    }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(WorkspaceStatusBarToggleDescription))]
+    private bool _isWorkspaceStatusBarVisible = true;
+
+    public string WorkspaceStatusBarToggleDescription => IsWorkspaceStatusBarVisible ? "隐藏连接状态栏（当前显示）" : "显示连接状态栏（当前隐藏）";
+
+    partial void OnIsWorkspaceStatusBarVisibleChanged(bool value)
+    {
+        if (!_isLoadingPreferences) SaveLocalPreferences();
+    }
+
+    [RelayCommand]
+    private void ToggleWorkspaceStatusBar() => IsWorkspaceStatusBarVisible = !IsWorkspaceStatusBarVisible;
 
     // ===== 通用消息弹窗（DialogHost） =====
     [ObservableProperty]

@@ -44,6 +44,8 @@ public partial class MainWindow : CustomWindow
     private double _desktopIconDragStartTop;
     private bool _isDesktopIconDragging;
     private int _desktopIconTopZIndex = 1;
+    private readonly Avalonia.Threading.DispatcherTimer _windowSizeSaveTimer = new() { Interval = TimeSpan.FromMilliseconds(500) };
+    private Size _normalWindowSize;
 
     public MainWindow(DesktopShellViewModel viewModel)
     {
@@ -55,6 +57,25 @@ public partial class MainWindow : CustomWindow
         _viewModel.PickImageFileHandler = PickImageFileAsync;
         DataContext = viewModel;
         InitializeComponent();
+        var screen = Screens.Primary;
+        var maxWidth = screen is null ? 1440 : Math.Max(MinWidth, screen.WorkingArea.Width / screen.Scaling);
+        var maxHeight = screen is null ? 900 : Math.Max(MinHeight, screen.WorkingArea.Height / screen.Scaling);
+        Width = double.IsFinite(viewModel.MainWindowWidth) ? Math.Clamp(viewModel.MainWindowWidth, MinWidth, maxWidth) : Math.Min(1440, maxWidth);
+        Height = double.IsFinite(viewModel.MainWindowHeight) ? Math.Clamp(viewModel.MainWindowHeight, MinHeight, maxHeight) : Math.Min(900, maxHeight);
+        WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        _normalWindowSize = new Size(Width, Height);
+        _windowSizeSaveTimer.Tick += (_, _) =>
+        {
+            _windowSizeSaveTimer.Stop();
+            _viewModel.SaveMainWindowSize(_normalWindowSize.Width, _normalWindowSize.Height);
+        };
+        SizeChanged += (_, e) =>
+        {
+            if (WindowState != WindowState.Normal || e.NewSize.Width < MinWidth || e.NewSize.Height < MinHeight) return;
+            _normalWindowSize = e.NewSize;
+            _windowSizeSaveTimer.Stop();
+            _windowSizeSaveTimer.Start();
+        };
         _windowTransitionAnimator = new VirtualWindowTransitionAnimator(VirtualWindowsHost, WorkspaceDockControl);
         _windowTransitionAnimator.BindWindows(_viewModel.ActiveWindows);
         AddHandler(PointerPressedEvent, OnWindowTunnelPointerPressed, RoutingStrategies.Tunnel, handledEventsToo: true);
@@ -81,6 +102,8 @@ public partial class MainWindow : CustomWindow
         Opened += OnMainWindowOpened;
         Closed += (_, _) =>
         {
+            _windowSizeSaveTimer.Stop();
+            _viewModel.SaveMainWindowSize(_normalWindowSize.Width, _normalWindowSize.Height);
             _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
             _viewModel.DesktopIconLayoutChanged -= LayoutAndClampDesktopIcons;
             _windowTransitionAnimator.Dispose();
@@ -324,6 +347,7 @@ public partial class MainWindow : CustomWindow
     private async void OnMainWindowOpened(object? sender, EventArgs e)
     {
         Opened -= OnMainWindowOpened;
+        CenterOnCurrentScreen();
         try
         {
             await _viewModel.LoadSavedHostsAsync();
@@ -332,6 +356,22 @@ public partial class MainWindow : CustomWindow
         {
             _viewModel.ShowDialog("初始化本地数据失败", ex.Message);
         }
+    }
+
+    private void CenterOnCurrentScreen()
+    {
+        var screen = Screens.ScreenFromWindow(this) ?? Screens.Primary;
+        if (screen is null) return;
+
+        var area = screen.WorkingArea;
+        var scale = screen.Scaling > 0 ? screen.Scaling : 1;
+        var maxWidth = Math.Max(MinWidth, area.Width / scale);
+        var maxHeight = Math.Max(MinHeight, area.Height / scale);
+        Width = Math.Min(Width, maxWidth);
+        Height = Math.Min(Height, maxHeight);
+        var pixelWidth = (int)Math.Round(Width * scale);
+        var pixelHeight = (int)Math.Round(Height * scale);
+        Position = new PixelPoint(area.X + (area.Width - pixelWidth) / 2, area.Y + (area.Height - pixelHeight) / 2);
     }
 
     protected override void OnKeyDown(KeyEventArgs e)

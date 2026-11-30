@@ -10,6 +10,8 @@ public sealed class VirtualWindowCoordinator
     public const double MinWindowWidth = 420;
     public const double MinWindowHeight = 300;
     public const double VisibleHandleMargin = 96;
+    // 与虚拟窗口外层的透明缩放热区一致，使可见边框能贴齐工作区顶部。
+    public const double WindowResizeOutset = 5;
 
     /// <summary>
     /// 约束虚拟窗口位置，允许窗口左右自由拖出桌面边缘（双侧均至少保留 VisibleHandleMargin 可拖回把手），
@@ -28,7 +30,7 @@ public sealed class VirtualWindowCoordinator
         var maxLeft = Math.Max(0, viewportWidth - VisibleHandleMargin);
         var maxTop = Math.Max(0, viewportHeight - 48);
         var clampedLeft = Math.Clamp(desiredLeft, minLeft, maxLeft);
-        var clampedTop = Math.Clamp(desiredTop, 0, maxTop);
+        var clampedTop = Math.Clamp(desiredTop, -WindowResizeOutset, maxTop);
         return (clampedLeft, clampedTop);
     }
 

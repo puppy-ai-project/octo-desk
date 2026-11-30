@@ -341,7 +341,7 @@ public sealed partial class DesktopShellTests
     {
         var (left, top) = VirtualWindowCoordinator.ClampPosition(-120, -40, 1280, 720, windowWidth: 720);
         Assert.Equal(-120, left);
-        Assert.Equal(0, top);
+        Assert.Equal(-VirtualWindowCoordinator.WindowResizeOutset, top);
 
         var (farLeft, _) = VirtualWindowCoordinator.ClampPosition(-900, 10, 1280, 720, windowWidth: 720);
         Assert.Equal(-(720 - VirtualWindowCoordinator.VisibleHandleMargin), farLeft);
