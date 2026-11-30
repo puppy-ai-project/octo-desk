@@ -207,6 +207,11 @@ public sealed record PathBreadcrumbSegment(
     bool IsCurrent);
 
 /// <summary>
+/// 桌面图标在虚拟桌面中的坐标位置（DIP）。
+/// </summary>
+public sealed record DesktopIconPosition(double Left, double Top);
+
+/// <summary>
 /// 保存在远端服务器 ~/.octoDesk/setting.json 的每主机界面偏好配置（不含任何凭据或敏感信息）。
 /// </summary>
 public sealed record RemoteWorkspaceSettings(
@@ -214,7 +219,8 @@ public sealed record RemoteWorkspaceSettings(
     string FileManagerViewMode = "list",
     bool ShowHiddenFiles = true,
     DateTimeOffset? UpdatedAt = null,
-    string? WallpaperRemotePath = null)
+    string? WallpaperRemotePath = null,
+    Dictionary<string, DesktopIconPosition>? DesktopIconPositions = null)
 {
     public bool IsGridView => string.Equals(FileManagerViewMode, "grid", StringComparison.OrdinalIgnoreCase);
 }

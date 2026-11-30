@@ -193,16 +193,27 @@
                       Classes="segment-btn active"
                       Click="OnSelectListViewClick"
                       ToolTip.Tip="列表视图">
-                <Viewbox Width="13" Height="13">
-                  <Path Data="{DynamicResource IconViewList}" Stroke="{DynamicResource TextBrush}" StrokeThickness="2" StrokeLineCap="Round" />
+                <Viewbox Width="14" Height="14" HorizontalAlignment="Center" VerticalAlignment="Center">
+                  <Canvas Width="24" Height="24">
+                    <Path Data="{DynamicResource IconViewList}"
+                          Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                          StrokeThickness="1.9"
+                          StrokeLineCap="Round" />
+                  </Canvas>
                 </Viewbox>
               </Button>
               <Button x:Name="GridViewBtn"
                       Classes="segment-btn"
                       Click="OnSelectGridViewClick"
                       ToolTip.Tip="网格视图">
-                <Viewbox Width="13" Height="13">
-                  <Path Data="{DynamicResource IconViewGrid}" Stroke="{DynamicResource MutedBrush}" StrokeThickness="1.9" StrokeLineCap="Round" StrokeJoin="Round" />
+                <Viewbox Width="14" Height="14" HorizontalAlignment="Center" VerticalAlignment="Center">
+                  <Canvas Width="24" Height="24">
+                    <Path Data="{DynamicResource IconViewGrid}"
+                          Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                          StrokeThickness="1.8"
+                          StrokeLineCap="Round"
+                          StrokeJoin="Round" />
+                  </Canvas>
                 </Viewbox>
               </Button>
             </StackPanel>

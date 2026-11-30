@@ -36,6 +36,15 @@ public partial class MainWindow : CustomWindow
     private double _resizeStartWidth;
     private double _resizeStartHeight;
 
+    // 桌面图标自由拖动与边界约束状态
+    private Control? _selectedDesktopIcon;
+    private Control? _draggingDesktopIcon;
+    private Point _desktopIconDragStartPointer;
+    private double _desktopIconDragStartLeft;
+    private double _desktopIconDragStartTop;
+    private bool _isDesktopIconDragging;
+    private int _desktopIconTopZIndex = 1;
+
     public MainWindow(DesktopShellViewModel viewModel)
     {
         _viewModel = viewModel;
@@ -49,11 +58,24 @@ public partial class MainWindow : CustomWindow
         _windowTransitionAnimator = new VirtualWindowTransitionAnimator(VirtualWindowsHost, WorkspaceDockControl);
         _windowTransitionAnimator.BindWindows(_viewModel.ActiveWindows);
         AddHandler(PointerPressedEvent, OnWindowTunnelPointerPressed, RoutingStrategies.Tunnel, handledEventsToo: true);
+        if (DesktopIconsCanvas is not null)
+        {
+            DesktopIconsCanvas.AddHandler(PointerPressedEvent, OnDesktopIconPointerPressed, RoutingStrategies.Tunnel);
+            DesktopIconsCanvas.AddHandler(PointerMovedEvent, OnDesktopIconPointerMoved, RoutingStrategies.Tunnel);
+            DesktopIconsCanvas.AddHandler(PointerReleasedEvent, OnDesktopIconPointerReleased, RoutingStrategies.Tunnel);
+            DesktopIconsCanvas.AddHandler(PointerCaptureLostEvent, OnDesktopIconPointerCaptureLost, RoutingStrategies.Tunnel);
+        }
+        if (WorkspaceHostGrid is not null)
+        {
+            WorkspaceHostGrid.SizeChanged += (_, _) => LayoutAndClampDesktopIcons();
+        }
         _viewModel.PropertyChanged += OnViewModelPropertyChanged;
+        _viewModel.DesktopIconLayoutChanged += LayoutAndClampDesktopIcons;
         Opened += OnMainWindowOpened;
         Closed += (_, _) =>
         {
             _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
+            _viewModel.DesktopIconLayoutChanged -= LayoutAndClampDesktopIcons;
             _windowTransitionAnimator.Dispose();
             WorkspaceDockTooltipPresenter?.HideImmediately();
         };
@@ -65,6 +87,7 @@ public partial class MainWindow : CustomWindow
         {
             WorkspaceDockTooltipPresenter?.HideImmediately();
             _windowTransitionAnimator.BindWindows(_viewModel.ActiveWindows);
+            Avalonia.Threading.Dispatcher.UIThread.Post(LayoutAndClampDesktopIcons, Avalonia.Threading.DispatcherPriority.Loaded);
         }
         else if (string.Equals(e.PropertyName, nameof(DesktopShellViewModel.ActiveWindows), StringComparison.Ordinal))
         {
@@ -254,6 +277,12 @@ public partial class MainWindow : CustomWindow
 
     private void OnWindowTunnelPointerPressed(object? sender, PointerPressedEventArgs e)
     {
+        // 点击桌面图标之外的区域时取消桌面图标选中态
+        if (_selectedDesktopIcon is not null && FindDesktopIconFromSource(e.Source) is null)
+        {
+            SelectDesktopIcon(null);
+        }
+
         // 点击任意虚拟窗口内部内容（包括列表项、按钮、输入框等会吞掉 Bubble PointerPressed 的控件）时，
         // 在 Tunnel 阶段立即将该虚拟窗口置顶聚焦，无需专门点击窗口标题栏。
         if (e.Source is Visual sourceVisual && sourceVisual.GetVisualAncestors().Any(a => ReferenceEquals(a, VirtualWindowsHost)))
@@ -708,5 +737,231 @@ public partial class MainWindow : CustomWindow
         }
 
         return false;
+    }
+
+    // ===== 桌面图标自由拖动与边界约束（严格限制在虚拟桌面范围内） =====
+
+    private static string? GetDesktopIconKey(Control icon)
+    {
+        if (icon is Button { CommandParameter: string param } && !string.IsNullOrWhiteSpace(param))
+        {
+            return param;
+        }
+
+        if (icon.Tag is string tag && !string.IsNullOrWhiteSpace(tag))
+        {
+            return tag;
+        }
+
+        return string.IsNullOrWhiteSpace(icon.Name) ? null : icon.Name;
+    }
+
+    private void LayoutAndClampDesktopIcons()
+    {
+        if (DesktopIconsCanvas is null || WorkspaceHostGrid is null) return;
+        var hostWidth = WorkspaceHostGrid.Bounds.Width;
+        var hostHeight = WorkspaceHostGrid.Bounds.Height;
+        if (hostWidth < 40 || hostHeight < 40) return;
+
+        var savedPositions = _viewModel.GetActiveDesktopIconPositions();
+
+        const double defaultIconWidth = 96;
+        const double defaultIconHeight = 82;
+        const double rightMargin = 20;
+        const double topMargin = 20;
+        const double spacingY = 12;
+        const double spacingX = 12;
+        // 初始排布时预留底部 Dock 区域高度，避免默认叠在 Dock 下方
+        var autoLayoutMaxBottom = Math.Max(topMargin + defaultIconHeight, hostHeight - 104);
+
+        var col = 0;
+        var rowTop = topMargin;
+
+        foreach (var child in DesktopIconsCanvas.Children)
+        {
+            if (child is not Control icon) continue;
+            var iconW = icon.Bounds.Width > 1 ? icon.Bounds.Width : (double.IsNaN(icon.Width) ? defaultIconWidth : icon.Width);
+            var iconH = icon.Bounds.Height > 1 ? icon.Bounds.Height : defaultIconHeight;
+            var iconKey = GetDesktopIconKey(icon);
+
+            if (iconKey is not null && savedPositions.TryGetValue(iconKey, out var savedPos))
+            {
+                var (clampedLeft, clampedTop) = VirtualWindowCoordinator.ClampDesktopIconPosition(
+                    savedPos.Left, savedPos.Top, iconW, iconH, hostWidth, hostHeight);
+                Canvas.SetLeft(icon, clampedLeft);
+                Canvas.SetTop(icon, clampedTop);
+                continue;
+            }
+
+            if (rowTop + iconH > autoLayoutMaxBottom && rowTop > topMargin)
+            {
+                col++;
+                rowTop = topMargin;
+            }
+
+            var desiredLeft = hostWidth - rightMargin - iconW - (col * (defaultIconWidth + spacingX));
+            var (left, top) = VirtualWindowCoordinator.ClampDesktopIconPosition(
+                desiredLeft, rowTop, iconW, iconH, hostWidth, hostHeight);
+            Canvas.SetLeft(icon, left);
+            Canvas.SetTop(icon, top);
+            rowTop += iconH + spacingY;
+        }
+    }
+
+    private Control? FindDesktopIconFromSource(object? source)
+    {
+        if (DesktopIconsCanvas is null || source is not Visual visual) return null;
+        var current = visual;
+        while (current is not null && !ReferenceEquals(current, DesktopIconsCanvas))
+        {
+            if (current is Control ctrl && DesktopIconsCanvas.Children.Contains(ctrl))
+            {
+                return ctrl;
+            }
+
+            current = current.GetVisualParent();
+        }
+
+        return null;
+    }
+
+    private void SelectDesktopIcon(Control? target)
+    {
+        if (ReferenceEquals(_selectedDesktopIcon, target)) return;
+
+        if (_selectedDesktopIcon is not null)
+        {
+            _selectedDesktopIcon.Classes.Set("selected", false);
+        }
+
+        _selectedDesktopIcon = target;
+        if (_selectedDesktopIcon is not null)
+        {
+            _selectedDesktopIcon.Classes.Set("selected", true);
+        }
+    }
+
+    private void OnDesktopIconPointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
+        if (WorkspaceHostGrid is null) return;
+
+        var icon = FindDesktopIconFromSource(e.Source);
+        if (icon is null) return;
+
+        // 单击选中当前图标
+        SelectDesktopIcon(icon);
+
+        // 双击打开对应应用窗口
+        if (e.ClickCount >= 2)
+        {
+            ResetDesktopIconDragState(null);
+            var key = GetDesktopIconKey(icon);
+            if (!string.IsNullOrWhiteSpace(key))
+            {
+                _viewModel.OpenOrFocusWindow(key);
+            }
+
+            e.Handled = true;
+            return;
+        }
+
+        var currentLeft = Canvas.GetLeft(icon);
+        var currentTop = Canvas.GetTop(icon);
+        if (double.IsNaN(currentLeft) || double.IsNaN(currentTop))
+        {
+            LayoutAndClampDesktopIcons();
+            currentLeft = Canvas.GetLeft(icon);
+            currentTop = Canvas.GetTop(icon);
+        }
+
+        _draggingDesktopIcon = icon;
+        _desktopIconDragStartPointer = e.GetPosition(WorkspaceHostGrid);
+        _desktopIconDragStartLeft = double.IsNaN(currentLeft) ? 0 : currentLeft;
+        _desktopIconDragStartTop = double.IsNaN(currentTop) ? 0 : currentTop;
+        _isDesktopIconDragging = false;
+    }
+
+    private void OnDesktopIconPointerMoved(object? sender, PointerEventArgs e)
+    {
+        if (_draggingDesktopIcon is null || WorkspaceHostGrid is null) return;
+        if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
+        {
+            ResetDesktopIconDragState(e.Pointer);
+            return;
+        }
+
+        var currentPointer = e.GetPosition(WorkspaceHostGrid);
+        var dx = currentPointer.X - _desktopIconDragStartPointer.X;
+        var dy = currentPointer.Y - _desktopIconDragStartPointer.Y;
+
+        if (!_isDesktopIconDragging)
+        {
+            if ((dx * dx) + (dy * dy) < 25)
+            {
+                return;
+            }
+
+            _isDesktopIconDragging = true;
+            _draggingDesktopIcon.ZIndex = ++_desktopIconTopZIndex;
+            _draggingDesktopIcon.Opacity = 0.86;
+            e.Pointer.Capture(_draggingDesktopIcon);
+        }
+
+        var iconW = _draggingDesktopIcon.Bounds.Width > 1 ? _draggingDesktopIcon.Bounds.Width : 96;
+        var iconH = _draggingDesktopIcon.Bounds.Height > 1 ? _draggingDesktopIcon.Bounds.Height : 82;
+        var (clampedLeft, clampedTop) = VirtualWindowCoordinator.ClampDesktopIconPosition(
+            _desktopIconDragStartLeft + dx,
+            _desktopIconDragStartTop + dy,
+            iconW,
+            iconH,
+            WorkspaceHostGrid.Bounds.Width,
+            WorkspaceHostGrid.Bounds.Height);
+
+        Canvas.SetLeft(_draggingDesktopIcon, clampedLeft);
+        Canvas.SetTop(_draggingDesktopIcon, clampedTop);
+        e.Handled = true;
+    }
+
+    private void OnDesktopIconPointerReleased(object? sender, PointerReleasedEventArgs e)
+    {
+        if (_draggingDesktopIcon is null) return;
+
+        var draggedIcon = _draggingDesktopIcon;
+        var wasDragging = _isDesktopIconDragging;
+        var finalLeft = Canvas.GetLeft(draggedIcon);
+        var finalTop = Canvas.GetTop(draggedIcon);
+        ResetDesktopIconDragState(e.Pointer);
+
+        if (wasDragging)
+        {
+            var iconKey = GetDesktopIconKey(draggedIcon);
+            if (iconKey is not null && !double.IsNaN(finalLeft) && !double.IsNaN(finalTop))
+            {
+                _viewModel.SaveDesktopIconPosition(iconKey, finalLeft, finalTop);
+            }
+
+            e.Handled = true;
+        }
+    }
+
+    private void OnDesktopIconPointerCaptureLost(object? sender, PointerCaptureLostEventArgs e)
+    {
+        ResetDesktopIconDragState(null);
+    }
+
+    private void ResetDesktopIconDragState(IPointer? pointer)
+    {
+        if (_draggingDesktopIcon is not null)
+        {
+            _draggingDesktopIcon.Opacity = 1.0;
+            if (pointer is not null && ReferenceEquals(pointer.Captured, _draggingDesktopIcon))
+            {
+                pointer.Capture(null);
+            }
+        }
+
+        _draggingDesktopIcon = null;
+        _isDesktopIconDragging = false;
     }
 }

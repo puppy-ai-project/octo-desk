@@ -1891,6 +1891,65 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
         await LoadDirectoryForWindowAsync(tab, newWindow, targetPath, pushHistory: false, CancellationToken.None);
     }
 
+    private readonly DesktopIconLayoutStore _desktopIconLayoutStore = new();
+
+    public event Action? DesktopIconLayoutChanged;
+
+    /// <summary>
+    /// 获取当前活动服务器工作区的已保存桌面图标位置（首次访问自动从本地持久化文件加载）。
+    /// </summary>
+    public IReadOnlyDictionary<string, DesktopIconPosition> GetActiveDesktopIconPositions()
+    {
+        var tab = ActiveWorkspace;
+        if (tab is null)
+        {
+            return new Dictionary<string, DesktopIconPosition>(StringComparer.Ordinal);
+        }
+
+        EnsureLocalDesktopIconPositionsLoaded(tab);
+        return tab.DesktopIconPositions;
+    }
+
+    /// <summary>
+    /// 保存当前活动服务器工作区的单个桌面图标坐标（立即原子写入本地，并在已连接时同步远端 setting.json）。
+    /// </summary>
+    public void SaveDesktopIconPosition(string iconKey, double left, double top)
+    {
+        if (string.IsNullOrWhiteSpace(iconKey) || double.IsNaN(left) || double.IsNaN(top))
+        {
+            return;
+        }
+
+        var tab = ActiveWorkspace;
+        if (tab is null) return;
+
+        EnsureLocalDesktopIconPositionsLoaded(tab);
+        tab.DesktopIconPositions[iconKey] = new DesktopIconPosition(Math.Round(left, 1), Math.Round(top, 1));
+        _desktopIconLayoutStore.Save(tab.Host.HostId, tab.DesktopIconPositions);
+
+        if (tab.IsConnected && tab.SessionId != Guid.Empty)
+        {
+            var sessionId = tab.SessionId;
+            var settings = tab.ToRemoteSettings();
+            _ = _sshSessionManager.SaveRemoteSettingsAsync(sessionId, settings, CancellationToken.None);
+        }
+    }
+
+    private void EnsureLocalDesktopIconPositionsLoaded(WorkspaceTabViewModel tab)
+    {
+        if (tab.HasLoadedLocalDesktopIconPositions) return;
+        tab.HasLoadedLocalDesktopIconPositions = true;
+
+        var saved = _desktopIconLayoutStore.Load(tab.Host.HostId);
+        foreach (var (key, pos) in saved)
+        {
+            if (!tab.DesktopIconPositions.ContainsKey(key))
+            {
+                tab.DesktopIconPositions[key] = pos;
+            }
+        }
+    }
+
     [RelayCommand]
     public async Task SaveActiveWorkspaceSettingsAsync(CancellationToken cancellationToken)
     {
@@ -3708,7 +3767,17 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
         var result = await _sshSessionManager.LoadRemoteSettingsAsync(tab.SessionId, cancellationToken);
         if (result.Status == OperationStatus.Ok && result.Data is not null)
         {
+            EnsureLocalDesktopIconPositionsLoaded(tab);
+            var prevIconCount = tab.DesktopIconPositions.Count;
             tab.ApplyRemoteSettings(result.Data);
+            if (tab.DesktopIconPositions.Count > prevIconCount)
+            {
+                _desktopIconLayoutStore.Save(tab.Host.HostId, tab.DesktopIconPositions);
+                if (ActiveWorkspace?.WorkspaceId == tab.WorkspaceId)
+                {
+                    PostToUi(() => DesktopIconLayoutChanged?.Invoke());
+                }
+            }
             if (!string.IsNullOrWhiteSpace(tab.RemoteWallpaperPath))
             {
                 _ = LoadRemoteWallpaperForTabAsync(tab, tab.SessionId, tab.RemoteWallpaperPath, cancellationToken);

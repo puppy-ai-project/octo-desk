@@ -331,6 +331,59 @@ public sealed partial class DesktopShellTests
     }
 
     [Fact]
+    public void ClampDesktopIconPosition_ShouldKeepIconStrictlyInsideDesktopBounds()
+    {
+        var (topLeftX, topLeftY) = VirtualWindowCoordinator.ClampDesktopIconPosition(-100, -50, 96, 82, 1280, 720);
+        Assert.Equal(8, topLeftX);
+        Assert.Equal(8, topLeftY);
+
+        var (bottomRightX, bottomRightY) = VirtualWindowCoordinator.ClampDesktopIconPosition(2000, 1200, 96, 82, 1280, 720);
+        Assert.Equal(1280 - 96 - 8, bottomRightX);
+        Assert.Equal(720 - 82 - 8, bottomRightY);
+
+        var (midX, midY) = VirtualWindowCoordinator.ClampDesktopIconPosition(320, 180, 96, 82, 1280, 720);
+        Assert.Equal(320, midX);
+        Assert.Equal(180, midY);
+    }
+
+    [Fact]
+    public void DesktopIconLayoutStore_ShouldPersistAndRestorePerHost()
+    {
+        var tempFile = Path.Combine(Path.GetTempPath(), $"octodesk-icons-{Guid.NewGuid():N}.json");
+        try
+        {
+            var hostA = Guid.NewGuid();
+            var hostB = Guid.NewGuid();
+
+            var store1 = new DesktopIconLayoutStore(tempFile);
+            store1.Save(hostA, new Dictionary<string, DesktopIconPosition>
+            {
+                ["files"] = new(120.5, 44.0),
+                ["terminal"] = new(240.0, 160.5)
+            });
+            store1.Save(hostB, new Dictionary<string, DesktopIconPosition>
+            {
+                ["files"] = new(500.0, 88.0)
+            });
+
+            // 模拟重新启动应用后创建新的 store 实例加载
+            var store2 = new DesktopIconLayoutStore(tempFile);
+            var restoredA = store2.Load(hostA);
+            var restoredB = store2.Load(hostB);
+
+            Assert.Equal(2, restoredA.Count);
+            Assert.Equal(new DesktopIconPosition(120.5, 44.0), restoredA["files"]);
+            Assert.Equal(new DesktopIconPosition(240.0, 160.5), restoredA["terminal"]);
+            Assert.Single(restoredB);
+            Assert.Equal(new DesktopIconPosition(500.0, 88.0), restoredB["files"]);
+        }
+        finally
+        {
+            if (File.Exists(tempFile)) File.Delete(tempFile);
+        }
+    }
+
+    [Fact]
     public async Task LoadSavedHostsAsync_WhenEmpty_ShouldShowServerManagerWithoutDemoTabs()
     {
         var hostService = new HostManagementService(new InMemoryHostRepository(), new NoopCredentialStore());

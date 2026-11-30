@@ -33,6 +33,32 @@ public sealed class VirtualWindowCoordinator
     }
 
     /// <summary>
+    /// 约束桌面图标位置，确保图标完整停留在虚拟桌面可视范围内，绝不超出四边边界。
+    /// </summary>
+    public static (double Left, double Top) ClampDesktopIconPosition(
+        double desiredLeft,
+        double desiredTop,
+        double iconWidth,
+        double iconHeight,
+        double desktopWidth,
+        double desktopHeight,
+        double edgeMargin = 8)
+    {
+        var safeMargin = Math.Max(0, edgeMargin);
+        var safeIconW = Math.Max(0, iconWidth);
+        var safeIconH = Math.Max(0, iconHeight);
+
+        var minLeft = desktopWidth >= safeIconW + safeMargin * 2 ? safeMargin : 0;
+        var maxLeft = Math.Max(minLeft, desktopWidth - safeIconW - minLeft);
+        var minTop = desktopHeight >= safeIconH + safeMargin * 2 ? safeMargin : 0;
+        var maxTop = Math.Max(minTop, desktopHeight - safeIconH - minTop);
+
+        return (
+            Math.Clamp(desiredLeft, minLeft, maxLeft),
+            Math.Clamp(desiredTop, minTop, maxTop));
+    }
+
+    /// <summary>
     /// 将目标窗口置顶聚焦，并自动取消其余窗口的焦点状态。
     /// </summary>
     public static IReadOnlyList<VirtualWindowModel> FocusWindow(

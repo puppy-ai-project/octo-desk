@@ -198,11 +198,11 @@
                IsHitTestVisible="False"
                ZIndex="0" />
 
-        <!-- 右侧 macOS 风格分层质感 Squircle 桌面图标 -->
-        <StackPanel HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,20,20,0" Spacing="12" ZIndex="5"
-                    IsVisible="{Binding HasActiveWorkspace}">
-          <Button Classes="flat" Command="{Binding OpenOrFocusWindowCommand}" CommandParameter="files"
-                  Background="Transparent" Padding="6" CornerRadius="10" Width="96">
+        <!-- 可自由拖动的 macOS 风格分层质感 Squircle 桌面图标层（单击选中、双击打开、严格限制在桌面范围内） -->
+        <Canvas x:Name="DesktopIconsCanvas"
+                ZIndex="5"
+                IsVisible="{Binding HasActiveWorkspace}">
+          <Button Classes="desktop-icon" Tag="files">
             <StackPanel Spacing="5" HorizontalAlignment="Center">
               <Border Width="46" Height="46" CornerRadius="12" HorizontalAlignment="Center"
                       Background="{DynamicResource FolderBlueBrush}" BorderBrush="#48FFFFFF" BorderThickness="1"
@@ -221,8 +221,7 @@
             </StackPanel>
           </Button>
 
-          <Button Classes="flat" Command="{Binding OpenOrFocusWindowCommand}" CommandParameter="terminal"
-                  Background="Transparent" Padding="6" CornerRadius="10" Width="96">
+          <Button Classes="desktop-icon" Tag="terminal">
             <StackPanel Spacing="5" HorizontalAlignment="Center">
               <Border Width="46" Height="46" CornerRadius="12" HorizontalAlignment="Center"
                       Background="{DynamicResource IconBgTerminal}" BorderBrush="#38FFFFFF" BorderThickness="1"
@@ -242,8 +241,7 @@
             </StackPanel>
           </Button>
 
-          <Button Classes="flat" Command="{Binding OpenOrFocusWindowCommand}" CommandParameter="services"
-                  Background="Transparent" Padding="6" CornerRadius="10" Width="96">
+          <Button Classes="desktop-icon" Tag="services">
             <StackPanel Spacing="5" HorizontalAlignment="Center">
               <Border Width="46" Height="46" CornerRadius="12" HorizontalAlignment="Center"
                       Background="{DynamicResource IconBgServices}" BorderBrush="#48FFFFFF" BorderThickness="1"
@@ -266,8 +264,7 @@
             </StackPanel>
           </Button>
 
-          <Button Classes="flat" Command="{Binding OpenOrFocusWindowCommand}" CommandParameter="monitor"
-                  Background="Transparent" Padding="6" CornerRadius="10" Width="96">
+          <Button Classes="desktop-icon" Tag="monitor">
             <StackPanel Spacing="5" HorizontalAlignment="Center">
               <Border Width="46" Height="46" CornerRadius="12" HorizontalAlignment="Center"
                       Background="{DynamicResource IconBgMonitor}" BorderBrush="#48FFFFFF" BorderThickness="1"
@@ -286,8 +283,7 @@
             </StackPanel>
           </Button>
 
-          <Button Classes="flat" Command="{Binding OpenOrFocusWindowCommand}" CommandParameter="edit-tasks"
-                  Background="Transparent" Padding="6" CornerRadius="10" Width="96">
+          <Button Classes="desktop-icon" Tag="edit-tasks">
             <StackPanel Spacing="5" HorizontalAlignment="Center">
               <Grid Width="46" Height="46" HorizontalAlignment="Center">
                 <Border Width="46" Height="46" CornerRadius="12"
@@ -316,7 +312,7 @@
               </Border>
             </StackPanel>
           </Button>
-        </StackPanel>
+        </Canvas>
 
         <!-- 虚拟应用窗口层（绑定真实工作区数据） -->
         <ItemsControl x:Name="VirtualWindowsHost" ItemsSource="{Binding ActiveWindows}" ZIndex="15"

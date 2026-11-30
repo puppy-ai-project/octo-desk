@@ -187,6 +187,13 @@ public sealed partial class WorkspaceTabViewModel : ObservableObject
 
     public bool HasRemoteWallpaper => !string.IsNullOrWhiteSpace(RemoteWallpaperPath);
 
+    /// <summary>
+    /// 当前服务器虚拟桌面上各图标的自定义坐标（按图标 Key 索引，与具体 Host 绑定）。
+    /// </summary>
+    public Dictionary<string, DesktopIconPosition> DesktopIconPositions { get; } = new(StringComparer.Ordinal);
+
+    internal bool HasLoadedLocalDesktopIconPositions { get; set; }
+
     public void ApplyRemoteSettings(RemoteWorkspaceSettings settings)
     {
         IsFileGridView = settings.IsGridView;
@@ -194,6 +201,21 @@ public sealed partial class WorkspaceTabViewModel : ObservableObject
         RemoteWallpaperPath = string.IsNullOrWhiteSpace(settings.WallpaperRemotePath)
             ? null
             : settings.WallpaperRemotePath.Trim();
+
+        if (settings.DesktopIconPositions is { Count: > 0 })
+        {
+            foreach (var (key, pos) in settings.DesktopIconPositions)
+            {
+                if (!string.IsNullOrWhiteSpace(key) &&
+                    pos is not null &&
+                    !double.IsNaN(pos.Left) &&
+                    !double.IsNaN(pos.Top) &&
+                    !DesktopIconPositions.ContainsKey(key))
+                {
+                    DesktopIconPositions[key] = pos;
+                }
+            }
+        }
     }
 
     public RemoteWorkspaceSettings ToRemoteSettings() => new(
@@ -201,7 +223,10 @@ public sealed partial class WorkspaceTabViewModel : ObservableObject
         FileManagerViewMode: IsFileGridView ? "grid" : "list",
         ShowHiddenFiles: ShowHiddenFiles,
         UpdatedAt: DateTimeOffset.UtcNow,
-        WallpaperRemotePath: string.IsNullOrWhiteSpace(RemoteWallpaperPath) ? null : RemoteWallpaperPath.Trim());
+        WallpaperRemotePath: string.IsNullOrWhiteSpace(RemoteWallpaperPath) ? null : RemoteWallpaperPath.Trim(),
+        DesktopIconPositions: DesktopIconPositions.Count > 0
+            ? new Dictionary<string, DesktopIconPosition>(DesktopIconPositions, StringComparer.Ordinal)
+            : null);
 
     private void RebuildBreadcrumbs(string normalizedPath)
     {
