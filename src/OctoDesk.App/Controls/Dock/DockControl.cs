@@ -42,6 +42,11 @@ public sealed class DockControl : ContentControl
         TemplateProperty.OverrideDefaultValue<DockControl>(CreateDefaultTemplate());
     }
 
+    public DockControl()
+    {
+        ClipToBounds = false;
+    }
+
     public Bitmap? WallpaperSource
     {
         get => GetValue(WallpaperSourceProperty);
@@ -304,13 +309,17 @@ public sealed class DockControl : ContentControl
     private sealed class DockGlassBackdropLayer : Control
     {
         private WriteableBitmap? _renderedBitmap;
-        private double _shadowPaddingDip;
 
         public void UpdateRenderedBitmap(WriteableBitmap bitmap, double shadowPaddingDip)
         {
             var previous = _renderedBitmap;
             _renderedBitmap = bitmap;
-            _shadowPaddingDip = shadowPaddingDip;
+            // 用负 Margin 让背景层自身的真实布局 Bounds 覆盖完整外阴影，彻底避免 Compositor 按控件矩形 Bounds 裁出四个方角
+            var targetMargin = new Thickness(-shadowPaddingDip);
+            if (Margin != targetMargin)
+            {
+                Margin = targetMargin;
+            }
             InvalidateVisual();
             previous?.Dispose();
         }
@@ -327,11 +336,7 @@ public sealed class DockControl : ContentControl
             if (_renderedBitmap is null || Bounds.Width < 1 || Bounds.Height < 1) return;
 
             var sourceRect = new Rect(0, 0, _renderedBitmap.PixelSize.Width, _renderedBitmap.PixelSize.Height);
-            var destRect = new Rect(
-                -_shadowPaddingDip,
-                -_shadowPaddingDip,
-                Bounds.Width + _shadowPaddingDip * 2.0,
-                Bounds.Height + _shadowPaddingDip * 2.0);
+            var destRect = new Rect(0, 0, Bounds.Width, Bounds.Height);
 
             context.DrawImage(_renderedBitmap, sourceRect, destRect);
         }

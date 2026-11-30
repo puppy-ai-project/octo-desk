@@ -12,44 +12,44 @@ public sealed record DockGlassOptions
     /// </summary>
     public static DockGlassOptions Default { get; } = new();
 
-    /// <summary>高斯模糊半径（DIP）。</summary>
-    public double BlurSigma { get; init; } = 3.0;
+    /// <summary>高斯模糊半径（DIP，Liquid Glass 液态柔滑融合）。</summary>
+    public double BlurSigma { get; init; } = 14.0;
 
     /// <summary>背景采样饱和度倍率（>1 保留壁纸色彩层次）。</summary>
-    public double Saturation { get; init; } = 1.23;
+    public double Saturation { get; init; } = 1.28;
 
-    /// <summary>深色玻璃色调基色（#0C121C）。</summary>
-    public SKColor DarkTintColor { get; init; } = new SKColor(0x0C, 0x12, 0x1C);
+    /// <summary>深色玻璃色调基色（#141A20）。</summary>
+    public SKColor DarkTintColor { get; init; } = new SKColor(0x14, 0x1A, 0x20);
 
     /// <summary>浅色玻璃色调基色（#FFFFFF）。</summary>
     public SKColor LightTintColor { get; init; } = new SKColor(0xFF, 0xFF, 0xFF);
 
-    /// <summary>玻璃色调覆盖不透明度（深色模式默认 0.07）。</summary>
-    public double TintOpacity { get; init; } = 0.07;
+    /// <summary>玻璃色调覆盖不透明度（深色液态玻璃默认 0.20）。</summary>
+    public double TintOpacity { get; init; } = 0.20;
 
     /// <summary>浅色模式下的色调覆盖不透明度。</summary>
-    public double LightTintOpacity { get; init; } = 0.12;
+    public double LightTintOpacity { get; init; } = 0.16;
 
     /// <summary>是否使用深色玻璃色调。</summary>
     public bool IsDarkMode { get; init; } = true;
 
     /// <summary>Dock 胶囊圆角半径（DIP）。</summary>
-    public double CornerRadius { get; init; } = 23.0;
+    public double CornerRadius { get; init; } = 24.0;
 
     /// <summary>外框渐变描边宽度（DIP）。</summary>
     public double BorderWidth { get; init; } = 1.0;
 
-    /// <summary>外框渐变描边最高不透明度。</summary>
-    public double BorderOpacity { get; init; } = 0.23;
+    /// <summary>外框镜面渐变描边最高不透明度。</summary>
+    public double BorderOpacity { get; init; } = 0.56;
 
-    /// <summary>顶部玻璃高光不透明度。</summary>
-    public double HighlightOpacity { get; init; } = 0.19;
+    /// <summary>内弯液态玻璃高光与倒角反光不透明度。</summary>
+    public double HighlightOpacity { get; init; } = 0.30;
 
     /// <summary>外投影模糊半径（DIP）。</summary>
-    public double ShadowBlur { get; init; } = 16.0;
+    public double ShadowBlur { get; init; } = 18.0;
 
     /// <summary>外投影不透明度。</summary>
-    public double ShadowOpacity { get; init; } = 0.18;
+    public double ShadowOpacity { get; init; } = 0.24;
 
     /// <summary>外投影垂直偏移（DIP）。</summary>
     public double ShadowOffsetY { get; init; } = 6.0;

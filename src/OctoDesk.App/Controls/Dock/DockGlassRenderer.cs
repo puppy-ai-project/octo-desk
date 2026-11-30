@@ -121,15 +121,15 @@ public static class DockGlassRenderer
             }
         }
 
-        // 3. 低透明度深色/浅色色调覆盖
+        // 3. 液态玻璃半透明色调与立体景深梯度
         DrawTintOverlay(canvas, dockPxRect, options);
 
-        // 4. 轻微顶部玻璃高光与底部微弱反光
-        DrawGlassHighlights(canvas, dockPxRect, options);
+        // 4. Liquid Glass 内弯折射高光、顶部玻璃厚度暗影与底部柔光反射
+        DrawGlassHighlights(canvas, dockPxRect, radiusPx, safeDpi, options);
 
         canvas.Restore();
 
-        // 5. 精致单层渐变玻璃边框（无双层粗描边）
+        // 5. 外围极细暗色轮廓 + 内侧镜面渐变玻璃边框
         DrawGradientBorder(canvas, dockPxRect, radiusPx, safeDpi, options);
 
         canvas.Flush();
@@ -327,33 +327,73 @@ public static class DockGlassRenderer
         canvas.DrawRect(dockRect, paint);
     }
 
-    private static void DrawGlassHighlights(SKCanvas canvas, SKRect dockRect, DockGlassOptions options)
+    private static void DrawGlassHighlights(
+        SKCanvas canvas,
+        SKRect dockRect,
+        float radiusPx,
+        double dpiScale,
+        DockGlassOptions options)
     {
         var highlightOpacity = Math.Clamp(options.HighlightOpacity, 0.0, 1.0);
         if (highlightOpacity <= 0.001) return;
 
-        var topAlpha = (byte)Math.Round(highlightOpacity * 255);
-        var midAlpha = (byte)Math.Round(highlightOpacity * 0.24 * 255);
-        var bottomAlpha = (byte)Math.Round(highlightOpacity * 0.18 * 255);
+        // 4.1 玻璃体纵深折射渐变：顶部高光下方微暗（营造厚玻璃凸面感），底部微亮承托图标
+        var topDepthAlpha = (byte)Math.Round(highlightOpacity * 0.52 * 255);
+        var midClearAlpha = (byte)Math.Round(highlightOpacity * 0.08 * 255);
+        var bottomBounceAlpha = (byte)Math.Round(highlightOpacity * 0.42 * 255);
 
-        using var sheenShader = SKShader.CreateLinearGradient(
+        using (var bodyShader = SKShader.CreateLinearGradient(
             new SKPoint(dockRect.Left, dockRect.Top),
             new SKPoint(dockRect.Left, dockRect.Bottom),
             [
-                new SKColor(255, 255, 255, topAlpha),
-                new SKColor(255, 255, 255, midAlpha),
+                new SKColor(0, 0, 0, topDepthAlpha),
+                new SKColor(0, 0, 0, midClearAlpha),
                 new SKColor(255, 255, 255, 0),
-                new SKColor(255, 255, 255, bottomAlpha)
+                new SKColor(255, 255, 255, bottomBounceAlpha)
             ],
-            [0.0f, 0.36f, 0.68f, 1.0f],
-            SKShaderTileMode.Clamp);
+            [0.0f, 0.22f, 0.65f, 1.0f],
+            SKShaderTileMode.Clamp))
+        using (var bodyPaint = new SKPaint { IsAntialias = true, Shader = bodyShader })
+        {
+            canvas.DrawRect(dockRect, bodyPaint);
+        }
 
-        using var sheenPaint = new SKPaint
+        // 4.2 Liquid Glass 柔焦内发光倒角（Inner Specular Rim）：贴合胶囊内壁的晶莹折射亮带
+        var rimWidthPx = (float)(2.4 * dpiScale);
+        var rimBlurPx = (float)(1.8 * dpiScale);
+        var rimInset = rimWidthPx * 0.45f;
+        var rimRect = new SKRect(
+            dockRect.Left + rimInset,
+            dockRect.Top + rimInset,
+            dockRect.Right - rimInset,
+            dockRect.Bottom - rimInset);
+        var rimRadius = Math.Max(0, radiusPx - rimInset);
+
+        var rimTopAlpha = (byte)Math.Round(Math.Min(1.0, highlightOpacity * 1.95) * 255);
+        var rimMidAlpha = (byte)Math.Round(highlightOpacity * 0.32 * 255);
+        var rimBottomAlpha = (byte)Math.Round(Math.Min(1.0, highlightOpacity * 1.15) * 255);
+
+        using var rimShader = SKShader.CreateLinearGradient(
+            new SKPoint(rimRect.Left, rimRect.Top),
+            new SKPoint(rimRect.Left, rimRect.Bottom),
+            [
+                new SKColor(255, 255, 255, rimTopAlpha),
+                new SKColor(255, 255, 255, rimMidAlpha),
+                new SKColor(255, 255, 255, rimBottomAlpha)
+            ],
+            [0.0f, 0.46f, 1.0f],
+            SKShaderTileMode.Clamp);
+        using var rimBlur = SKMaskFilter.CreateBlur(SKBlurStyle.Normal, rimBlurPx);
+        using var rimPaint = new SKPaint
         {
             IsAntialias = true,
-            Shader = sheenShader
+            Style = SKPaintStyle.Stroke,
+            StrokeWidth = rimWidthPx,
+            Shader = rimShader,
+            MaskFilter = rimBlur
         };
-        canvas.DrawRect(dockRect, sheenPaint);
+        using var rimRRect = new SKRoundRect(rimRect, rimRadius, rimRadius);
+        canvas.DrawRoundRect(rimRRect, rimPaint);
     }
 
     private static void DrawGradientBorder(
@@ -366,6 +406,27 @@ public static class DockGlassRenderer
         var borderOpacity = Math.Clamp(options.BorderOpacity, 0.0, 1.0);
         if (borderOpacity <= 0.001 || options.BorderWidth <= 0.05) return;
 
+        // 5.1 外围极细暗色轮廓线，保证在浅色壁纸上依然轮廓分明
+        var outerHairlinePx = (float)(0.75 * dpiScale);
+        var outerHalf = outerHairlinePx * 0.5f;
+        var outerRect = new SKRect(
+            dockRect.Left - outerHalf,
+            dockRect.Top - outerHalf,
+            dockRect.Right + outerHalf,
+            dockRect.Bottom + outerHalf);
+        using (var outerPaint = new SKPaint
+        {
+            IsAntialias = true,
+            Style = SKPaintStyle.Stroke,
+            StrokeWidth = outerHairlinePx,
+            Color = new SKColor(0, 0, 0, 56)
+        })
+        using (var outerRRect = new SKRoundRect(outerRect, radiusPx + outerHalf, radiusPx + outerHalf))
+        {
+            canvas.DrawRoundRect(outerRRect, outerPaint);
+        }
+
+        // 5.2 内侧镜面渐变玻璃亮边（顶部最亮、中段柔和、底部微亮）
         var strokePx = (float)(options.BorderWidth * dpiScale);
         var inset = strokePx * 0.5f;
         var strokeRect = new SKRect(
@@ -376,8 +437,8 @@ public static class DockGlassRenderer
         var strokeRadius = Math.Max(0, radiusPx - inset);
 
         var topAlpha = (byte)Math.Round(borderOpacity * 255);
-        var midAlpha = (byte)Math.Round(borderOpacity * 0.42 * 255);
-        var bottomAlpha = (byte)Math.Round(borderOpacity * 0.62 * 255);
+        var midAlpha = (byte)Math.Round(borderOpacity * 0.34 * 255);
+        var bottomAlpha = (byte)Math.Round(borderOpacity * 0.68 * 255);
 
         using var borderShader = SKShader.CreateLinearGradient(
             new SKPoint(strokeRect.Left, strokeRect.Top),
@@ -387,7 +448,7 @@ public static class DockGlassRenderer
                 new SKColor(255, 255, 255, midAlpha),
                 new SKColor(255, 255, 255, bottomAlpha)
             ],
-            [0.0f, 0.5f, 1.0f],
+            [0.0f, 0.48f, 1.0f],
             SKShaderTileMode.Clamp);
 
         using var borderPaint = new SKPaint
