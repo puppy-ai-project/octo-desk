@@ -62,7 +62,7 @@ public sealed partial class AppUpdateService : IDisposable
     /// <summary>
     /// 临时复用 NovaLaunch 的 GitHub Releases 接口用于功能验证，后续替换为 OctoDesk 正式发布仓库地址。
     /// </summary>
-    public const string DefaultReleaseApiUrl = "https://api.github.com/repos/puppy-ai-project/chu-launch/releases/latest";
+    public const string DefaultReleaseApiUrl = "https://api.github.com/repos/puppy-ai-project/octo-desk/releases/latest";
 
     private static readonly TimeSpan AutoCheckCooldown = TimeSpan.FromSeconds(60);
 

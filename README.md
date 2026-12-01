@@ -1,91 +1,84 @@
 # OctoDesk（章鱼桌面）
 
-> **Your servers. One desktop.**
+**Your servers. One desktop.**
 
-OctoDesk 是一款本地渲染的跨平台 Linux 虚拟管理桌面，基于 **C# + .NET 10 LTS + Avalonia + AXAML + Skia + SSH.NET** 构建。连接 SSH 后，无需在服务器安装 Agent、桌面环境或开放额外端口，即可像使用一台本地电脑一样管理多台远端服务器。
+OctoDesk 是一款面向 Linux 服务器的桌面管理工具。它把多台服务器的连接、文件和常用管理操作放进同一个熟悉的桌面界面，让日常运维可以在图形操作和终端命令之间自然切换。
 
----
+管理多台服务器时，经常需要在 SSH 终端、文件传输工具和监控页面之间反复切换。OctoDesk 希望把这些工作集中到每台服务器各自的工作区中，让连接状态、文件和管理窗口保持清晰。应用在本地渲染界面，通过 SSH 和 SFTP 访问服务器，服务器无需安装 Agent 或开放额外端口。
 
-## 1. 核心特性与技术栈
+> 项目仍在开发中，当前暂只支持 **macOS**，Windows 支持计划在后续提供。
 
-- **运行时与 UI**：C#、.NET 10 LTS、Avalonia + AXAML + Skia（MVVM：`CommunityToolkit.Mvvm` + `Microsoft.Extensions.DependencyInjection`）。
-- **自定义桌面外壳**：无系统默认装饰的自定义无边框窗口（`CustomWindow`）、浏览器式多服务器 Tab、macOS 风格虚拟窗口（拖动、八方向缩放、最大化/还原、最小化至 Dock）、全局统一图标库（`OctoDeskIcons.axaml`）与控件样式库（`OctoDeskStyles.axaml`）。
-- **真实 SSH / SFTP 引擎**：基于 `SSH.NET`，`SshClient` 与 `SftpClient` 独立连接、主机 SHA-256 指纹首次确认与变更阻断、独立 `/proc` + `df` 资源采样、真实 SFTP 目录浏览与 `systemctl` 服务管理。
-- **本地存储与凭据安全**：
-  - 主机配置与受信任主机指纹（`host_keys`）保存在本地 SQLite（`OctoDesk/octodesk.db`）。
-  - 密码与私钥口令仅存入系统凭据库（macOS Keychain / Windows Credential Manager），SQLite 仅保存凭据引用（`credential_ref`），绝不明文落盘。
-  - 支持将本地服务器列表一键导出为 JSON（强制排除任何密码或口令，带 `credentialsExcluded: true` 标记）。
+## 界面预览
 
----
+### 服务器桌面
 
-## 2. 远端服务器 `~/.octoDeskSSH/` 统一目录规范
+![OctoDesk 服务器桌面](docs/images/desktop.png)
 
-为保证每台服务器的个性化设置可跨设备/重启保留，同时不污染服务器系统目录，**所有与远程服务器相关的用户配置、界面偏好及缓存数据，统一存放在该服务器当前登录用户主目录下的 `~/.octoDeskSSH/` 目录中**，并在该目录内按具体功能进行划分：
+### 服务器管理
 
-```text
-~/.octoDeskSSH/
-├── setting.json            # 全局/工作区通用设置（已实现）
-├── cache/                  # 远端轻量缓存目录（按功能子目录隔离，规划中）
-│   ├── capabilities.json   # 发行版与系统工具能力探测缓存
-│   └── bookmarks.json      # 常用目录收藏与快捷路径
-└── modules/                # 各业务模块独立配置目录（按具体功能区分，规划中）
-    ├── files/              # 文件管理器设置（列宽、排序、视图偏好等）
-    ├── editor/             # 编辑器设置（缩进、换行、字体大小等）
-    ├── monitor/            # 系统监控设置（采样间隔、关注指标等）
-    ├── services/           # 服务管理器筛选与常用服务
-    └── logs/               # 日志查看器常用来源与过滤规则
-```
+![服务器管理](docs/images/servers.png)
 
-### 当前已实现的 `setting.json` 说明
+### 添加服务器
 
-路径：`~/.octoDeskSSH/setting.json`
+![添加服务器](docs/images/add-server.png)
 
-```json
-{
-  "schemaVersion": "1.0",
-  "fileManagerViewMode": "list",
-  "showHiddenFiles": true,
-  "updatedAt": "2026-11-27T08:05:00Z"
-}
-```
+### 文件管理器
 
-- **自动读取**：每次成功连接到某台服务器后，自动通过 SFTP 读取该服务器对应的 `~/.octoDeskSSH/setting.json` 并恢复该主机的列表/网格样式及是否显示隐藏文件设置；若文件不存在或损坏，则安全回退默认值。
-- **自动保存**：用户在文件管理器切换列表/网格视图或切换隐藏文件显示状态时，后台异步写入该服务器的 `~/.octoDeskSSH/setting.json`（先上传临时文件再替换，避免写入中断损坏原配置）。
-- **安全约束**：`~/.octoDeskSSH/` 仅用于存放非敏感的界面偏好与轻量缓存，**严禁**写入密码、私钥、凭据或敏感业务数据；读取文件大小受限于 64 KB 上限。
+![文件管理器](docs/images/files.png)
 
----
+## 功能
 
-## 3. 项目结构
+- **服务器管理**：添加、编辑、分组、收藏和搜索服务器，支持密码或私钥认证、连接测试，以及服务器配置导入和导出。
+- **多服务器工作区**：在标签页中切换服务器，每个工作区提供独立的桌面和应用窗口。窗口支持拖动、缩放、最小化和最大化。
+- **文件管理**：通过 SFTP 浏览远程目录，支持列表和图标视图、隐藏文件、文件与目录的创建、重命名、删除、复制、剪切、粘贴、压缩与解压。
+- **文件传输**：在不同服务器工作区之间复制粘贴文件，也可以将本地文件直接拖入服务器的文件管理器上传。上传、下载和跨服务器传输的进度与状态可在任务中心查看。
+- **图片查看**：查看 JPEG、PNG、BMP、WebP、GIF 首帧和 HEIC/HEIF 图片，支持缩放、平移、旋转和同目录切换。
+- **文件查看与外部编辑**：查看文本和日志、跟随日志更新，并可使用本机外部编辑器编辑远程文件。
+- **终端**：连接服务器终端，执行远程 shell 命令。
+- **活动监视与服务管理**：查看服务器资源和进程信息，管理支持 systemd 的服务器上的服务。
+- **个性化设置**：支持浅色与深色主题、桌面壁纸、文件显示设置和偏好设置导入导出。
 
-```text
-OctoDesk.sln
-├── src/
-│   ├── OctoDesk.Core/            # 领域模型、DTO、接口契约（不依赖 UI 或 SSH.NET）
-│   ├── OctoDesk.Application/     # 服务器管理、导出、虚拟窗口协调器等应用服务
-│   ├── OctoDesk.Infrastructure/  # SSH.NET 会话引擎、SQLite 仓储、系统凭据库适配
-│   ├── OctoDesk.Desktop/         # 自定义无边框窗口、桌面与工作区 ViewModel、动效 Token
-│   ├── OctoDesk.Modules/         # 文件管理器、活动监视器、服务管理等业务模块视图
-│   ├── OctoDesk.Terminal/        # 原生终端模块（M2 接入 VT/ANSI 与 PTY）
-│   └── OctoDesk.App/             # 启动入口、DI 组合根、统一主题/图标/样式库与主窗口
-├── tests/
-│   └── OctoDesk.UnitTests/       # xUnit 单元测试
-└── docs/                         # 技术方案与 UI 设计方案（v2.1）
-```
+## 连接与数据
 
----
+OctoDesk 使用 SSH 主机指纹确认服务器身份，首次连接时需要核验指纹，已保存的指纹发生变化时会阻止连接。服务器配置与受信任的主机指纹保存在本地 SQLite；选择保存密码或私钥口令时，凭据存放在 macOS Keychain。服务器配置导出不包含密码或私钥口令。
 
-## 4. 构建、测试与运行
+文件管理器的部分界面偏好可保存在远程用户目录的 `~/.octoDeskSSH/setting.json` 中。远程操作依赖服务器已有的 SSH/SFTP 服务和对应系统能力。
+
+## 从源码运行
+
+需要 macOS、.NET 10 SDK，以及可连接的 Linux SSH 服务器。项目使用 `global.json` 指定 SDK 配置。
 
 ```sh
-# 还原依赖
+git clone https://github.com/puppy-ai-project/octo-desk.git
+cd octo-desk
+
 dotnet restore OctoDesk.sln
-
-# 构建（Release）
-dotnet build OctoDesk.sln --no-restore -c Release
-
-# 运行单元测试
-dotnet test OctoDesk.sln --no-build -c Release
-
-# 启动桌面应用
-dotnet run --project src/OctoDesk.App/OctoDesk.App.csproj -c Release --no-build
+dotnet build OctoDesk.sln --no-restore
+dotnet run --project src/OctoDesk.App/OctoDesk.App.csproj --no-build
 ```
+
+默认的 Debug 构建会为随应用分发的默认应用包生成临时开发签名密钥。Release 构建需要通过 `OCTODESK_APP_SIGNING_KEY` 指定发布者的 P-256 PEM 私钥。
+
+## 项目结构
+
+```text
+src/
+  OctoDesk.Core/                      领域模型与接口
+  OctoDesk.Application/               应用服务和工作区协调
+  OctoDesk.Infrastructure/            SSH/SFTP、SQLite 和系统凭据
+  OctoDesk.Desktop/                   桌面窗口和视图模型
+  OctoDesk.Modules/                   文件管理、监控等界面模块
+  OctoDesk.Terminal/                  终端模块
+  OctoDesk.Applications.Abstractions/ 应用 SDK 契约
+  OctoDesk.Applications.Runtime/      应用运行时
+  OctoDesk.PackageManager/            应用包管理
+  OctoDesk.App/                       应用入口与主题
+apps/                                 图片及文件查看应用
+tools/                                应用打包工具
+tests/                                自动化测试
+docs/                                 技术与设计文档
+```
+
+## 许可证
+
+本项目采用 [GNU General Public License v3.0](LICENSE)。
