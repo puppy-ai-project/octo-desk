@@ -47,6 +47,12 @@ public partial class MainWindow : CustomWindow
     private readonly Avalonia.Threading.DispatcherTimer _windowSizeSaveTimer = new() { Interval = TimeSpan.FromMilliseconds(500) };
     private Size _normalWindowSize;
 
+    // 顶部多服务器 Tab 拖动换序状态
+    private WorkspaceTabViewModel? _draggingWorkspaceTab;
+    private Border? _draggingWorkspaceTabBorder;
+    private Point _workspaceTabDragStartPoint;
+    private bool _isWorkspaceTabDragging;
+
     public MainWindow(DesktopShellViewModel viewModel)
     {
         _viewModel = viewModel;
@@ -78,6 +84,12 @@ public partial class MainWindow : CustomWindow
         };
         _windowTransitionAnimator = new VirtualWindowTransitionAnimator(VirtualWindowsHost, WorkspaceDockControl);
         _windowTransitionAnimator.BindWindows(_viewModel.ActiveWindows);
+        if (WorkspaceTabsControl is not null)
+        {
+            WorkspaceTabsControl.PointerMoved += OnWorkspaceTabPointerMoved;
+            WorkspaceTabsControl.PointerReleased += OnWorkspaceTabPointerReleased;
+            WorkspaceTabsControl.PointerCaptureLost += OnWorkspaceTabPointerCaptureLost;
+        }
         AddHandler(PointerPressedEvent, OnWindowTunnelPointerPressed, RoutingStrategies.Tunnel, handledEventsToo: true);
         if (DesktopIconsCanvas is not null)
         {
@@ -1155,5 +1167,173 @@ public partial class MainWindow : CustomWindow
                 _viewModel.RequestDeleteHost(tab);
                 break;
         }
+    }
+
+    // ==================== 顶部多服务器 Tab 点击切换与拖动换序 ====================
+    private void OnWorkspaceTabsWheelChanged(object? sender, PointerWheelEventArgs e)
+    {
+        if (WorkspaceTabsScrollViewer is null) return;
+        var maxOffset = Math.Max(0, WorkspaceTabsScrollViewer.Extent.Width - WorkspaceTabsScrollViewer.Viewport.Width);
+        if (maxOffset <= 0) return;
+
+        // 兼容触控板水平滑动 (Delta.X) 与鼠标纵向滚轮 (Delta.Y)
+        var delta = Math.Abs(e.Delta.X) > 0.01 ? e.Delta.X : e.Delta.Y;
+        var nextX = Math.Clamp(WorkspaceTabsScrollViewer.Offset.X - delta * 48, 0, maxOffset);
+        WorkspaceTabsScrollViewer.Offset = new Vector(nextX, 0);
+        e.Handled = true;
+    }
+
+    private void OnWorkspaceTabPointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (sender is not Border { DataContext: WorkspaceTabViewModel tab } tabBorder)
+        {
+            return;
+        }
+
+        // 点击关闭按钮时不触发选中或拖动，交由按钮命令处理
+        if (e.Source is Control source && source.FindAncestorOfType<Button>() is not null)
+        {
+            e.Handled = false;
+            return;
+        }
+
+        if (!e.GetCurrentPoint(tabBorder).Properties.IsLeftButtonPressed)
+        {
+            return;
+        }
+
+        _viewModel.SelectWorkspace(tab);
+        _draggingWorkspaceTab = tab;
+        _draggingWorkspaceTabBorder = tabBorder;
+        _workspaceTabDragStartPoint = WorkspaceTabsControl is not null
+            ? e.GetPosition(WorkspaceTabsControl)
+            : e.GetPosition(this);
+        _isWorkspaceTabDragging = false;
+
+        // 捕获到静止的 WorkspaceTabsControl，避免 Move 重排容器时丢失指针捕获
+        if (WorkspaceTabsControl is not null)
+        {
+            e.Pointer.Capture(WorkspaceTabsControl);
+        }
+
+        e.Handled = true;
+    }
+
+    private void OnWorkspaceTabPointerMoved(object? sender, PointerEventArgs e)
+    {
+        if (_draggingWorkspaceTab is null || WorkspaceTabsControl is null)
+        {
+            return;
+        }
+
+        if (!e.GetCurrentPoint(WorkspaceTabsControl).Properties.IsLeftButtonPressed)
+        {
+            EndWorkspaceTabDrag(e.Pointer);
+            return;
+        }
+
+        var current = e.GetPosition(WorkspaceTabsControl);
+        if (!_isWorkspaceTabDragging)
+        {
+            if (Math.Abs(current.X - _workspaceTabDragStartPoint.X) < 5)
+            {
+                return;
+            }
+
+            _isWorkspaceTabDragging = true;
+            _draggingWorkspaceTabBorder?.Classes.Add("dragging");
+        }
+
+        var currentIndex = _viewModel.OpenWorkspaceTabs.IndexOf(_draggingWorkspaceTab);
+        if (currentIndex < 0)
+        {
+            EndWorkspaceTabDrag(e.Pointer);
+            return;
+        }
+
+        // 计算当前所有 Tab 在 WorkspaceTabsControl 中的水平范围，越过相邻 Tab 中点即刻实时换位
+        var tabBorders = WorkspaceTabsControl
+            .GetVisualDescendants()
+            .OfType<Border>()
+            .Where(b => b.Classes.Contains("workspace-tab") && b.DataContext is WorkspaceTabViewModel)
+            .Select(b =>
+            {
+                var origin = b.TranslatePoint(new Point(0, 0), WorkspaceTabsControl);
+                var left = origin?.X ?? 0;
+                var width = b.Bounds.Width;
+                return (Border: b, Tab: (WorkspaceTabViewModel)b.DataContext!, Left: left, CenterX: left + width * 0.5);
+            })
+            .OrderBy(x => x.Left)
+            .ToList();
+
+        var targetIndex = currentIndex;
+        for (var i = 0; i < tabBorders.Count; i++)
+        {
+            var item = tabBorders[i];
+            if (ReferenceEquals(item.Tab, _draggingWorkspaceTab)) continue;
+
+            var itemIndex = _viewModel.OpenWorkspaceTabs.IndexOf(item.Tab);
+            if (itemIndex < 0) continue;
+
+            if (itemIndex < currentIndex && current.X < item.CenterX)
+            {
+                targetIndex = Math.Min(targetIndex, itemIndex);
+            }
+            else if (itemIndex > currentIndex && current.X > item.CenterX)
+            {
+                targetIndex = Math.Max(targetIndex, itemIndex);
+            }
+        }
+
+        if (targetIndex != currentIndex)
+        {
+            _viewModel.MoveOpenWorkspaceTab(currentIndex, targetIndex);
+            // 重排后重新定位被拖 Tab 边框以保持 .dragging 视觉高亮
+            var updatedBorder = WorkspaceTabsControl
+                .GetVisualDescendants()
+                .OfType<Border>()
+                .FirstOrDefault(b => b.Classes.Contains("workspace-tab") && ReferenceEquals(b.DataContext, _draggingWorkspaceTab));
+            if (updatedBorder is not null && !ReferenceEquals(updatedBorder, _draggingWorkspaceTabBorder))
+            {
+                _draggingWorkspaceTabBorder?.Classes.Remove("dragging");
+                _draggingWorkspaceTabBorder = updatedBorder;
+                _draggingWorkspaceTabBorder.Classes.Add("dragging");
+            }
+        }
+
+        e.Handled = true;
+    }
+
+    private void OnWorkspaceTabPointerReleased(object? sender, PointerReleasedEventArgs e)
+    {
+        if (_draggingWorkspaceTab is null) return;
+        EndWorkspaceTabDrag(e.Pointer);
+        e.Handled = true;
+    }
+
+    private void OnWorkspaceTabPointerCaptureLost(object? sender, PointerCaptureLostEventArgs e)
+    {
+        EndWorkspaceTabDrag(null);
+    }
+
+    private void EndWorkspaceTabDrag(IPointer? pointer)
+    {
+        _draggingWorkspaceTabBorder?.Classes.Remove("dragging");
+        if (WorkspaceTabsControl is not null)
+        {
+            foreach (var b in WorkspaceTabsControl.GetVisualDescendants().OfType<Border>())
+            {
+                if (b.Classes.Contains("dragging")) b.Classes.Remove("dragging");
+            }
+        }
+
+        if (pointer is not null && ReferenceEquals(pointer.Captured, WorkspaceTabsControl))
+        {
+            pointer.Capture(null);
+        }
+
+        _draggingWorkspaceTab = null;
+        _draggingWorkspaceTabBorder = null;
+        _isWorkspaceTabDragging = false;
     }
 }

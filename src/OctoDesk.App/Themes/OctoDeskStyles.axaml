@@ -1085,4 +1085,82 @@
     <Setter Property="BorderBrush" Value="Transparent" />
     <Setter Property="BorderThickness" Value="0" />
   </Style>
+
+  <!-- ==================== 9. 顶部窗口多服务器 Tab（macOS Safari 双层悬浮胶囊 + 关闭与拖动换序） ==================== -->
+  <Style Selector="Border.workspace-tab">
+    <Setter Property="Background" Value="{DynamicResource TabInactiveBgBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource TabInactiveBorderBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="8" />
+    <Setter Property="Height" Value="28" />
+    <Setter Property="MinWidth" Value="116" />
+    <Setter Property="MaxWidth" Value="228" />
+    <Setter Property="Padding" Value="10,0,6,0" />
+    <Setter Property="Cursor" Value="Arrow" />
+    <Setter Property="Transitions">
+      <Transitions>
+        <BrushTransition Property="Background" Duration="0:0:0.14" />
+        <BrushTransition Property="BorderBrush" Duration="0:0:0.14" />
+        <DoubleTransition Property="Opacity" Duration="0:0:0.12" />
+      </Transitions>
+    </Setter>
+  </Style>
+  <Style Selector="Border.workspace-tab TextBlock.tab-title">
+    <Setter Property="Foreground" Value="{DynamicResource MutedBrush}" />
+    <Setter Property="FontWeight" Value="Medium" />
+  </Style>
+  <Style Selector="Border.workspace-tab:pointerover">
+    <Setter Property="Background" Value="{DynamicResource TabHoverBgBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource TabHoverBorderBrush}" />
+  </Style>
+  <Style Selector="Border.workspace-tab:pointerover TextBlock.tab-title">
+    <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+  </Style>
+  <Style Selector="Border.workspace-tab.active">
+    <Setter Property="Background" Value="{DynamicResource TabActiveBgBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource TabActiveBorderBrush}" />
+    <Setter Property="BoxShadow" Value="0 1 5 0 #1C000000, 0 0.5 1 0 #10000000" />
+  </Style>
+  <Style Selector="Border.workspace-tab.active TextBlock.tab-title">
+    <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+  </Style>
+  <Style Selector="Border.workspace-tab.active:pointerover">
+    <Setter Property="Background" Value="{DynamicResource TabActiveBgBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource TabActiveBorderBrush}" />
+  </Style>
+  <Style Selector="Border.workspace-tab.dragging">
+    <Setter Property="Opacity" Value="0.92" />
+    <Setter Property="BoxShadow" Value="0 6 16 0 #2A000000" />
+  </Style>
+
+  <!-- Tab 右侧关闭按钮：未激活默认隐藏、悬停平滑浮现；激活柔和常驻、悬停高亮圆底 -->
+  <Style Selector="Button.tab-close-btn">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Width" Value="18" />
+    <Setter Property="Height" Value="18" />
+    <Setter Property="CornerRadius" Value="9" />
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="Opacity" Value="0" />
+    <Setter Property="Cursor" Value="Arrow" />
+    <Setter Property="Transitions">
+      <Transitions>
+        <DoubleTransition Property="Opacity" Duration="0:0:0.12" />
+      </Transitions>
+    </Setter>
+  </Style>
+  <Style Selector="Border.workspace-tab.active Button.tab-close-btn">
+    <Setter Property="Opacity" Value="0.58" />
+  </Style>
+  <Style Selector="Border.workspace-tab:pointerover Button.tab-close-btn">
+    <Setter Property="Opacity" Value="0.82" />
+  </Style>
+  <Style Selector="Button.tab-close-btn:pointerover">
+    <Setter Property="Opacity" Value="1" />
+  </Style>
+  <Style Selector="Button.tab-close-btn:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource HoverBrush}" />
+  </Style>
 </Styles>

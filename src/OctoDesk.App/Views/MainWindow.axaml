@@ -50,42 +50,69 @@
             </Button>
           </StackPanel>
 
-          <ScrollViewer Grid.Column="1" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
-            <ItemsControl ItemsSource="{Binding Workspaces}">
+          <ScrollViewer x:Name="WorkspaceTabsScrollViewer"
+                        Grid.Column="1"
+                        HorizontalScrollBarVisibility="Hidden"
+                        VerticalScrollBarVisibility="Disabled"
+                        PointerWheelChanged="OnWorkspaceTabsWheelChanged">
+            <ItemsControl x:Name="WorkspaceTabsControl" ItemsSource="{Binding OpenWorkspaceTabs}">
               <ItemsControl.ItemsPanel>
                 <ItemsPanelTemplate>
-                  <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center" />
+                  <StackPanel x:Name="WorkspaceTabsPanel" Orientation="Horizontal" Spacing="5" VerticalAlignment="Center" />
                 </ItemsPanelTemplate>
               </ItemsControl.ItemsPanel>
               <ItemsControl.ItemTemplate>
                 <DataTemplate x:DataType="vm:WorkspaceTabViewModel">
-                  <Button Command="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).SelectWorkspaceCommand}"
-                          CommandParameter="{Binding}"
-                          Padding="10,4"
-                          Height="28"
-                          MinWidth="156"
-                          CornerRadius="7"
-                          BorderThickness="1"
-                          Background="{Binding IsActive, Converter={StaticResource BoolToTabBgConverter}}"
-                          BorderBrush="{Binding IsActive, Converter={StaticResource BoolToTabBorderConverter}}">
-                    <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
-                      <Ellipse Width="7" Height="7"
-                               Fill="{Binding IsConnected, Converter={StaticResource BoolToStatusBrushConverter}}" />
-                      <TextBlock Text="{Binding Name}" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" />
-                      <Border IsVisible="{Binding IsProduction}"
-                              Background="{DynamicResource DangerSoftBrush}"
-                              CornerRadius="999"
-                              Padding="6,1">
-                        <TextBlock Text="生产" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource DangerBrush}" />
-                      </Border>
-                      <Border IsVisible="{Binding IsStaging}"
-                              Background="{DynamicResource WarningSoftBrush}"
-                              CornerRadius="999"
-                              Padding="6,1">
-                        <TextBlock Text="测试" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource WarningBrush}" />
-                      </Border>
-                    </StackPanel>
-                  </Button>
+                  <Border Classes="workspace-tab"
+                          Classes.active="{Binding IsActive}"
+                          ToolTip.Tip="{Binding AddressDisplay}"
+                          PointerPressed="OnWorkspaceTabPointerPressed"
+                          PointerMoved="OnWorkspaceTabPointerMoved"
+                          PointerReleased="OnWorkspaceTabPointerReleased"
+                          PointerCaptureLost="OnWorkspaceTabPointerCaptureLost">
+                    <Grid ColumnDefinitions="Auto,*,Auto,Auto" VerticalAlignment="Center">
+                      <!-- 连接状态三态指示灯（在线绿 / 重连黄 / 未连接灰） -->
+                      <Grid Grid.Column="0" Width="10" Height="10" Margin="0,0,7,0" VerticalAlignment="Center">
+                        <Ellipse Width="7" Height="7" IsVisible="{Binding IsConnected}" Fill="{DynamicResource SuccessBrush}" />
+                        <Ellipse Width="7" Height="7" IsVisible="{Binding IsConnectingOrReconnecting}" Fill="{DynamicResource WarningBrush}" />
+                        <Ellipse Width="7" Height="7" IsVisible="{Binding IsDisconnected}" Fill="{DynamicResource MutedBrush}" Opacity="0.45" />
+                      </Grid>
+
+                      <TextBlock Grid.Column="1"
+                                 Classes="tab-title"
+                                 Text="{Binding Name}"
+                                 FontSize="12"
+                                 TextTrimming="CharacterEllipsis"
+                                 VerticalAlignment="Center" />
+
+                      <StackPanel Grid.Column="2" Orientation="Horizontal" Margin="6,0,0,0" VerticalAlignment="Center">
+                        <Border IsVisible="{Binding IsProduction}"
+                                Background="{DynamicResource DangerSoftBrush}"
+                                CornerRadius="4"
+                                Padding="5,1">
+                          <TextBlock Text="生产" FontSize="9.5" FontWeight="SemiBold" Foreground="{DynamicResource DangerTextBrush}" />
+                        </Border>
+                        <Border IsVisible="{Binding IsStaging}"
+                                Background="{DynamicResource WarningSoftBrush}"
+                                CornerRadius="4"
+                                Padding="5,1">
+                          <TextBlock Text="测试" FontSize="9.5" FontWeight="SemiBold" Foreground="{DynamicResource WarningTextBrush}" />
+                        </Border>
+                      </StackPanel>
+
+                      <Button Grid.Column="3"
+                              Classes="tab-close-btn"
+                              Margin="5,0,0,0"
+                              Command="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).CloseWorkspaceTabCommand}"
+                              CommandParameter="{Binding}"
+                              ToolTip.Tip="关闭标签页"
+                              VerticalAlignment="Center">
+                        <Viewbox Width="9" Height="9">
+                          <Path Width="24" Height="24" Data="{DynamicResource IconCloseSmall}" Stroke="{DynamicResource MutedBrush}" StrokeThickness="2.2" StrokeLineCap="Round" />
+                        </Viewbox>
+                      </Button>
+                    </Grid>
+                  </Border>
                 </DataTemplate>
               </ItemsControl.ItemTemplate>
             </ItemsControl>

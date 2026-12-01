@@ -1195,13 +1195,16 @@ public sealed partial class DesktopShellTests
         Assert.True(dbTab.IsFavorite);
         Assert.Equal(2, vm.FavoriteHostCount);
 
-        // 克隆配置
+        // 克隆配置：唯一序号命名（名称(1)、名称(2)）
         vm.DuplicateHost(dbTab);
         Assert.True(vm.IsAddHostDialogOpen);
-        Assert.Equal("测试数据库 副本", vm.NewHostName);
+        Assert.Equal("测试数据库(1)", vm.NewHostName);
         Assert.Equal("10.2.0.20", vm.NewHostAddress);
         Assert.Equal("2222", vm.NewHostPortText);
         Assert.Equal("数据层", vm.NewHostGroupName);
+
+        Assert.Equal("本机(2)", DesktopShellViewModel.GenerateUniqueDuplicateHostName("本机(1)", ["本机", "本机(1)"]));
+        Assert.Equal("本机(3)", DesktopShellViewModel.GenerateUniqueDuplicateHostName("本机", ["本机", "本机(1)", "本机(2)"]));
 
         // 删除服务器必须输入 1 确认，且删除后留在服务器管理页
         vm.CancelAddHostDialog();
@@ -1216,5 +1219,77 @@ public sealed partial class DesktopShellTests
         await vm.ConfirmDialogActionAsync(CancellationToken.None);
         Assert.Single(vm.Workspaces);
         Assert.True(vm.IsServerManagerOpen);
+    }
+
+    [Fact]
+    public async Task OpenWorkspaceTabs_ShouldPersistOrderCloseAndRestoreIndependently()
+    {
+        var tempCache = Path.Combine(Path.GetTempPath(), $"octodesk-opentabs-{Guid.NewGuid():N}.json");
+        try
+        {
+            var hostA = new HostProfile(Guid.NewGuid(), "节点 A", "10.0.1.1", 22, "ubuntu", ServerEnvironment.Production, "分组1", "Ubuntu", false);
+            var hostB = new HostProfile(Guid.NewGuid(), "节点 B", "10.0.1.2", 22, "ubuntu", ServerEnvironment.Staging, "分组1", "Ubuntu", false);
+            var hostC = new HostProfile(Guid.NewGuid(), "节点 C", "10.0.1.3", 22, "ubuntu", ServerEnvironment.Development, "分组1", "Ubuntu", false);
+
+            var ssh = new StubSshSessionManager();
+            var repo = new InMemoryHostRepository(hostA, hostB, hostC);
+            var hostService = new HostManagementService(repo, new NoopCredentialStore());
+            var store = new OctoDesk.Desktop.Services.OpenTabsStore(tempCache);
+
+            using (var vm = new DesktopShellViewModel(ssh, hostService, openTabsStore: store))
+            {
+                await vm.LoadSavedHostsAsync();
+                // 全部已保存 3 台，但首次无缓存只默认打开第 1 台
+                Assert.Equal(3, vm.Workspaces.Count);
+                Assert.Single(vm.OpenWorkspaceTabs);
+                Assert.Equal(hostA.HostId, vm.OpenWorkspaceTabs[0].Host.HostId);
+
+                // 再打开节点 B 和节点 C，并把节点 C 拖到最前面（顺序变为 C, A, B）
+                vm.SelectWorkspace(vm.Workspaces.First(w => w.Host.HostId == hostB.HostId));
+                vm.SelectWorkspace(vm.Workspaces.First(w => w.Host.HostId == hostC.HostId));
+                Assert.Equal(3, vm.OpenWorkspaceTabs.Count);
+
+                vm.MoveOpenWorkspaceTab(2, 0);
+                Assert.Equal([hostC.HostId, hostA.HostId, hostB.HostId], vm.OpenWorkspaceTabs.Select(t => t.Host.HostId).ToArray());
+
+                // 关闭节点 A：不删除服务器配置，剩余 [C, B]
+                var tabA = vm.OpenWorkspaceTabs.First(t => t.Host.HostId == hostA.HostId);
+                await vm.CloseWorkspaceTabAsync(tabA, CancellationToken.None);
+                Assert.Equal(3, vm.Workspaces.Count);
+                Assert.Equal([hostC.HostId, hostB.HostId], vm.OpenWorkspaceTabs.Select(t => t.Host.HostId).ToArray());
+            }
+
+            // 模拟重启：新 ViewModel 应从独立缓存精准还原 [C, B] 与激活项 C
+            using (var vm2 = new DesktopShellViewModel(ssh, hostService, openTabsStore: store))
+            {
+                await vm2.LoadSavedHostsAsync();
+                Assert.Equal(3, vm2.Workspaces.Count);
+                Assert.Equal([hostC.HostId, hostB.HostId], vm2.OpenWorkspaceTabs.Select(t => t.Host.HostId).ToArray());
+                Assert.Equal(hostC.HostId, vm2.ActiveWorkspace?.Host.HostId);
+
+                // 关闭所有 Tab
+                foreach (var tab in vm2.OpenWorkspaceTabs.ToList())
+                {
+                    await vm2.CloseWorkspaceTabAsync(tab, CancellationToken.None);
+                }
+
+                Assert.Empty(vm2.OpenWorkspaceTabs);
+                Assert.Null(vm2.ActiveWorkspace);
+                Assert.True(vm2.IsServerManagerOpen);
+            }
+
+            // 再次重启：应保持空 Tab 栏并直接显示服务器管理页
+            using (var vm3 = new DesktopShellViewModel(ssh, hostService, openTabsStore: store))
+            {
+                await vm3.LoadSavedHostsAsync();
+                Assert.Empty(vm3.OpenWorkspaceTabs);
+                Assert.Null(vm3.ActiveWorkspace);
+                Assert.True(vm3.IsServerManagerOpen);
+            }
+        }
+        finally
+        {
+            if (File.Exists(tempCache)) File.Delete(tempCache);
+        }
     }
 }

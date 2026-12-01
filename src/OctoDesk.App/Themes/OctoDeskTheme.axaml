@@ -24,6 +24,12 @@
       <Color x:Key="SurfaceSecondaryColor">#F3F5F8</Color>
       <Color x:Key="SurfaceSidebarColor">#EEF1F6</Color>
       <Color x:Key="TabBarColor">#E8EDF4</Color>
+      <Color x:Key="TabInactiveBgColor">#54FFFFFF</Color>
+      <Color x:Key="TabInactiveBorderColor">#18172334</Color>
+      <Color x:Key="TabActiveBgColor">#FFFFFF</Color>
+      <Color x:Key="TabActiveBorderColor">#C7D1DF</Color>
+      <Color x:Key="TabHoverBgColor">#96FFFFFF</Color>
+      <Color x:Key="TabHoverBorderColor">#28172334</Color>
       <Color x:Key="MenuBarColor">#F4F6FA</Color>
       <Color x:Key="DockColor">#1E2533</Color>
       <Color x:Key="DockGlassBorderColor">#58FFFFFF</Color>
@@ -76,6 +82,12 @@
       <Color x:Key="SurfaceSecondaryColor">#2C3340</Color>
       <Color x:Key="SurfaceSidebarColor">#1E232D</Color>
       <Color x:Key="TabBarColor">#191E28</Color>
+      <Color x:Key="TabInactiveBgColor">#12FFFFFF</Color>
+      <Color x:Key="TabInactiveBorderColor">#18FFFFFF</Color>
+      <Color x:Key="TabActiveBgColor">#2D3645</Color>
+      <Color x:Key="TabActiveBorderColor">#4D5B70</Color>
+      <Color x:Key="TabHoverBgColor">#22FFFFFF</Color>
+      <Color x:Key="TabHoverBorderColor">#2CFFFFFF</Color>
       <Color x:Key="MenuBarColor">#1C212B</Color>
       <Color x:Key="DockColor">#141923</Color>
       <Color x:Key="DockGlassBorderColor">#48FFFFFF</Color>
@@ -127,6 +139,12 @@
   <SolidColorBrush x:Key="SurfaceSecondaryBrush" Color="{DynamicResource SurfaceSecondaryColor}" />
   <SolidColorBrush x:Key="SurfaceSidebarBrush" Color="{DynamicResource SurfaceSidebarColor}" />
   <SolidColorBrush x:Key="TabBarBrush" Color="{DynamicResource TabBarColor}" />
+  <SolidColorBrush x:Key="TabInactiveBgBrush" Color="{DynamicResource TabInactiveBgColor}" />
+  <SolidColorBrush x:Key="TabInactiveBorderBrush" Color="{DynamicResource TabInactiveBorderColor}" />
+  <SolidColorBrush x:Key="TabActiveBgBrush" Color="{DynamicResource TabActiveBgColor}" />
+  <SolidColorBrush x:Key="TabActiveBorderBrush" Color="{DynamicResource TabActiveBorderColor}" />
+  <SolidColorBrush x:Key="TabHoverBgBrush" Color="{DynamicResource TabHoverBgColor}" />
+  <SolidColorBrush x:Key="TabHoverBorderBrush" Color="{DynamicResource TabHoverBorderColor}" />
   <SolidColorBrush x:Key="MenuBarBrush" Color="{DynamicResource MenuBarColor}" />
   <SolidColorBrush x:Key="DockBrush" Color="{DynamicResource DockColor}" />
   <SolidColorBrush x:Key="DockGlassBorderBrush" Color="{DynamicResource DockGlassBorderColor}" />

@@ -23,6 +23,7 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
     private readonly ISshSessionManager _sshSessionManager;
     private readonly HostManagementService _hostManagementService;
     private readonly AppUpdateService _appUpdateService;
+    private readonly OpenTabsStore _openTabsStore;
     private readonly bool _ownsAppUpdateService;
     private readonly RemoteThumbnailService _thumbnailService;
     private readonly ExternalEditorService _externalEditorService;
@@ -42,12 +43,14 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
         ISshSessionManager sshSessionManager,
         HostManagementService hostManagementService,
         OctoDesk.Applications.Runtime.BundledApplication? applications = null,
-        AppUpdateService? appUpdateService = null)
+        AppUpdateService? appUpdateService = null,
+        OpenTabsStore? openTabsStore = null)
     {
         _applications = applications;
         _editor = applications?.CreateSibling("text");
         _sshSessionManager = sshSessionManager;
         _hostManagementService = hostManagementService;
+        _openTabsStore = openTabsStore ?? OpenTabsStore.CreateInMemory();
         if (appUpdateService is null)
         {
             _appUpdateService = new AppUpdateService();
@@ -102,6 +105,7 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
     public string CredentialProviderHint => $"将密码/口令安全保存到系统凭据库（{_hostManagementService.CredentialProviderName}），不在本地数据库存明文";
 
     public ObservableCollection<WorkspaceTabViewModel> Workspaces { get; }
+    public ObservableCollection<WorkspaceTabViewModel> OpenWorkspaceTabs { get; } = [];
     public ObservableCollection<HostProfile> SavedHosts { get; }
     public ObservableCollection<ServerManagerNavItem> ServerManagerSystemNavItems { get; } = [];
     public ObservableCollection<ServerManagerNavItem> ServerManagerGroupNavItems { get; } = [];
@@ -1800,21 +1804,68 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
             OnPropertyChanged(nameof(HasNoSavedHosts));
             RefreshServerManagerView();
 
-            if (Workspaces.Count > 0)
-            {
-                SelectWorkspace(Workspaces[0]);
-                IsServerManagerOpen = false;
-            }
-            else
-            {
-                ActiveWorkspace = null;
-                IsServerManagerOpen = true;
-            }
+            RestoreOpenWorkspaceTabs();
         }
         catch (Exception ex)
         {
             ShowDialog("读取本地服务器列表失败", ex.Message);
         }
+    }
+
+    private void RestoreOpenWorkspaceTabs()
+    {
+        OpenWorkspaceTabs.Clear();
+        var workspaceByHostId = Workspaces.ToDictionary(w => w.Host.HostId);
+        var snapshot = _openTabsStore.Load();
+
+        if (snapshot is not null)
+        {
+            foreach (var hostId in snapshot.OpenHostIds)
+            {
+                if (workspaceByHostId.TryGetValue(hostId, out var tab))
+                {
+                    OpenWorkspaceTabs.Add(tab);
+                }
+            }
+
+            // 用户显式关闭了全部 Tab（缓存为空数组）：保留空 Tab 栏并显示服务器管理页
+            if (snapshot.OpenHostIds.Count == 0)
+            {
+                ActiveWorkspace = null;
+                IsServerManagerOpen = true;
+                return;
+            }
+
+            if (OpenWorkspaceTabs.Count > 0)
+            {
+                var target = snapshot.ActiveHostId.HasValue
+                    ? OpenWorkspaceTabs.FirstOrDefault(t => t.Host.HostId == snapshot.ActiveHostId.Value) ?? OpenWorkspaceTabs[0]
+                    : OpenWorkspaceTabs[0];
+                SelectWorkspace(target);
+                IsServerManagerOpen = false;
+                return;
+            }
+        }
+
+        // 首次启动无缓存（或旧缓存中的主机均已不存在）：默认打开首台服务器并写入独立缓存
+        if (Workspaces.Count > 0)
+        {
+            SelectWorkspace(Workspaces[0]);
+            IsServerManagerOpen = false;
+        }
+        else
+        {
+            ActiveWorkspace = null;
+            IsServerManagerOpen = true;
+            SaveOpenTabsState();
+        }
+    }
+
+    private void SaveOpenTabsState()
+    {
+        _openTabsStore.Save(
+            OpenWorkspaceTabs.Select(t => t.Host.HostId),
+            ActiveWorkspace?.Host.HostId);
     }
 
     [RelayCommand]
@@ -2078,7 +2129,7 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
     {
         if (tab is null) return;
         OpenAddHostDialog();
-        NewHostName = $"{tab.Host.Name} 副本";
+        NewHostName = GenerateUniqueDuplicateHostName(tab.Host.Name, SavedHosts.Select(h => h.Name));
         NewHostAddress = tab.Host.Address;
         NewHostPortText = tab.Host.Port.ToString();
         NewHostUsername = tab.Host.Username;
@@ -2088,6 +2139,75 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
         NewHostPrivateKeyPath = tab.Host.PrivateKeyPath ?? "~/.ssh/id_ed25519";
         NewHostIsFavorite = tab.Host.IsFavorite;
         NewHostSaveCredential = true;
+
+        // 复制配置时一并带出原主机密码/口令（仅驻留内存并默认掩码隐藏，不落盘不记录日志）
+        if (!string.IsNullOrEmpty(tab.RuntimeReconnectSecret))
+        {
+            NewHostSecret = tab.RuntimeReconnectSecret;
+            return;
+        }
+
+        if (!string.IsNullOrWhiteSpace(tab.Host.CredentialRef))
+        {
+            var sourceHost = tab.Host;
+            _ = LoadDuplicatedHostSecretAsync(sourceHost);
+        }
+    }
+
+    private async Task LoadDuplicatedHostSecretAsync(HostProfile sourceHost)
+    {
+        var secret = await _hostManagementService.GetHostSecretAsync(sourceHost, CancellationToken.None).ConfigureAwait(false);
+        if (string.IsNullOrEmpty(secret)) return;
+
+        PostToUi(() =>
+        {
+            if (IsAddHostDialogOpen && _editingHost is null && string.IsNullOrEmpty(NewHostSecret))
+            {
+                NewHostSecret = secret;
+            }
+        });
+    }
+
+    /// <summary>
+    /// 为复制服务器生成不重复的名称：若已有「名称」则依次生成「名称(1)」「名称(2)」……
+    /// 若从「名称(1)」继续复制，会自动提取基础名并递增序号，避免出现「名称(1)(1)」。
+    /// </summary>
+    public static string GenerateUniqueDuplicateHostName(string sourceName, IEnumerable<string> existingNames)
+    {
+        var trimmed = (sourceName ?? string.Empty).Trim();
+        if (string.IsNullOrEmpty(trimmed)) trimmed = "服务器";
+
+        var existingSet = new HashSet<string>(
+            existingNames.Where(n => !string.IsNullOrWhiteSpace(n)).Select(n => n.Trim()),
+            StringComparer.OrdinalIgnoreCase);
+
+        // 若源名称本身以 "(数字)" 结尾，提取基础名称
+        var baseName = trimmed;
+        var openIdx = trimmed.LastIndexOf('(');
+        if (openIdx > 0 && trimmed.EndsWith(')'))
+        {
+            var inner = trimmed.Substring(openIdx + 1, trimmed.Length - openIdx - 2);
+            if (int.TryParse(inner, out _))
+            {
+                baseName = trimmed[..openIdx].TrimEnd();
+            }
+        }
+
+        if (!existingSet.Contains(baseName))
+        {
+            return baseName;
+        }
+
+        for (var i = 1; i < int.MaxValue; i++)
+        {
+            var candidate = $"{baseName}({i})";
+            if (!existingSet.Contains(candidate))
+            {
+                return candidate;
+            }
+        }
+
+        return $"{baseName}({Guid.NewGuid():N})";
     }
 
     [RelayCommand]
@@ -2213,6 +2333,11 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
             return;
         }
 
+        if (!OpenWorkspaceTabs.Contains(tab))
+        {
+            OpenWorkspaceTabs.Add(tab);
+        }
+
         foreach (var item in Workspaces)
         {
             item.IsActive = item.WorkspaceId == tab.WorkspaceId;
@@ -2233,6 +2358,64 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
         SelectedService = tab.Services.FirstOrDefault();
 
         RestartMetricsPollingIfConnected(tab);
+        SaveOpenTabsState();
+    }
+
+    [RelayCommand]
+    public async Task CloseWorkspaceTabAsync(WorkspaceTabViewModel? tab, CancellationToken cancellationToken)
+    {
+        if (tab is null) return;
+
+        var removedIndex = OpenWorkspaceTabs.IndexOf(tab);
+        if (removedIndex < 0) return;
+
+        // 关闭 Tab 前先安全断开连接并停止心跳（不删除服务器配置，随时可在服务器管理中重新打开）
+        if (tab.IsConnected || tab.IsConnectingOrReconnecting)
+        {
+            await DisconnectWorkspaceAsync(tab, cancellationToken);
+        }
+
+        OpenWorkspaceTabs.Remove(tab);
+        tab.IsActive = false;
+
+        if (ActiveWorkspace == tab)
+        {
+            var wasServerManagerOpen = IsServerManagerOpen;
+            if (OpenWorkspaceTabs.Count > 0)
+            {
+                var nextIndex = Math.Clamp(removedIndex, 0, OpenWorkspaceTabs.Count - 1);
+                SelectWorkspace(OpenWorkspaceTabs[nextIndex]);
+                if (wasServerManagerOpen) IsServerManagerOpen = true;
+            }
+            else
+            {
+                StopMetricsPolling();
+                ActiveWorkspace = null;
+                ActiveWindows = [];
+                OnPropertyChanged(nameof(ActiveWindows));
+                NotifyDockRunningStates();
+                OnPropertyChanged(nameof(RunningApplicationWindows));
+                IsServerManagerOpen = true;
+                SaveOpenTabsState();
+            }
+        }
+        else
+        {
+            SaveOpenTabsState();
+        }
+    }
+
+    public void MoveOpenWorkspaceTab(int fromIndex, int toIndex)
+    {
+        if (fromIndex == toIndex ||
+            fromIndex < 0 || fromIndex >= OpenWorkspaceTabs.Count ||
+            toIndex < 0 || toIndex >= OpenWorkspaceTabs.Count)
+        {
+            return;
+        }
+
+        OpenWorkspaceTabs.Move(fromIndex, toIndex);
+        SaveOpenTabsState();
     }
 
     [RelayCommand]
@@ -3927,15 +4110,17 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
                 var stayInServerManager = IsServerManagerOpen;
                 await _hostManagementService.DeleteHostAsync(hostTab.Host, cancellationToken);
                 SavedHosts.Remove(hostTab.Host);
+                OpenWorkspaceTabs.Remove(hostTab);
                 Workspaces.Remove(hostTab);
                 _windowsByWorkspace.Remove(hostTab.WorkspaceId);
                 _sessionSecrets.TryRemove(hostTab.WorkspaceId, out _);
                 if (ActiveWorkspace == hostTab)
                 {
                     ActiveWorkspace = null;
-                    if (Workspaces.FirstOrDefault() is { } next) SelectWorkspace(next);
+                    if (OpenWorkspaceTabs.FirstOrDefault() is { } next) SelectWorkspace(next);
                 }
-                IsServerManagerOpen = stayInServerManager || Workspaces.Count == 0;
+                IsServerManagerOpen = stayInServerManager || OpenWorkspaceTabs.Count == 0;
+                SaveOpenTabsState();
                 OnPropertyChanged(nameof(SavedHostCount)); OnPropertyChanged(nameof(HasNoSavedHosts));
                 RefreshServerManagerView();
             }

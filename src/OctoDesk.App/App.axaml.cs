@@ -59,6 +59,7 @@ public partial class App : Avalonia.Application
         services.AddSingleton<ICredentialStore, PlatformCredentialStore>();
         services.AddSingleton<HostManagementService>();
         services.AddSingleton<AppUpdateService>();
+        services.AddSingleton<OctoDesk.Desktop.Services.OpenTabsStore>();
         services.AddSingleton<ISshSessionManager, SshNetSessionManager>();
         services.AddSingleton(_ => new OctoDesk.Applications.Runtime.BundledApplication(typeof(App).Assembly,
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "OctoDesk", "apps")));
