@@ -44,7 +44,7 @@ public static class VirtualWindowFactory
                 "services",
                 VirtualWindowKind.ServiceManager,
                 "服务管理",
-                $"systemd · {host.Name}",
+                host.Name,
                 Left: 120,
                 Top: 48,
                 Width: 960,

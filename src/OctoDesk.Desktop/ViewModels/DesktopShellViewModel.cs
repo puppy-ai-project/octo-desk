@@ -4163,11 +4163,15 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
         DialogConfirmInput = string.Empty;
         DialogConfirmButtonText = "确认执行";
         IsDialogConfirmMode = true;
+        var isMacTarget = ActiveWorkspace.Metrics?.OsPrettyName?.Contains("macOS", StringComparison.OrdinalIgnoreCase) == true;
+        var previewCmd = isMacTarget
+            ? $"launchctl {actionName} {_pendingActionUnit}"
+            : $"systemctl {actionName} -- {_pendingActionUnit}";
         DialogTitle = $"确认执行服务操作：{actionName}";
         DialogMessage =
             $"目标服务器：{ActiveWorkspace.Name}（{ActiveWorkspace.AddressDisplay}）\n" +
             $"服务单元：{_pendingActionUnit}\n" +
-            $"预计命令：systemctl {actionName} -- {_pendingActionUnit}\n\n" +
+            $"预计命令：{previewCmd}\n\n" +
             "该操作将直接作用于远端服务器，请确认是否继续。";
         IsDialogOpen = true;
     }
@@ -4358,6 +4362,7 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
             win.IsFocused = false;
         }
 
+        var wasVisible = target.IsVisibleOnDesktop;
         if (!target.IsOpen)
         {
             var (resolvedWidth, resolvedHeight) = ResolveVirtualWindowSize(target.CategoryKey, target.Width, target.Height);
@@ -4374,6 +4379,37 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
         target.IsFocused = true;
         target.ZIndex = ++_topZIndex;
         NotifyDockRunningStates();
+
+        // 活动监视器从关闭/最小化变为可见时，异步触发采样（首次无速率基线时 400ms 后自动补采第 2 次快速出曲线）
+        if (!wasVisible &&
+            string.Equals(target.WindowKey, "monitor", StringComparison.Ordinal) &&
+            !IsMonitorPaused &&
+            ActiveWorkspace is { IsConnected: true } activeTab)
+        {
+            _ = TriggerMonitorOpenSampleAsync(activeTab);
+        }
+    }
+
+    private async Task TriggerMonitorOpenSampleAsync(WorkspaceTabViewModel tab)
+    {
+        try
+        {
+            await SampleMetricsOnceAsync(tab, CancellationToken.None).ConfigureAwait(false);
+            if (tab.IsConnected &&
+                !IsMonitorPaused &&
+                IsMonitorWindowVisible(tab) &&
+                tab.Metrics is { NetworkRxBytesPerSec: null })
+            {
+                await Task.Delay(400).ConfigureAwait(false);
+                if (tab.IsConnected && !IsMonitorPaused && IsMonitorWindowVisible(tab))
+                {
+                    await SampleMetricsOnceAsync(tab, CancellationToken.None).ConfigureAwait(false);
+                }
+            }
+        }
+        catch
+        {
+        }
     }
 
     private void OpenOrFocusWindowForWorkspace(WorkspaceTabViewModel tab, string windowKey)
@@ -4387,6 +4423,7 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
             win.IsFocused = false;
         }
 
+        var wasVisible = target.IsVisibleOnDesktop;
         if (!target.IsOpen)
         {
             var (resolvedWidth, resolvedHeight) = ResolveVirtualWindowSize(target.CategoryKey, target.Width, target.Height);
@@ -4403,6 +4440,14 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
         target.IsFocused = true;
         target.ZIndex = ++_topZIndex;
         NotifyDockRunningStates();
+
+        if (!wasVisible &&
+            string.Equals(target.WindowKey, "monitor", StringComparison.Ordinal) &&
+            !IsMonitorPaused &&
+            tab.IsConnected)
+        {
+            _ = SampleMetricsOnceAsync(tab, CancellationToken.None);
+        }
     }
 
     private double _desktopViewportWidth = 1280;
@@ -4772,7 +4817,7 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
             await Task.WhenAll(
                 LoadRemoteSettingsInternalAsync(tab, cancellationToken),
                 LoadDirectoryInternalAsync(tab, tab.HomeDirectory, pushHistory: true, cancellationToken),
-                SampleMetricsOnceAsync(tab, cancellationToken),
+                IsMonitorWindowVisible(tab) ? SampleMetricsOnceAsync(tab, cancellationToken) : Task.CompletedTask,
                 LoadServicesInternalAsync(tab, cancellationToken));
 
             RestartMetricsPollingIfConnected(tab);
@@ -5280,7 +5325,7 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
                         var refreshDir = GetActiveFileManagerWindow(tab)?.CurrentPath ?? tab.CurrentPath;
                         await Task.WhenAll(
                             LoadDirectoryInternalAsync(tab, refreshDir, pushHistory: false, token),
-                            SampleMetricsOnceAsync(tab, token),
+                            IsMonitorWindowVisible(tab) ? SampleMetricsOnceAsync(tab, token) : Task.CompletedTask,
                             LoadServicesInternalAsync(tab, token)).ConfigureAwait(false);
                         await _externalEditorService.NotifyWorkspaceReconnectedAsync(tab.Host.HostId, data.SessionId).ConfigureAwait(false);
                         break;
@@ -5326,6 +5371,12 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
         _ = RunDirectoryAutoRefreshLoopAsync(tab, token);
     }
 
+    private bool IsMonitorWindowVisible(WorkspaceTabViewModel tab)
+    {
+        if (!_windowsByWorkspace.TryGetValue(tab.WorkspaceId, out var windows)) return false;
+        return windows.Any(w => string.Equals(w.WindowKey, "monitor", StringComparison.Ordinal) && w.IsVisibleOnDesktop);
+    }
+
     private async Task RunMetricsLoopAsync(WorkspaceTabViewModel tab, CancellationToken token)
     {
         var intervalSec = Math.Clamp(MonitorRefreshIntervalSeconds, 1, 30);
@@ -5339,7 +5390,8 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
                     break;
                 }
 
-                if (IsMonitorPaused)
+                // 仅当活动监视器窗口处于打开且未最小化状态时才执行后台采样，避免无意义的远端开销
+                if (IsMonitorPaused || !IsMonitorWindowVisible(tab))
                 {
                     continue;
                 }

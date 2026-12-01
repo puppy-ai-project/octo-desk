@@ -493,6 +493,10 @@ public sealed partial class DesktopShellTests
         Assert.True(vm.ActiveWorkspace?.IsConnected);
         Assert.Single(vm.ActiveWorkspace!.Files);
         Assert.Equal("app", vm.ActiveWorkspace.Files[0].Name);
+        // 活动监视器窗口未打开时不后台采样；打开活动监视器后立即触发采样
+        Assert.Equal("未知", vm.ActiveWorkspace.CpuSummary);
+        vm.OpenOrFocusWindow("monitor");
+        await Task.Delay(50);
         Assert.Equal("15.2%", vm.ActiveWorkspace.CpuSummary);
         Assert.Single(vm.ActiveWorkspace.Services);
         Assert.True(vm.ActiveWorkspace.IsFileGridView);
@@ -1485,9 +1489,9 @@ public sealed partial class DesktopShellTests
         Assert.Equal(25.0, d1.DiskRootPercent!.Value, 1);
         Assert.Equal(2, d1.DiskMounts!.Count);
         Assert.Equal(50.0, d1.DiskTotalPercent!.Value, 1);
-        Assert.Equal("100 GB", d1.DiskTotalCapacityDisplay);
-        Assert.Equal("50 GB", d1.DiskTotalUsedDisplay);
-        Assert.Equal("可用 50 GB", d1.DiskTotalAvailableDetail);
+        Assert.Equal("107.4 GB", d1.DiskTotalCapacityDisplay);
+        Assert.Equal("53.7 GB", d1.DiskTotalUsedDisplay);
+        Assert.Equal("可用 53.7 GB", d1.DiskTotalAvailableDetail);
         Assert.Single(d1.Processes!);
         Assert.Null(d1.NetworkRxBytesPerSec);
         Assert.Null(d1.DiskReadBytesPerSec);
@@ -1629,5 +1633,31 @@ public sealed partial class DesktopShellTests
         var monitor2 = Assert.Single(vm.ActiveWindows, w => w.WindowKey == "monitor");
         Assert.Equal(1180, monitor2.Width);
         Assert.Equal(740, monitor2.Height);
+    }
+
+    [Fact]
+    public void ParseLaunchdServices_ShouldParseAndPrioritizeRunningServices()
+    {
+        const string sample = """
+            PID	Status	Label
+            -	0	com.apple.SafariHistoryServiceAgent
+            -	1	com.example.broken.agent
+            457	0	com.apple.Finder
+            90602	-9	homebrew.mxcl.redis
+            """;
+
+        var services = SshNetSessionManager.ParseLaunchdServices(sample);
+        Assert.Equal(4, services.Count);
+        // 运行中的服务排在前面
+        Assert.True(services[0].IsRunning);
+        Assert.True(services[1].IsRunning);
+        Assert.Equal("com.apple.Finder", services[0].UnitName);
+        Assert.Equal("457", services[0].MainPidDisplay);
+        Assert.Equal("homebrew.mxcl.redis", services[1].UnitName);
+        Assert.Equal("90602", services[1].MainPidDisplay);
+
+        var broken = Assert.Single(services, s => s.UnitName == "com.example.broken.agent");
+        Assert.False(broken.IsRunning);
+        Assert.Contains("failed", broken.ActiveState);
     }
 }

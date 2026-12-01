@@ -112,39 +112,120 @@
       <ScrollViewer IsVisible="{Binding IsOverviewTab, RelativeSource={RelativeSource AncestorType=views:SystemMonitorView}}"
                     VerticalScrollBarVisibility="Auto">
         <StackPanel Spacing="14" Margin="16,16,16,24">
-          <!-- 主机摘要条 -->
-          <Border Background="{DynamicResource SurfaceSecondaryBrush}"
-                  BorderBrush="{DynamicResource BorderBrushToken}"
-                  BorderThickness="1"
-                  CornerRadius="10"
-                  Padding="14,10">
-            <WrapPanel Orientation="Horizontal">
-              <StackPanel Orientation="Horizontal" Spacing="5" Margin="0,2,20,2">
-                <TextBlock Text="系统" FontSize="11.5" Foreground="{DynamicResource MutedBrush}" />
-                <TextBlock Text="{Binding Metrics.OsPrettyName, RelativeSource={RelativeSource AncestorType=views:SystemMonitorView}, FallbackValue=未知}" FontSize="12" FontWeight="SemiBold" />
+          <!-- 主机核心信息 KPI 卡片组（4 栏等宽卡片，与下方 2×2 趋势卡片风格统一） -->
+          <Grid ColumnDefinitions="*,12,*,12,*,12,*">
+            <!-- 卡片 1：操作系统与内核 -->
+            <Border Grid.Column="0"
+                    Background="{DynamicResource SurfaceSecondaryBrush}"
+                    BorderBrush="{DynamicResource BorderBrushToken}"
+                    BorderThickness="1"
+                    CornerRadius="12"
+                    Padding="14,12">
+              <StackPanel Spacing="6">
+                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                  <Ellipse Width="7" Height="7" Fill="{DynamicResource AccentBrush}" VerticalAlignment="Center" />
+                  <TextBlock Text="操作系统" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource MutedBrush}" />
+                </StackPanel>
+                <TextBlock Text="{Binding Metrics.OsPrettyName, RelativeSource={RelativeSource AncestorType=views:SystemMonitorView}, FallbackValue=未知}"
+                           ToolTip.Tip="{Binding Metrics.OsPrettyName, RelativeSource={RelativeSource AncestorType=views:SystemMonitorView}}"
+                           FontSize="15.5"
+                           FontWeight="SemiBold"
+                           TextTrimming="CharacterEllipsis" />
+                <TextBlock Text="{Binding Metrics.KernelRelease, RelativeSource={RelativeSource AncestorType=views:SystemMonitorView}, StringFormat=内核 {0}, FallbackValue=内核 未知}"
+                           ToolTip.Tip="{Binding Metrics.KernelRelease, RelativeSource={RelativeSource AncestorType=views:SystemMonitorView}}"
+                           FontFamily="SF Mono, Menlo, Consolas, monospace"
+                           FontSize="11"
+                           Foreground="{DynamicResource MutedBrush}"
+                           TextTrimming="CharacterEllipsis" />
               </StackPanel>
-              <StackPanel Orientation="Horizontal" Spacing="5" Margin="0,2,20,2">
-                <TextBlock Text="内核" FontSize="11.5" Foreground="{DynamicResource MutedBrush}" />
-                <TextBlock Text="{Binding Metrics.KernelRelease, RelativeSource={RelativeSource AncestorType=views:SystemMonitorView}, FallbackValue=未知}" FontFamily="SF Mono, Menlo, Consolas, monospace" FontSize="11.5" />
+            </Border>
+
+            <!-- 卡片 2：系统运行时间 -->
+            <Border Grid.Column="2"
+                    Background="{DynamicResource SurfaceSecondaryBrush}"
+                    BorderBrush="{DynamicResource BorderBrushToken}"
+                    BorderThickness="1"
+                    CornerRadius="12"
+                    Padding="14,12">
+              <StackPanel Spacing="6">
+                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                  <Ellipse Width="7" Height="7" Fill="{DynamicResource SuccessBrush}" VerticalAlignment="Center" />
+                  <TextBlock Text="运行时间" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource MutedBrush}" />
+                </StackPanel>
+                <TextBlock Text="{Binding Metrics.UptimeDisplay, RelativeSource={RelativeSource AncestorType=views:SystemMonitorView}, FallbackValue=未知}"
+                           FontSize="15.5"
+                           FontWeight="SemiBold"
+                           TextTrimming="CharacterEllipsis" />
+                <TextBlock Text="{Binding Metrics.SampledAt, RelativeSource={RelativeSource AncestorType=views:SystemMonitorView}, StringFormat=最近采样 {0:HH:mm:ss}, FallbackValue=持续在线监控中}"
+                           FontFamily="SF Mono, Menlo, Consolas, monospace"
+                           FontSize="11"
+                           Foreground="{DynamicResource MutedBrush}"
+                           TextTrimming="CharacterEllipsis" />
               </StackPanel>
-              <StackPanel Orientation="Horizontal" Spacing="5" Margin="0,2,20,2">
-                <TextBlock Text="运行时间" FontSize="11.5" Foreground="{DynamicResource MutedBrush}" />
-                <TextBlock Text="{Binding Metrics.UptimeDisplay, RelativeSource={RelativeSource AncestorType=views:SystemMonitorView}, FallbackValue=未知}" FontSize="12" />
+            </Border>
+
+            <!-- 卡片 3：处理器与系统负载 -->
+            <Border Grid.Column="4"
+                    Background="{DynamicResource SurfaceSecondaryBrush}"
+                    BorderBrush="{DynamicResource BorderBrushToken}"
+                    BorderThickness="1"
+                    CornerRadius="12"
+                    Padding="14,12">
+              <StackPanel Spacing="6">
+                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                  <Ellipse Width="7" Height="7" Fill="{DynamicResource MetricMemoryBrush}" VerticalAlignment="Center" />
+                  <TextBlock Text="CPU 与系统负载" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource MutedBrush}" />
+                </StackPanel>
+                <TextBlock Text="{Binding Metrics.CpuCores, RelativeSource={RelativeSource AncestorType=views:SystemMonitorView}, StringFormat={}{0} 核处理器, FallbackValue=未知}"
+                           FontSize="15.5"
+                           FontWeight="SemiBold"
+                           TextTrimming="CharacterEllipsis" />
+                <TextBlock Text="{Binding Metrics.LoadAverageDisplay, RelativeSource={RelativeSource AncestorType=views:SystemMonitorView}, StringFormat=负载 {0}, FallbackValue=负载 未知}"
+                           ToolTip.Tip="1 / 5 / 15 分钟平均负载"
+                           FontFamily="SF Mono, Menlo, Consolas, monospace"
+                           FontSize="11"
+                           Foreground="{DynamicResource MutedBrush}"
+                           TextTrimming="CharacterEllipsis" />
               </StackPanel>
-              <StackPanel Orientation="Horizontal" Spacing="5" Margin="0,2,20,2">
-                <TextBlock Text="CPU" FontSize="11.5" Foreground="{DynamicResource MutedBrush}" />
-                <TextBlock Text="{Binding Metrics.CpuCores, RelativeSource={RelativeSource AncestorType=views:SystemMonitorView}, StringFormat={}{0} 核, FallbackValue=未知}" FontSize="12" />
+            </Border>
+
+            <!-- 卡片 4：磁盘总空间 -->
+            <Border Grid.Column="6"
+                    Background="{DynamicResource SurfaceSecondaryBrush}"
+                    BorderBrush="{DynamicResource BorderBrushToken}"
+                    BorderThickness="1"
+                    CornerRadius="12"
+                    Padding="14,12">
+              <StackPanel Spacing="6">
+                <Grid ColumnDefinitions="*,Auto">
+                  <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                    <Ellipse Width="7" Height="7" Fill="{DynamicResource WarningBrush}" VerticalAlignment="Center" />
+                    <TextBlock Text="磁盘总空间" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource MutedBrush}" />
+                  </StackPanel>
+                  <TextBlock Grid.Column="1"
+                             Text="{Binding Metrics.DiskTotalPercentDisplay, RelativeSource={RelativeSource AncestorType=views:SystemMonitorView}, FallbackValue=未知}"
+                             FontFamily="SF Mono, Menlo, Consolas, monospace"
+                             FontSize="11.5"
+                             FontWeight="SemiBold"
+                             Foreground="{DynamicResource WarningTextBrush}"
+                             VerticalAlignment="Center" />
+                </Grid>
+                <TextBlock Text="{Binding Metrics.DiskTotalDetail, RelativeSource={RelativeSource AncestorType=views:SystemMonitorView}, FallbackValue=未知}"
+                           FontFamily="SF Mono, Menlo, Consolas, monospace"
+                           FontSize="14.5"
+                           FontWeight="SemiBold"
+                           TextTrimming="CharacterEllipsis" />
+                <ProgressBar Value="{Binding Metrics.DiskTotalPercent, RelativeSource={RelativeSource AncestorType=views:SystemMonitorView}, FallbackValue=0, TargetNullValue=0}"
+                             Minimum="0" Maximum="100" Height="4" MinWidth="0"
+                             Foreground="{DynamicResource WarningBrush}" />
+                <TextBlock Text="{Binding Metrics.DiskTotalAvailableDetail, RelativeSource={RelativeSource AncestorType=views:SystemMonitorView}, FallbackValue=未知}"
+                           FontFamily="SF Mono, Menlo, Consolas, monospace"
+                           FontSize="11"
+                           Foreground="{DynamicResource SuccessTextBrush}"
+                           TextTrimming="CharacterEllipsis" />
               </StackPanel>
-              <StackPanel Orientation="Horizontal" Spacing="5" Margin="0,2,20,2">
-                <TextBlock Text="负载 (1/5/15m)" FontSize="11.5" Foreground="{DynamicResource MutedBrush}" />
-                <TextBlock Text="{Binding Metrics.LoadAverageDisplay, RelativeSource={RelativeSource AncestorType=views:SystemMonitorView}, FallbackValue=未知}" FontFamily="SF Mono, Menlo, Consolas, monospace" FontSize="11.5" FontWeight="Medium" />
-              </StackPanel>
-              <StackPanel Orientation="Horizontal" Spacing="5" Margin="0,2,0,2">
-                <TextBlock Text="磁盘总空间" FontSize="11.5" Foreground="{DynamicResource MutedBrush}" />
-                <TextBlock Text="{Binding Metrics.DiskTotalDetail, RelativeSource={RelativeSource AncestorType=views:SystemMonitorView}, FallbackValue=未知}" FontFamily="SF Mono, Menlo, Consolas, monospace" FontSize="11.5" FontWeight="SemiBold" />
-              </StackPanel>
-            </WrapPanel>
-          </Border>
+            </Border>
+          </Grid>
 
           <!-- 2×2 核心实时监控曲线卡片 -->
           <Grid ColumnDefinitions="*,12,*" RowDefinitions="Auto,12,Auto">
@@ -268,7 +349,7 @@
               </StackPanel>
             </Border>
 
-            <!-- 4. 磁盘 I/O 与总空间卡片 -->
+            <!-- 4. 磁盘 I/O 实时卡片（与左侧网络吞吐卡片等高对称） -->
             <Border Grid.Row="2" Grid.Column="2"
                     Background="{DynamicResource SurfaceSecondaryBrush}"
                     BorderBrush="{DynamicResource BorderBrushToken}"
@@ -277,7 +358,7 @@
                     Padding="14">
               <StackPanel Spacing="8">
                 <Grid ColumnDefinitions="*,Auto">
-                  <TextBlock Grid.Column="0" Text="磁盘 I/O 与总空间" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center" />
+                  <TextBlock Grid.Column="0" Text="磁盘 I/O（实时）" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center" />
                   <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
                     <TextBlock Text="{Binding DiskReadSummary, RelativeSource={RelativeSource AncestorType=views:SystemMonitorView}, StringFormat=读 {0}}"
                                FontFamily="SF Mono, Menlo, Consolas, monospace"
@@ -296,92 +377,16 @@
                         BorderThickness="1"
                         CornerRadius="8"
                         Padding="6,4"
-                        Height="52">
+                        Height="78">
                   <charts:MetricSparklineChart PrimaryValues="{Binding DiskReadHistory, RelativeSource={RelativeSource AncestorType=views:SystemMonitorView}}"
                                                SecondaryValues="{Binding DiskWriteHistory, RelativeSource={RelativeSource AncestorType=views:SystemMonitorView}}"
                                                PrimaryBrush="{DynamicResource WarningBrush}"
                                                SecondaryBrush="{DynamicResource DangerBrush}"
                                                GridLineBrush="{DynamicResource BorderBrushToken}" />
                 </Border>
-                <StackPanel Spacing="4">
-                  <Grid ColumnDefinitions="Auto,*,Auto" VerticalAlignment="Center">
-                    <TextBlock Grid.Column="0"
-                               Text="{Binding Metrics.DiskTotalPercentDisplay, RelativeSource={RelativeSource AncestorType=views:SystemMonitorView}, StringFormat=总空间 {0}, FallbackValue=总空间 未知}"
-                               FontSize="11"
-                               FontWeight="SemiBold"
-                               Foreground="{DynamicResource TextPrimaryBrush}"
-                               Margin="0,0,8,0" />
-                    <ProgressBar Grid.Column="1"
-                                 Value="{Binding Metrics.DiskTotalPercent, RelativeSource={RelativeSource AncestorType=views:SystemMonitorView}, FallbackValue=0, TargetNullValue=0}"
-                                 Minimum="0" Maximum="100" Height="5" MinWidth="0"
-                                 Foreground="{DynamicResource WarningBrush}"
-                                 VerticalAlignment="Center" />
-                    <TextBlock Grid.Column="2"
-                               Text="{Binding Metrics.DiskTotalAvailableDetail, RelativeSource={RelativeSource AncestorType=views:SystemMonitorView}, FallbackValue=未知}"
-                               FontFamily="SF Mono, Menlo, Consolas, monospace"
-                               FontSize="10.5"
-                               Foreground="{DynamicResource SuccessTextBrush}"
-                               Margin="8,0,0,0" />
-                  </Grid>
-                </StackPanel>
               </StackPanel>
             </Border>
           </Grid>
-
-          <!-- 磁盘总空间使用情况汇总卡片 -->
-          <Border Background="{DynamicResource SurfaceSecondaryBrush}"
-                  BorderBrush="{DynamicResource BorderBrushToken}"
-                  BorderThickness="1"
-                  CornerRadius="12"
-                  Padding="14">
-            <StackPanel Spacing="10">
-              <Grid ColumnDefinitions="*,Auto,Auto">
-                <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
-                  <TextBlock Text="磁盘总空间使用情况" FontSize="12.5" FontWeight="SemiBold" />
-                  <TextBlock Text="已按物理设备 / APFS 容器自动去重汇总" FontSize="11" Foreground="{DynamicResource MutedBrush}" />
-                </StackPanel>
-                <TextBlock Grid.Column="1"
-                           Text="{Binding Metrics.DiskTotalPercentDisplay, RelativeSource={RelativeSource AncestorType=views:SystemMonitorView}, FallbackValue=未知}"
-                           FontFamily="SF Mono, Menlo, Consolas, monospace"
-                           FontSize="20"
-                           FontWeight="SemiBold"
-                           VerticalAlignment="Center"
-                           Margin="0,0,12,0" />
-                <Button Grid.Column="2" Content="查看挂载点 →" Click="OnSelectDiskNetworkTabClick" Height="24" Padding="9,0" FontSize="11" VerticalAlignment="Center" />
-              </Grid>
-
-              <ProgressBar Value="{Binding Metrics.DiskTotalPercent, RelativeSource={RelativeSource AncestorType=views:SystemMonitorView}, FallbackValue=0, TargetNullValue=0}"
-                           Minimum="0" Maximum="100" Height="7" MinWidth="0"
-                           Foreground="{DynamicResource WarningBrush}" />
-
-              <Grid ColumnDefinitions="*,*,*">
-                <StackPanel Grid.Column="0" Spacing="2">
-                  <TextBlock Text="总容量" FontSize="11" Foreground="{DynamicResource MutedBrush}" />
-                  <TextBlock Text="{Binding Metrics.DiskTotalCapacityDisplay, RelativeSource={RelativeSource AncestorType=views:SystemMonitorView}, FallbackValue=未知}"
-                             FontFamily="SF Mono, Menlo, Consolas, monospace"
-                             FontSize="12.5"
-                             FontWeight="SemiBold" />
-                </StackPanel>
-                <StackPanel Grid.Column="1" Spacing="2" HorizontalAlignment="Center">
-                  <TextBlock Text="已使用" FontSize="11" Foreground="{DynamicResource MutedBrush}" HorizontalAlignment="Center" />
-                  <TextBlock Text="{Binding Metrics.DiskTotalUsedDisplay, RelativeSource={RelativeSource AncestorType=views:SystemMonitorView}, FallbackValue=未知}"
-                             FontFamily="SF Mono, Menlo, Consolas, monospace"
-                             FontSize="12.5"
-                             FontWeight="SemiBold"
-                             HorizontalAlignment="Center" />
-                </StackPanel>
-                <StackPanel Grid.Column="2" Spacing="2" HorizontalAlignment="Right">
-                  <TextBlock Text="剩余可用" FontSize="11" Foreground="{DynamicResource MutedBrush}" HorizontalAlignment="Right" />
-                  <TextBlock Text="{Binding Metrics.DiskTotalAvailableDetail, RelativeSource={RelativeSource AncestorType=views:SystemMonitorView}, FallbackValue=未知}"
-                             FontFamily="SF Mono, Menlo, Consolas, monospace"
-                             FontSize="12.5"
-                             FontWeight="SemiBold"
-                             Foreground="{DynamicResource SuccessTextBrush}"
-                             HorizontalAlignment="Right" />
-                </StackPanel>
-              </Grid>
-            </StackPanel>
-          </Border>
 
           <!-- Top 5 资源占用进程速览 -->
           <Border Background="{DynamicResource SurfaceSecondaryBrush}"

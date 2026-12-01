@@ -1607,24 +1607,38 @@ public sealed partial class SshNetSessionManager : ISshSessionManager, IDisposab
 
         try
         {
-            var check = await RunExecAsync(session, "command -v systemctl >/dev/null 2>&1 && echo OK || echo NO_SYSTEMD", cancellationToken)
-                .ConfigureAwait(false);
-            if (!check.Trim().Equals("OK", StringComparison.Ordinal))
+            var manager = (await RunExecAsync(
+                session,
+                "command -v systemctl >/dev/null 2>&1 && echo SYSTEMD || (command -v launchctl >/dev/null 2>&1 && echo LAUNCHD || echo NONE)",
+                cancellationToken).ConfigureAwait(false)).Trim();
+
+            IReadOnlyList<RemoteServiceEntry> services;
+            if (manager.Equals("SYSTEMD", StringComparison.Ordinal))
+            {
+                var output = await RunExecAsync(
+                    session,
+                    "LC_ALL=C systemctl list-units --type=service --all --no-pager --no-legend",
+                    cancellationToken).ConfigureAwait(false);
+                services = ParseSystemdServices(output);
+            }
+            else if (manager.Equals("LAUNCHD", StringComparison.Ordinal))
+            {
+                var output = await RunExecAsync(
+                    session,
+                    "LC_ALL=C launchctl list 2>/dev/null | tail -n +2",
+                    cancellationToken).ConfigureAwait(false);
+                services = ParseLaunchdServices(output);
+            }
+            else
             {
                 stopwatch.Stop();
                 return FailureResult<IReadOnlyList<RemoteServiceEntry>>(
                     requestId,
                     OperationStatus.Failed,
-                    "当前服务器未检测到 systemd（systemctl 不可用）。",
+                    "当前服务器未检测到 systemd（systemctl）或 macOS launchd（launchctl）。",
                     stopwatch.ElapsedMilliseconds);
             }
 
-            var output = await RunExecAsync(
-                session,
-                "LC_ALL=C systemctl list-units --type=service --all --no-pager --no-legend",
-                cancellationToken).ConfigureAwait(false);
-
-            var services = ParseSystemdServices(output);
             stopwatch.Stop();
 
             return new OperationResult<IReadOnlyList<RemoteServiceEntry>>(
@@ -1667,10 +1681,41 @@ public sealed partial class SshNetSessionManager : ISshSessionManager, IDisposab
         }
 
         var escapedUnit = EscapePosixSingleQuoted(unitName);
-        var command = $"LC_ALL=C sudo -n systemctl {action} -- {escapedUnit} 2>&1 || LC_ALL=C systemctl {action} -- {escapedUnit} 2>&1";
 
         try
         {
+            var manager = (await RunExecAsync(
+                session,
+                "command -v systemctl >/dev/null 2>&1 && echo SYSTEMD || (command -v launchctl >/dev/null 2>&1 && echo LAUNCHD || echo NONE)",
+                cancellationToken).ConfigureAwait(false)).Trim();
+
+            string command;
+            string managerLabel;
+            if (manager.Equals("SYSTEMD", StringComparison.Ordinal))
+            {
+                managerLabel = "systemctl";
+                command = $"LC_ALL=C sudo -n systemctl {action} -- {escapedUnit} 2>&1 || LC_ALL=C systemctl {action} -- {escapedUnit} 2>&1";
+            }
+            else if (manager.Equals("LAUNCHD", StringComparison.Ordinal))
+            {
+                managerLabel = "launchctl";
+                command = action switch
+                {
+                    "start" => $"LC_ALL=C launchctl start -- {escapedUnit} 2>&1 || LC_ALL=C launchctl start {escapedUnit} 2>&1",
+                    "stop" => $"LC_ALL=C launchctl stop -- {escapedUnit} 2>&1 || LC_ALL=C launchctl stop {escapedUnit} 2>&1",
+                    _ =>
+                        $"LC_ALL=C sh -c 'U=\"$1\"; UID_VAL=$(id -u); " +
+                        $"launchctl kickstart -k \"gui/$UID_VAL/$U\" 2>&1 || " +
+                        $"launchctl kickstart -k \"user/$UID_VAL/$U\" 2>&1 || " +
+                        $"(launchctl stop \"$U\" 2>&1; launchctl start \"$U\" 2>&1)' -- {escapedUnit}"
+                };
+            }
+            else
+            {
+                stopwatch.Stop();
+                return FailureResult<string>(requestId, OperationStatus.Failed, "当前服务器未检测到 systemd 或 launchd 服务管理器。", stopwatch.ElapsedMilliseconds);
+            }
+
             var (exitCode, stdout, stderr) = await RunExecDetailedAsync(session, command, cancellationToken).ConfigureAwait(false);
             stopwatch.Stop();
 
@@ -1682,7 +1727,7 @@ public sealed partial class SshNetSessionManager : ISshSessionManager, IDisposab
                     OperationStatus.Failed,
                     exitCode,
                     null,
-                    string.IsNullOrWhiteSpace(err) ? $"systemctl {action} 执行失败（退出码 {exitCode}），可能需要 sudo 权限。" : err.Trim(),
+                    string.IsNullOrWhiteSpace(err) ? $"{managerLabel} {action} 执行失败（退出码 {exitCode}），可能需要管理员权限。" : err.Trim(),
                     stopwatch.ElapsedMilliseconds);
             }
 
@@ -1690,7 +1735,7 @@ public sealed partial class SshNetSessionManager : ISshSessionManager, IDisposab
                 requestId,
                 OperationStatus.Ok,
                 exitCode,
-                $"已执行 systemctl {action} {unitName}",
+                $"已执行 {managerLabel} {action} {unitName}",
                 null,
                 stopwatch.ElapsedMilliseconds);
         }
@@ -3233,7 +3278,7 @@ public sealed partial class SshNetSessionManager : ISshSessionManager, IDisposab
                     diskPercent = pct;
                 }
 
-                diskDetail = $"{FormatFileSize(rootUsedBytes)} / {FormatFileSize(rootTotalBytes)}";
+                diskDetail = $"{FormatDiskSize(rootUsedBytes, isDarwin)} / {FormatDiskSize(rootTotalBytes, isDarwin)}";
             }
         }
 
@@ -3266,9 +3311,9 @@ public sealed partial class SshNetSessionManager : ISshSessionManager, IDisposab
                     UsedBytes: usedBytes,
                     TotalBytes: totalBytes,
                     UsagePercent: pct,
-                    DetailDisplay: $"{FormatFileSize(usedBytes)} / {FormatFileSize(totalBytes)}",
+                    DetailDisplay: $"{FormatDiskSize(usedBytes, isDarwin)} / {FormatDiskSize(totalBytes, isDarwin)}",
                     AvailableBytes: availBytes,
-                    AvailableDisplay: $"可用 {FormatFileSize(availBytes)}"));
+                    AvailableDisplay: $"可用 {FormatDiskSize(availBytes, isDarwin)}"));
             }
         }
 
@@ -3400,10 +3445,33 @@ public sealed partial class SshNetSessionManager : ISshSessionManager, IDisposab
         var pct = Math.Clamp((double)aggUsed / aggTotal * 100.0, 0, 100);
         return (
             pct,
-            $"{FormatFileSize(aggUsed)} / {FormatFileSize(aggTotal)}",
-            $"可用 {FormatFileSize(aggAvail)}",
-            FormatFileSize(aggTotal),
-            FormatFileSize(aggUsed));
+            $"{FormatDiskSize(aggUsed, isDarwin)} / {FormatDiskSize(aggTotal, isDarwin)}",
+            $"可用 {FormatDiskSize(aggAvail, isDarwin)}",
+            FormatDiskSize(aggTotal, isDarwin),
+            FormatDiskSize(aggUsed, isDarwin));
+    }
+
+    /// <summary>
+    /// 磁盘容量格式化：macOS（Darwin）按 1000 进制（与 macOS 系统设置/访达口径一致），Linux 按 1024 进制。
+    /// </summary>
+    private static string FormatDiskSize(long bytes, bool useDecimalSi)
+    {
+        if (!useDecimalSi)
+        {
+            return FormatFileSize(bytes);
+        }
+
+        if (bytes < 1000) return $"{bytes} B";
+        double value = bytes;
+        string[] units = ["B", "KB", "MB", "GB", "TB", "PB"];
+        var idx = 0;
+        while (value >= 1000 && idx < units.Length - 1)
+        {
+            value /= 1000;
+            idx++;
+        }
+
+        return $"{value:0.#} {units[idx]}";
     }
 
     private static long ParseUnitSizeBytes(string numberText, string unitText)
@@ -3503,6 +3571,54 @@ public sealed partial class SshNetSessionManager : ISshSessionManager, IDisposab
         }
 
         return list;
+    }
+
+    public static IReadOnlyList<RemoteServiceEntry> ParseLaunchdServices(string output)
+    {
+        var list = new List<RemoteServiceEntry>();
+        foreach (var raw in output.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var line = raw.Trim();
+            if (string.IsNullOrEmpty(line)) continue;
+
+            // launchctl list 格式：PID<TAB>Status<TAB>Label
+            var parts = line.Split(['\t', ' '], 3, StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length < 3) continue;
+            if (parts[0].Equals("PID", StringComparison.OrdinalIgnoreCase)) continue;
+
+            var pidText = parts[0];
+            var statusText = parts[1];
+            var label = parts[2].Trim();
+            if (string.IsNullOrWhiteSpace(label)) continue;
+
+            var isRunning = pidText != "-" && int.TryParse(pidText, out var pidVal) && pidVal > 0;
+            var isAbnormalExit = !isRunning && int.TryParse(statusText, out var exitCode) && exitCode > 0;
+
+            var activeState = isRunning
+                ? "active (running)"
+                : isAbnormalExit
+                    ? $"failed (exit {statusText})"
+                    : "inactive (idle)";
+
+            var desc = isRunning
+                ? $"launchd 服务 · 运行中 (PID {pidText})"
+                : $"launchd 服务 · 上次状态码 {statusText}";
+
+            list.Add(new RemoteServiceEntry(
+                UnitName: label,
+                ActiveState: activeState,
+                IsRunning: isRunning,
+                AutoStartState: isRunning ? $"PID {pidText}" : "launchd",
+                Description: desc,
+                MainPidDisplay: isRunning ? pidText : "—",
+                MemoryDisplay: "—"));
+        }
+
+        // 运行中的服务优先展示，同类按服务名排序
+        return list
+            .OrderByDescending(s => s.IsRunning)
+            .ThenBy(s => s.UnitName, StringComparer.OrdinalIgnoreCase)
+            .ToList();
     }
 
     private static ConnectionInfo CreateConnectionInfo(

@@ -138,16 +138,31 @@ public partial class SystemMonitorView : UserControl
     public static readonly DirectProperty<SystemMonitorView, string> RefreshIntervalDisplayProperty =
         AvaloniaProperty.RegisterDirect<SystemMonitorView, string>(nameof(RefreshIntervalDisplay), o => $"{o.RefreshIntervalSeconds} 秒");
 
+    public static readonly DirectProperty<SystemMonitorView, IReadOnlyList<RemoteProcessEntry>> FilteredProcessesProperty =
+        AvaloniaProperty.RegisterDirect<SystemMonitorView, IReadOnlyList<RemoteProcessEntry>>(nameof(FilteredProcesses), o => o._filteredProcesses);
+
+    public static readonly DirectProperty<SystemMonitorView, IReadOnlyList<RemoteProcessEntry>> TopProcessesProperty =
+        AvaloniaProperty.RegisterDirect<SystemMonitorView, IReadOnlyList<RemoteProcessEntry>>(nameof(TopProcesses), o => o._topProcesses);
+
+    public static readonly DirectProperty<SystemMonitorView, IReadOnlyList<DiskMountInfo>> DiskMountsProperty =
+        AvaloniaProperty.RegisterDirect<SystemMonitorView, IReadOnlyList<DiskMountInfo>>(nameof(DiskMounts), o => o._diskMounts);
+
     private int _selectedTabIndex;
     private string _processSearchQuery = string.Empty;
     private string _processSortMode = "cpu";
     private RemoteProcessEntry? _selectedProcess;
     private string? _selectedProcessKey;
     private string _processCountSummary = "0 个进程";
+    private IReadOnlyList<RemoteProcessEntry> _filteredProcesses = [];
+    private IReadOnlyList<RemoteProcessEntry> _topProcesses = [];
+    private IReadOnlyList<DiskMountInfo> _diskMounts = [];
+    private bool _topDirty;
+    private bool _processesDirty;
+    private bool _mountsDirty;
 
-    public ObservableCollection<RemoteProcessEntry> FilteredProcesses { get; } = [];
-    public ObservableCollection<RemoteProcessEntry> TopProcesses { get; } = [];
-    public ObservableCollection<DiskMountInfo> DiskMounts { get; } = [];
+    public IReadOnlyList<RemoteProcessEntry> FilteredProcesses => _filteredProcesses;
+    public IReadOnlyList<RemoteProcessEntry> TopProcesses => _topProcesses;
+    public IReadOnlyList<DiskMountInfo> DiskMounts => _diskMounts;
 
     public SystemMonitorView()
     {
@@ -199,7 +214,17 @@ public partial class SystemMonitorView : UserControl
 
         if (change.Property == MetricsProperty)
         {
-            SyncCollectionsFromMetrics();
+            _topDirty = true;
+            _processesDirty = true;
+            _mountsDirty = true;
+            if (IsVisible)
+            {
+                SyncActiveTabCollections();
+            }
+        }
+        else if (change.Property == IsVisibleProperty && IsVisible)
+        {
+            SyncActiveTabCollections();
         }
         else if (change.Property == IsPausedProperty)
         {
@@ -222,6 +247,10 @@ public partial class SystemMonitorView : UserControl
         RaisePropertyChanged(IsOverviewTabProperty, oldOverview, IsOverviewTab);
         RaisePropertyChanged(IsProcessesTabProperty, oldProcesses, IsProcessesTab);
         RaisePropertyChanged(IsDiskNetworkTabProperty, oldDiskNet, IsDiskNetworkTab);
+        if (IsVisible)
+        {
+            SyncActiveTabCollections();
+        }
     }
 
     private void SetProcessSearchQuery(string value)
@@ -254,29 +283,35 @@ public partial class SystemMonitorView : UserControl
         RaisePropertyChanged(HasSelectedProcessProperty, oldHas, HasSelectedProcess);
     }
 
-    private void SyncCollectionsFromMetrics()
+    private void SyncActiveTabCollections()
     {
         var snapshot = Metrics;
 
-        TopProcesses.Clear();
-        if (snapshot?.Processes is { Count: > 0 } allProcs)
+        if (_selectedTabIndex == 0 && _topDirty)
         {
-            foreach (var p in allProcs.OrderByDescending(p => p.CpuPercent).ThenByDescending(p => p.MemoryPercent).Take(5))
-            {
-                TopProcesses.Add(p);
-            }
+            _topDirty = false;
+            var nextTop = snapshot?.Processes is { Count: > 0 } allProcs
+                ? (IReadOnlyList<RemoteProcessEntry>)allProcs
+                    .OrderByDescending(p => p.CpuPercent)
+                    .ThenByDescending(p => p.MemoryPercent)
+                    .Take(5)
+                    .ToList()
+                : [];
+            SetAndRaise(TopProcessesProperty, ref _topProcesses, nextTop);
         }
-
-        DiskMounts.Clear();
-        if (snapshot?.DiskMounts is { Count: > 0 } mounts)
+        else if (_selectedTabIndex == 1 && _processesDirty)
         {
-            foreach (var m in mounts)
-            {
-                DiskMounts.Add(m);
-            }
+            _processesDirty = false;
+            RebuildFilteredProcesses();
         }
-
-        RebuildFilteredProcesses();
+        else if (_selectedTabIndex == 2 && _mountsDirty)
+        {
+            _mountsDirty = false;
+            var nextMounts = snapshot?.DiskMounts is { Count: > 0 } mounts
+                ? (IReadOnlyList<DiskMountInfo>)mounts.ToList()
+                : [];
+            SetAndRaise(DiskMountsProperty, ref _diskMounts, nextMounts);
+        }
     }
 
     private void RebuildFilteredProcesses()
@@ -303,11 +338,8 @@ public partial class SystemMonitorView : UserControl
         var list = query.ToList();
         var previousKey = _selectedProcessKey;
 
-        FilteredProcesses.Clear();
-        foreach (var item in list)
-        {
-            FilteredProcesses.Add(item);
-        }
+        // 单次原子替换列表引用，避免逐条 Add 触发上百次 UI 集合重排
+        SetAndRaise(FilteredProcessesProperty, ref _filteredProcesses, list);
 
         // 保持 PID + StartTime 稳定选中，避免刷新时选中错位
         if (!string.IsNullOrEmpty(previousKey))
