@@ -19,7 +19,12 @@ work=$(mktemp -d "${TMPDIR:-/tmp}/octodesk-package.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
 app="$work/OctoDesk.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$work/OctoDesk.iconset" "$work/dmg"
-cp -R "$publish/." "$app/Contents/MacOS/"
+mkdir -p "$app/Contents/Resources/app"
+cp -R "$publish/." "$app/Contents/Resources/app/"
+cat > "$app/Contents/MacOS/OctoDesk" <<'LAUNCHER'
+#!/bin/sh
+exec "$(dirname "$0")/../Resources/app/OctoDesk.App" "$@"
+LAUNCHER
 icon="$root/src/OctoDesk.App/Assets/octodesk-icon.png"
 for size in 16 32 128 256 512; do
   sips -z "$size" "$size" "$icon" --out "$work/OctoDesk.iconset/icon_${size}x${size}.png" >/dev/null
@@ -36,14 +41,18 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <key>CFBundleIdentifier</key><string>com.withqq.octodesk</string>
 <key>CFBundleVersion</key><string>$version</string>
 <key>CFBundleShortVersionString</key><string>$version</string>
-<key>CFBundleExecutable</key><string>OctoDesk.App</string>
+<key>CFBundleExecutable</key><string>OctoDesk</string>
 <key>CFBundleIconFile</key><string>OctoDesk.icns</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
 PLIST
-chmod +x "$app/Contents/MacOS/OctoDesk.App"
+chmod +x "$app/Contents/MacOS/OctoDesk" "$app/Contents/Resources/app/OctoDesk.App"
 plutil -lint "$app/Contents/Info.plist"
+# Seal the completed bundle and its native libraries with an ad-hoc signature.
+# Developer ID signing and notarization require a distribution certificate.
+codesign --force --sign - "$app"
+codesign --verify --strict --verbose=2 "$app"
 name="OctoDesk-$version-$rid"
 ditto -c -k --sequesterRsrc --keepParent "$app" "$output/$name.zip"
 ditto "$app" "$work/dmg/OctoDesk.app"
