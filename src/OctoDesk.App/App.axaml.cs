@@ -39,6 +39,8 @@ public partial class App : Avalonia.Application
             };
 
             _ = viewModel.InitializeApplicationsAsync();
+            viewModel.RequestShutdownHandler = () => Avalonia.Threading.Dispatcher.UIThread.Post(() => desktop.Shutdown());
+            _serviceProvider.GetRequiredService<AppUpdateService>().StartPeriodicChecks();
             var mainWindow = new MainWindow(viewModel);
             PlatformAppIconService.ApplyAppIcon(mainWindow);
             desktop.MainWindow = mainWindow;
@@ -56,6 +58,7 @@ public partial class App : Avalonia.Application
         services.AddSingleton<IHostRepository>(_ => new SqliteHostRepository());
         services.AddSingleton<ICredentialStore, PlatformCredentialStore>();
         services.AddSingleton<HostManagementService>();
+        services.AddSingleton<AppUpdateService>();
         services.AddSingleton<ISshSessionManager, SshNetSessionManager>();
         services.AddSingleton(_ => new OctoDesk.Applications.Runtime.BundledApplication(typeof(App).Assembly,
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "OctoDesk", "apps")));

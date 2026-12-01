@@ -92,6 +92,25 @@
           </ScrollViewer>
 
           <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center" Margin="8,0,0,0">
+            <!-- 有可用更新时在窗口栏右侧显示胶囊提示，点击直达偏好设置更新页 -->
+            <Button Classes="accent-soft"
+                    IsVisible="{Binding ShowTitleBarUpdateBadge}"
+                    Command="{Binding OpenPreferencesUpdateSectionCommand}"
+                    Height="24"
+                    Padding="9,0"
+                    CornerRadius="12"
+                    Margin="0,0,4,0"
+                    ToolTip.Tip="点击前往偏好设置查看版本更新"
+                    VerticalAlignment="Center">
+              <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                <Ellipse Width="6.5" Height="6.5" IsVisible="{Binding !IsUpdateDownloaded}" Fill="{DynamicResource AccentBrush}" VerticalAlignment="Center" />
+                <Ellipse Width="6.5" Height="6.5" IsVisible="{Binding IsUpdateDownloaded}" Fill="{DynamicResource SuccessBrush}" VerticalAlignment="Center" />
+                <TextBlock Text="{Binding TitleBarUpdateBadgeText}"
+                           FontSize="11"
+                           FontWeight="SemiBold"
+                           VerticalAlignment="Center" />
+              </StackPanel>
+            </Button>
             <Button Classes="toolbar-icon"
                     Classes.status-active="{Binding IsWorkspaceStatusBarVisible}"
                     Command="{Binding ToggleWorkspaceStatusBarCommand}"
@@ -2838,20 +2857,200 @@
                       </Border>
                     </StackPanel>
 
-                    <!-- 3. 关于页 -->
-                    <StackPanel IsVisible="{Binding IsPreferencesAboutTab}" Spacing="12">
+                    <!-- 3. 关于与版本更新页 -->
+                    <StackPanel IsVisible="{Binding IsPreferencesAboutTab}" Spacing="14">
+                      <!-- 应用概览卡片 -->
                       <Border Background="{DynamicResource SurfaceSecondaryBrush}"
                               BorderBrush="{DynamicResource BorderBrushToken}"
                               BorderThickness="1"
                               CornerRadius="10"
                               Padding="16">
                         <StackPanel Spacing="8">
-                          <TextBlock Text="OctoDesk（章鱼桌面）" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" />
+                          <Grid ColumnDefinitions="*,Auto">
+                            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                              <TextBlock Text="OctoDesk（章鱼桌面）" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" VerticalAlignment="Center" />
+                              <Border Background="{DynamicResource AccentSoftBrush}"
+                                      CornerRadius="999"
+                                      Padding="8,2"
+                                      VerticalAlignment="Center">
+                                <TextBlock Text="{Binding AppVersionDisplay}"
+                                           FontFamily="SF Mono, Menlo, Consolas, monospace"
+                                           FontSize="11"
+                                           FontWeight="SemiBold"
+                                           Foreground="{DynamicResource AccentBrush}" />
+                              </Border>
+                            </StackPanel>
+                          </Grid>
                           <TextBlock Text="Your servers. One desktop." FontSize="12.5" Foreground="{DynamicResource AccentBrush}" />
                           <TextBlock Text="基于 C# · .NET 10 LTS · Avalonia · Skia · SSH.NET 构建，无需远端安装 Agent 即可在本地桌面高效管理多台 Linux 服务器。"
                                      FontSize="12"
                                      Foreground="{DynamicResource MutedBrush}"
                                      TextWrapping="Wrap" />
+                        </StackPanel>
+                      </Border>
+
+                      <!-- 软件更新卡片（参考 NovaLaunch：检查 -> 流式下载 -> 解压与重启安装） -->
+                      <Border Background="{DynamicResource SurfaceSecondaryBrush}"
+                              BorderBrush="{DynamicResource BorderBrushToken}"
+                              BorderThickness="1"
+                              CornerRadius="10"
+                              Padding="16">
+                        <StackPanel Spacing="12">
+                          <Grid ColumnDefinitions="*,Auto">
+                            <StackPanel Grid.Column="0" Spacing="3" Margin="0,0,12,0">
+                              <TextBlock Text="软件更新" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" />
+                              <TextBlock Text="检查 GitHub 最新正式版本，支持应用内流式下载、查看实时速率并一键重启安装。"
+                                         FontSize="12"
+                                         Foreground="{DynamicResource MutedBrush}"
+                                         TextWrapping="Wrap" />
+                            </StackPanel>
+
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                              <Button Content="{Binding UpdateCheckButtonText}"
+                                      IsVisible="{Binding ShowUpdateCheckButton}"
+                                      IsEnabled="{Binding !IsUpdateChecking}"
+                                      Command="{Binding CheckForUpdatesCommand}"
+                                      Height="31"
+                                      Padding="12,0" />
+                              <Button Classes="primary"
+                                      Content="下载新版"
+                                      IsVisible="{Binding IsUpdateAvailable}"
+                                      Command="{Binding DownloadUpdateCommand}"
+                                      Height="31"
+                                      Padding="13,0" />
+                              <Button Classes="primary"
+                                      Content="重试下载"
+                                      IsVisible="{Binding CanRetryUpdateDownload}"
+                                      Command="{Binding DownloadUpdateCommand}"
+                                      Height="31"
+                                      Padding="13,0" />
+                              <Button Content="取消下载"
+                                      IsVisible="{Binding IsUpdateDownloading}"
+                                      Command="{Binding CancelUpdateDownloadCommand}"
+                                      Height="31"
+                                      Padding="12,0" />
+                              <Button Classes="success"
+                                      Content="重启安装"
+                                      IsVisible="{Binding IsUpdateDownloaded}"
+                                      Command="{Binding InstallAndRestartUpdateCommand}"
+                                      Height="31"
+                                      Padding="13,0" />
+                            </StackPanel>
+                          </Grid>
+
+                          <Border Height="1" Background="{DynamicResource BorderBrushToken}" Opacity="0.7" />
+
+                          <!-- 普通状态行（非下载中） -->
+                          <Grid IsVisible="{Binding !IsUpdateDownloading}" ColumnDefinitions="Auto,*,Auto">
+                            <Grid Grid.Column="0" Width="14" Height="14" Margin="0,0,8,0" VerticalAlignment="Center">
+                              <Ellipse Width="8.5" Height="8.5" IsVisible="{Binding IsUpdateUpToDate}" Fill="{DynamicResource SuccessBrush}" />
+                              <Ellipse Width="8.5" Height="8.5" IsVisible="{Binding IsUpdateDownloaded}" Fill="{DynamicResource SuccessBrush}" />
+                              <Ellipse Width="8.5" Height="8.5" IsVisible="{Binding IsUpdateAvailable}" Fill="{DynamicResource AccentBrush}" />
+                              <Ellipse Width="8.5" Height="8.5" IsVisible="{Binding IsUpdateChecking}" Fill="{DynamicResource WarningBrush}" />
+                              <Ellipse Width="8.5" Height="8.5" IsVisible="{Binding IsUpdateInstalling}" Fill="{DynamicResource WarningBrush}" />
+                              <Ellipse Width="8.5" Height="8.5" IsVisible="{Binding IsUpdateFailed}" Fill="{DynamicResource DangerBrush}" />
+                            </Grid>
+                            <TextBlock Grid.Column="1"
+                                       Text="{Binding UpdateStatusText}"
+                                       FontSize="12.5"
+                                       Foreground="{DynamicResource TextBrush}"
+                                       TextWrapping="Wrap"
+                                       VerticalAlignment="Center" />
+                            <Button Grid.Column="2"
+                                    Content="查看发布页"
+                                    IsVisible="{Binding HasUpdateReleasePage}"
+                                    Command="{Binding OpenUpdateReleasePageCommand}"
+                                    Height="26"
+                                    Padding="10,0"
+                                    FontSize="11.5"
+                                    Margin="10,0,0,0"
+                                    VerticalAlignment="Center" />
+                          </Grid>
+
+                          <!-- 下载进度区 -->
+                          <StackPanel IsVisible="{Binding IsUpdateDownloading}" Spacing="8">
+                            <Grid ColumnDefinitions="*,Auto">
+                              <TextBlock Grid.Column="0"
+                                         Text="{Binding UpdateDownloadProgressDetail}"
+                                         FontSize="12"
+                                         Foreground="{DynamicResource TextBrush}"
+                                         TextTrimming="CharacterEllipsis"
+                                         VerticalAlignment="Center" />
+                              <TextBlock Grid.Column="1"
+                                         Text="{Binding UpdateDownloadSpeedText}"
+                                         FontFamily="SF Mono, Menlo, Consolas, monospace"
+                                         FontSize="11.5"
+                                         FontWeight="SemiBold"
+                                         Foreground="{DynamicResource AccentBrush}"
+                                         Margin="10,0,0,0"
+                                         VerticalAlignment="Center" />
+                            </Grid>
+                            <ProgressBar Minimum="0"
+                                         Maximum="100"
+                                         Value="{Binding UpdateDownloadPercent}"
+                                         IsIndeterminate="{Binding IsUpdateDownloadIndeterminate}"
+                                         Height="6"
+                                         CornerRadius="3" />
+                          </StackPanel>
+
+                          <!-- 已下载安装包路径条（支持在 Finder / 资源管理器中打开） -->
+                          <Border IsVisible="{Binding HasUpdateSavedFile}"
+                                  Background="{DynamicResource SurfaceBrush}"
+                                  BorderBrush="{DynamicResource BorderBrushToken}"
+                                  BorderThickness="1"
+                                  CornerRadius="8"
+                                  Padding="10,7">
+                            <Grid ColumnDefinitions="*,Auto">
+                              <TextBlock Grid.Column="0"
+                                         Text="{Binding UpdateSavedFilePath, StringFormat='安装包位置：{0}'}"
+                                         FontFamily="SF Mono, Menlo, Consolas, monospace"
+                                         FontSize="11"
+                                         Foreground="{DynamicResource MutedBrush}"
+                                         TextTrimming="CharacterEllipsis"
+                                         ToolTip.Tip="{Binding UpdateSavedFilePath}"
+                                         VerticalAlignment="Center" />
+                              <Button Grid.Column="1"
+                                      Content="打开位置"
+                                      Command="{Binding RevealDownloadedUpdateCommand}"
+                                      Height="25"
+                                      Padding="9,0"
+                                      FontSize="11"
+                                      Margin="10,0,0,0"
+                                      VerticalAlignment="Center" />
+                            </Grid>
+                          </Border>
+
+                          <!-- 开发模式/安装附加反馈提示 -->
+                          <TextBlock IsVisible="{Binding HasUpdateInstallFeedback}"
+                                     Text="{Binding UpdateInstallFeedback}"
+                                     FontSize="11.5"
+                                     Foreground="{DynamicResource AccentBrush}"
+                                     TextWrapping="Wrap" />
+
+                          <Border Height="1" Background="{DynamicResource BorderBrushToken}" Opacity="0.7" />
+
+                          <!-- 更新包下载目录设置（默认用户 Downloads 目录，支持自定义与恢复默认） -->
+                          <StackPanel Spacing="6">
+                            <TextBlock Text="更新包下载目录" FontSize="12" FontWeight="Medium" Foreground="{DynamicResource TextBrush}" />
+                            <Grid ColumnDefinitions="*,8,Auto,8,Auto">
+                              <TextBox Grid.Column="0"
+                                       Classes="mac-input"
+                                       IsReadOnly="True"
+                                       Text="{Binding UpdateDownloadDirectoryPath}"
+                                       ToolTip.Tip="{Binding UpdateDownloadDirectoryPath}"
+                                       Watermark="默认保存到系统下载目录" />
+                              <Button Grid.Column="2"
+                                      Content="选择目录..."
+                                      Height="32"
+                                      Padding="12,0"
+                                      Command="{Binding BrowseUpdateDownloadDirectoryCommand}" />
+                              <Button Grid.Column="4"
+                                      Content="恢复默认"
+                                      Height="32"
+                                      Padding="12,0"
+                                      Command="{Binding ResetUpdateDownloadDirectoryCommand}" />
+                            </Grid>
+                          </StackPanel>
                         </StackPanel>
                       </Border>
                     </StackPanel>

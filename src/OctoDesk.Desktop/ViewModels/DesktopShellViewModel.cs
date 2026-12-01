@@ -22,6 +22,8 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
 {
     private readonly ISshSessionManager _sshSessionManager;
     private readonly HostManagementService _hostManagementService;
+    private readonly AppUpdateService _appUpdateService;
+    private readonly bool _ownsAppUpdateService;
     private readonly RemoteThumbnailService _thumbnailService;
     private readonly ExternalEditorService _externalEditorService;
     private readonly NativeTerminalLauncherService _terminalLauncher = new();
@@ -39,12 +41,25 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
     public DesktopShellViewModel(
         ISshSessionManager sshSessionManager,
         HostManagementService hostManagementService,
-        OctoDesk.Applications.Runtime.BundledApplication? applications = null)
+        OctoDesk.Applications.Runtime.BundledApplication? applications = null,
+        AppUpdateService? appUpdateService = null)
     {
         _applications = applications;
         _editor = applications?.CreateSibling("text");
         _sshSessionManager = sshSessionManager;
         _hostManagementService = hostManagementService;
+        if (appUpdateService is null)
+        {
+            _appUpdateService = new AppUpdateService();
+            _ownsAppUpdateService = true;
+        }
+        else
+        {
+            _appUpdateService = appUpdateService;
+            _ownsAppUpdateService = false;
+        }
+        _appUpdateService.StateChanged += OnAppUpdateStateChanged;
+        ApplyUpdateState(_appUpdateService.CurrentState);
         _thumbnailService = new RemoteThumbnailService(sshSessionManager);
         _externalEditorService = new ExternalEditorService(sshSessionManager);
         _externalEditorService.SessionsChanged += () =>
@@ -522,6 +537,253 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
         if (string.IsNullOrWhiteSpace(section)) return;
         SelectedPreferencesSection = section;
         PreferencesFeedback = null;
+        if (string.Equals(section, "about", StringComparison.OrdinalIgnoreCase))
+        {
+            _ = _appUpdateService.CheckForUpdatesAsync(force: false);
+        }
+    }
+
+    // ==================== 应用内版本更新（参考 NovaLaunch，双平台 macOS + Windows） ====================
+    public Action? RequestShutdownHandler { get; set; }
+    public string AppVersionDisplay => $"v{_appUpdateService.CurrentVersion}";
+
+    [ObservableProperty]
+    private string _updateStatusText = "点击「检查更新」查看是否有可用的新版本。";
+
+    [ObservableProperty]
+    private string _updateDownloadProgressDetail = string.Empty;
+
+    [ObservableProperty]
+    private string _updateDownloadSpeedText = string.Empty;
+
+    [ObservableProperty]
+    private double _updateDownloadPercent;
+
+    [ObservableProperty]
+    private bool _isUpdateDownloadIndeterminate = true;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasUpdateSavedFile))]
+    private string? _updateSavedFilePath;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasUpdateInstallFeedback))]
+    private string? _updateInstallFeedback;
+
+    [ObservableProperty]
+    private string _updateDownloadDirectoryPath = AppUpdateService.ResolveDefaultUpdatesDirectory();
+
+    partial void OnUpdateDownloadDirectoryPathChanged(string value)
+    {
+        var effective = string.IsNullOrWhiteSpace(value)
+            ? AppUpdateService.ResolveDefaultUpdatesDirectory()
+            : value.Trim();
+        _appUpdateService.SetUpdatesDirectory(effective);
+        if (!_isLoadingPreferences) SaveLocalPreferences();
+    }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(UpdateCheckButtonText))]
+    [NotifyPropertyChangedFor(nameof(ShowUpdateCheckButton))]
+    private bool _isUpdateChecking;
+
+    [ObservableProperty]
+    private bool _isUpdateUpToDate;
+
+    [ObservableProperty]
+    private bool _isUpdateAvailable;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowUpdateCheckButton))]
+    private bool _isUpdateDownloading;
+
+    [ObservableProperty]
+    private bool _isUpdateDownloaded;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowUpdateCheckButton))]
+    private bool _isUpdateInstalling;
+
+    [ObservableProperty]
+    private bool _isUpdateFailed;
+
+    [ObservableProperty]
+    private bool _canRetryUpdateDownload;
+
+    [ObservableProperty]
+    private bool _hasUpdateReleasePage;
+
+    private string? _updateReleasePageUrl;
+    private string? _updateTargetVersion;
+
+    public string UpdateCheckButtonText => IsUpdateChecking ? "检查中…" : "检查更新";
+    public bool ShowUpdateCheckButton => !IsUpdateDownloading && !IsUpdateInstalling;
+    public bool HasUpdateSavedFile => !string.IsNullOrWhiteSpace(UpdateSavedFilePath);
+    public bool HasUpdateInstallFeedback => !string.IsNullOrWhiteSpace(UpdateInstallFeedback);
+    public bool ShowTitleBarUpdateBadge => IsUpdateAvailable || IsUpdateDownloading || IsUpdateDownloaded;
+    public string TitleBarUpdateBadgeText => IsUpdateDownloaded
+        ? $"重启更新 v{_updateTargetVersion}"
+        : IsUpdateDownloading
+            ? (IsUpdateDownloadIndeterminate ? "下载更新中…" : $"更新中 {(int)Math.Round(UpdateDownloadPercent)}%")
+            : $"有更新 v{_updateTargetVersion}";
+
+    private void OnAppUpdateStateChanged(AppUpdateStateSnapshot snapshot)
+        => PostToUi(() => ApplyUpdateState(snapshot));
+
+    private void ApplyUpdateState(AppUpdateStateSnapshot s)
+    {
+        _updateTargetVersion = s.TargetVersion;
+        IsUpdateChecking = s.Status == AppUpdateStatus.Checking;
+        IsUpdateUpToDate = s.Status == AppUpdateStatus.UpToDate;
+        IsUpdateAvailable = s.Status == AppUpdateStatus.Available;
+        IsUpdateDownloading = s.Status == AppUpdateStatus.Downloading;
+        IsUpdateDownloaded = s.Status == AppUpdateStatus.Downloaded;
+        IsUpdateInstalling = s.Status == AppUpdateStatus.Installing;
+        IsUpdateFailed = s.Status == AppUpdateStatus.Failed;
+        CanRetryUpdateDownload = s.Status == AppUpdateStatus.Failed && s.RetryUrl is not null && s.RetryVersion is not null;
+        _updateReleasePageUrl = s.ReleasePageUrl?.AbsoluteUri;
+        HasUpdateReleasePage = !string.IsNullOrWhiteSpace(_updateReleasePageUrl);
+        UpdateSavedFilePath = s.DownloadedFilePath;
+
+        if (s.Status is AppUpdateStatus.Checking or AppUpdateStatus.Downloading or AppUpdateStatus.Idle)
+        {
+            UpdateInstallFeedback = null;
+        }
+
+        switch (s.Status)
+        {
+            case AppUpdateStatus.Idle:
+                UpdateStatusText = "点击「检查更新」查看是否有可用的新版本。";
+                break;
+            case AppUpdateStatus.Checking:
+                UpdateStatusText = "正在检查更新…";
+                break;
+            case AppUpdateStatus.UpToDate:
+                UpdateStatusText = $"当前已是最新版本（v{s.CurrentVersion}）";
+                break;
+            case AppUpdateStatus.NoRelease:
+                UpdateStatusText = "暂无公开的正式版本。";
+                break;
+            case AppUpdateStatus.Available:
+                UpdateStatusText = $"发现新版本 v{s.TargetVersion}，点击「下载新版」开始下载。";
+                break;
+            case AppUpdateStatus.Downloading:
+                var progress = s.Progress ?? new AppUpdateDownloadProgress(0, -1, 0);
+                if (progress.Fraction is { } frac)
+                {
+                    var pct = (int)Math.Round(frac * 100);
+                    IsUpdateDownloadIndeterminate = false;
+                    UpdateDownloadPercent = pct;
+                    UpdateDownloadProgressDetail =
+                        $"正在下载 v{s.TargetVersion} · {pct}%（{AppUpdateService.FormatByteCount(progress.BytesWritten)} / {AppUpdateService.FormatByteCount(progress.TotalBytes)}）";
+                }
+                else
+                {
+                    IsUpdateDownloadIndeterminate = true;
+                    UpdateDownloadPercent = 0;
+                    UpdateDownloadProgressDetail =
+                        $"正在下载 v{s.TargetVersion} · 已下载 {AppUpdateService.FormatByteCount(progress.BytesWritten)}";
+                }
+                UpdateDownloadSpeedText = AppUpdateService.FormatSpeed(progress.BytesPerSecond);
+                UpdateStatusText = UpdateDownloadProgressDetail;
+                break;
+            case AppUpdateStatus.Downloaded:
+                UpdateStatusText = $"v{s.TargetVersion} 下载完成，点击「重启安装」自动解压并更新。";
+                if (!string.IsNullOrWhiteSpace(s.StatusNote))
+                {
+                    UpdateInstallFeedback = s.StatusNote;
+                }
+                break;
+            case AppUpdateStatus.Installing:
+                UpdateStatusText = $"正在解压 v{s.TargetVersion} 并准备重启安装…";
+                break;
+            case AppUpdateStatus.Failed:
+                UpdateStatusText = string.IsNullOrWhiteSpace(s.ErrorMessage) ? "更新操作失败，请稍后重试。" : s.ErrorMessage;
+                break;
+        }
+
+        OnPropertyChanged(nameof(ShowTitleBarUpdateBadge));
+        OnPropertyChanged(nameof(TitleBarUpdateBadgeText));
+    }
+
+    [RelayCommand]
+    public void OpenPreferencesUpdateSection()
+    {
+        IsServerManagerOpen = false;
+        IsTaskCenterOpen = false;
+        IsPreferencesOpen = true;
+        SelectedPreferencesSection = "about";
+        PreferencesFeedback = null;
+    }
+
+    [RelayCommand]
+    public async Task CheckForUpdatesAsync()
+    {
+        UpdateInstallFeedback = null;
+        await _appUpdateService.CheckForUpdatesAsync(force: true);
+    }
+
+    [RelayCommand]
+    public async Task DownloadUpdateAsync()
+    {
+        UpdateInstallFeedback = null;
+        await _appUpdateService.DownloadUpdateAsync();
+    }
+
+    [RelayCommand]
+    public void CancelUpdateDownload()
+    {
+        _appUpdateService.CancelDownload();
+    }
+
+    [RelayCommand]
+    public async Task InstallAndRestartUpdateAsync()
+    {
+        UpdateInstallFeedback = null;
+        var (shouldTerminate, message) = await _appUpdateService.InstallAndRestartAsync();
+        if (!string.IsNullOrWhiteSpace(message))
+        {
+            UpdateInstallFeedback = message;
+        }
+
+        if (shouldTerminate)
+        {
+            RequestShutdownHandler?.Invoke();
+        }
+    }
+
+    [RelayCommand]
+    public void RevealDownloadedUpdate()
+    {
+        AppUpdateService.RevealDownloadedFile(UpdateSavedFilePath);
+    }
+
+    [RelayCommand]
+    public void OpenUpdateReleasePage()
+    {
+        AppUpdateService.OpenUrlInBrowser(_updateReleasePageUrl);
+    }
+
+    [RelayCommand]
+    public async Task BrowseUpdateDownloadDirectoryAsync()
+    {
+        if (PickHostDirectoryHandler is null) return;
+        var currentDir = string.IsNullOrWhiteSpace(UpdateDownloadDirectoryPath)
+            ? AppUpdateService.ResolveDefaultUpdatesDirectory()
+            : UpdateDownloadDirectoryPath;
+        var picked = await PickHostDirectoryHandler("选择更新包下载目录", currentDir);
+        if (!string.IsNullOrWhiteSpace(picked))
+        {
+            UpdateDownloadDirectoryPath = picked.Trim();
+            UpdateInstallFeedback = $"已更新下载目录：{UpdateDownloadDirectoryPath}";
+        }
+    }
+
+    [RelayCommand]
+    public void ResetUpdateDownloadDirectory()
+    {
+        UpdateDownloadDirectoryPath = AppUpdateService.ResolveDefaultUpdatesDirectory();
+        UpdateInstallFeedback = $"已恢复默认下载目录：{UpdateDownloadDirectoryPath}";
     }
 
     [RelayCommand]
@@ -1235,7 +1497,8 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
                 IsWorkspaceStatusBarVisible,
                 MainWindowWidth,
                 MainWindowHeight,
-                IsServerManagerListView),
+                IsServerManagerListView,
+                UpdateDownloadDirectoryPath),
             new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
     }
 
@@ -1269,6 +1532,11 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
             DownloadDirectoryPath = string.IsNullOrWhiteSpace(doc.DownloadDirectoryPath)
                 ? GetDefaultDownloadDirectory()
                 : doc.DownloadDirectoryPath.Trim();
+
+            UpdateDownloadDirectoryPath = string.IsNullOrWhiteSpace(doc.UpdateDownloadDirectoryPath)
+                ? AppUpdateService.ResolveDefaultUpdatesDirectory()
+                : doc.UpdateDownloadDirectoryPath.Trim();
+            _appUpdateService.SetUpdatesDirectory(UpdateDownloadDirectoryPath);
 
             GlobalWallpaperMode = string.IsNullOrWhiteSpace(doc.GlobalWallpaperMode)
                 ? HostWallpaperService.ModeHostDesktop
@@ -1348,7 +1616,8 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
         bool IsWorkspaceStatusBarVisible = true,
         double MainWindowWidth = 1440,
         double MainWindowHeight = 900,
-        bool IsServerManagerListView = false);
+        bool IsServerManagerListView = false,
+        string? UpdateDownloadDirectoryPath = "");
 
     public double MainWindowWidth { get; private set; } = 1440;
     public double MainWindowHeight { get; private set; } = 900;
@@ -4127,6 +4396,8 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
         if (_editor != null) _ = _editor.DisposeAsync();
         CancelPendingTestConnection();
         StopMetricsPolling();
+        _appUpdateService.StateChanged -= OnAppUpdateStateChanged;
+        if (_ownsAppUpdateService) _appUpdateService.Dispose();
         _externalEditorService.Dispose();
         foreach (var kv in _uploadCtsMap)
         {
