@@ -96,6 +96,7 @@ public sealed partial class WorkspaceTabViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(PrimaryActionText))]
     [NotifyPropertyChangedFor(nameof(ConnectButtonText))]
     [NotifyPropertyChangedFor(nameof(ConnectionStatusText))]
+    [NotifyPropertyChangedFor(nameof(IsMetricsStale))]
     private ConnectionState _state = ConnectionState.Disconnected;
 
     [ObservableProperty]
@@ -219,6 +220,46 @@ public sealed partial class WorkspaceTabViewModel : ObservableObject
         return _pathHistory[_historyIndex];
     }
 
+    private const int MaxMetricsHistoryPoints = 60;
+    private readonly List<double> _cpuHistoryBuffer = [];
+    private readonly List<double> _memoryHistoryBuffer = [];
+    private readonly List<double> _netRxHistoryBuffer = [];
+    private readonly List<double> _netTxHistoryBuffer = [];
+    private readonly List<double> _diskReadHistoryBuffer = [];
+    private readonly List<double> _diskWriteHistoryBuffer = [];
+
+    [ObservableProperty]
+    private IReadOnlyList<double> _cpuHistory = [];
+
+    [ObservableProperty]
+    private IReadOnlyList<double> _memoryHistory = [];
+
+    [ObservableProperty]
+    private IReadOnlyList<double> _networkRxHistory = [];
+
+    [ObservableProperty]
+    private IReadOnlyList<double> _networkTxHistory = [];
+
+    [ObservableProperty]
+    private IReadOnlyList<double> _diskReadHistory = [];
+
+    [ObservableProperty]
+    private IReadOnlyList<double> _diskWriteHistory = [];
+
+    [ObservableProperty]
+    private string _networkRxSummary = "未知";
+
+    [ObservableProperty]
+    private string _networkTxSummary = "未知";
+
+    [ObservableProperty]
+    private string _diskReadSummary = "未知";
+
+    [ObservableProperty]
+    private string _diskWriteSummary = "未知";
+
+    public bool IsMetricsStale => !IsConnected && Metrics is not null;
+
     public void ApplyMetrics(SystemMetricsSnapshot snapshot)
     {
         Metrics = snapshot;
@@ -226,6 +267,59 @@ public sealed partial class WorkspaceTabViewModel : ObservableObject
         CpuSummary = snapshot.CpuPercent.HasValue ? $"{snapshot.CpuPercent.Value:0.#}%" : "采样中";
         MemorySummary = snapshot.MemoryPercent.HasValue ? $"{snapshot.MemoryPercent.Value:0.#}%" : "未知";
         DiskSummary = snapshot.DiskRootPercent.HasValue ? $"{snapshot.DiskRootPercent.Value:0.#}%" : "未知";
+
+        NetworkRxSummary = snapshot.NetworkRxBytesPerSec.HasValue ? FormatRate(snapshot.NetworkRxBytesPerSec.Value) : "未知";
+        NetworkTxSummary = snapshot.NetworkTxBytesPerSec.HasValue ? FormatRate(snapshot.NetworkTxBytesPerSec.Value) : "未知";
+        DiskReadSummary = snapshot.DiskReadBytesPerSec.HasValue ? FormatRate(snapshot.DiskReadBytesPerSec.Value) : "未知";
+        DiskWriteSummary = snapshot.DiskWriteBytesPerSec.HasValue ? FormatRate(snapshot.DiskWriteBytesPerSec.Value) : "未知";
+
+        if (snapshot.CpuPercent.HasValue)
+        {
+            AppendHistoryPoint(_cpuHistoryBuffer, snapshot.CpuPercent.Value);
+            CpuHistory = _cpuHistoryBuffer.ToArray();
+        }
+
+        if (snapshot.MemoryPercent.HasValue)
+        {
+            AppendHistoryPoint(_memoryHistoryBuffer, snapshot.MemoryPercent.Value);
+            MemoryHistory = _memoryHistoryBuffer.ToArray();
+        }
+
+        if (snapshot.NetworkRxBytesPerSec.HasValue && snapshot.NetworkTxBytesPerSec.HasValue)
+        {
+            AppendHistoryPoint(_netRxHistoryBuffer, snapshot.NetworkRxBytesPerSec.Value);
+            AppendHistoryPoint(_netTxHistoryBuffer, snapshot.NetworkTxBytesPerSec.Value);
+            NetworkRxHistory = _netRxHistoryBuffer.ToArray();
+            NetworkTxHistory = _netTxHistoryBuffer.ToArray();
+        }
+
+        if (snapshot.DiskReadBytesPerSec.HasValue && snapshot.DiskWriteBytesPerSec.HasValue)
+        {
+            AppendHistoryPoint(_diskReadHistoryBuffer, snapshot.DiskReadBytesPerSec.Value);
+            AppendHistoryPoint(_diskWriteHistoryBuffer, snapshot.DiskWriteBytesPerSec.Value);
+            DiskReadHistory = _diskReadHistoryBuffer.ToArray();
+            DiskWriteHistory = _diskWriteHistoryBuffer.ToArray();
+        }
+
+        OnPropertyChanged(nameof(IsMetricsStale));
+    }
+
+    private static void AppendHistoryPoint(List<double> buffer, double value)
+    {
+        buffer.Add(Math.Max(0, value));
+        if (buffer.Count > MaxMetricsHistoryPoints)
+        {
+            buffer.RemoveAt(0);
+        }
+    }
+
+    private static string FormatRate(double bytesPerSecond)
+    {
+        var clamped = Math.Max(0, bytesPerSecond);
+        if (clamped >= 1_073_741_824) return $"{clamped / 1_073_741_824.0:F2} GB/s";
+        if (clamped >= 1_048_576) return $"{clamped / 1_048_576.0:F1} MB/s";
+        if (clamped >= 1024) return $"{clamped / 1024.0:F0} KB/s";
+        return $"{clamped:F0} B/s";
     }
 
     [ObservableProperty]

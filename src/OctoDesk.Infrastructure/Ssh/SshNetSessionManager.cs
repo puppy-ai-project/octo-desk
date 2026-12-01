@@ -1479,11 +1479,34 @@ public sealed partial class SshNetSessionManager : ISshSessionManager, IDisposab
 
         const string probeScript =
             "LC_ALL=C sh -c '" +
+            "OS=$(uname -s 2>/dev/null || echo Linux); " +
+            "echo \"===PLATFORM===\"; echo \"$OS\"; " +
+            "if [ \"$OS\" = \"Darwin\" ]; then " +
+            "echo \"===CORES===\"; sysctl -n hw.logicalcpu 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 0; " +
+            "echo \"===CPU_PCT===\"; ps -A -o pcpu= 2>/dev/null | awk \"{s+=\\$1} END {printf \\\"%.2f\\n\\\", s}\"; " +
+            "echo \"===LOAD===\"; sysctl -n vm.loadavg 2>/dev/null | tr -d \"{}\"; " +
+            "echo \"===MEM_DARWIN===\"; sysctl -n hw.memsize 2>/dev/null; vm_stat 2>/dev/null; " +
+            "echo \"===SWAP_DARWIN===\"; sysctl -n vm.swapusage 2>/dev/null; " +
+            "echo \"===UPTIME_DARWIN===\"; sysctl -n kern.boottime 2>/dev/null; date +%s 2>/dev/null; " +
+            "echo \"===NET_DARWIN===\"; netstat -ibn 2>/dev/null | awk \"NR>1 && \\$3 ~ /^<Link#/ && \\$1 != \\\"lo0\\\" {print \\$1 \\\": \\\" \\$(NF-4) \\\" \\\" \\$(NF-1)}\"; " +
+            "echo \"===DISKIO_DARWIN===\"; ioreg -c IOBlockStorageDriver -r -w 0 2>/dev/null | grep -E \"\\\"Statistics\\\"\"; " +
+            "echo \"===DISK_UNIT===\"; echo K; " +
+            "echo \"===DISK===\"; df -P -k / 2>/dev/null | tail -n 1; " +
+            "echo \"===MOUNTS===\"; df -P -k 2>/dev/null | tail -n +2 | grep -vE \"^(devfs|map )\"; " +
+            "echo \"===PROCS===\"; ps -A -r -o pid=,user=,pcpu=,pmem=,rss=,etime=,stat=,lstart=,args= 2>/dev/null | head -n 120; " +
+            "else " +
             "echo \"===CPU===\"; head -n 1 /proc/stat 2>/dev/null; " +
             "echo \"===CORES===\"; nproc 2>/dev/null || echo 0; " +
-            "echo \"===MEM===\"; grep -E \"^(MemTotal|MemAvailable):\" /proc/meminfo 2>/dev/null; " +
+            "echo \"===LOAD===\"; cat /proc/loadavg 2>/dev/null; " +
+            "echo \"===MEM===\"; grep -E \"^(MemTotal|MemAvailable|Buffers|Cached|SwapTotal|SwapFree):\" /proc/meminfo 2>/dev/null; " +
             "echo \"===UPTIME===\"; cat /proc/uptime 2>/dev/null; " +
-            "echo \"===DISK===\"; df -P -B1 / 2>/dev/null | tail -n 1" +
+            "echo \"===NET===\"; tail -n +3 /proc/net/dev 2>/dev/null; " +
+            "echo \"===DISKIO===\"; cat /proc/diskstats 2>/dev/null; " +
+            "echo \"===DISK_UNIT===\"; echo B; " +
+            "echo \"===DISK===\"; df -P -B1 / 2>/dev/null | tail -n 1; " +
+            "echo \"===MOUNTS===\"; df -P -B1 -x tmpfs -x devtmpfs -x squashfs -x overlay -x efivarfs 2>/dev/null | tail -n +2; " +
+            "echo \"===PROCS===\"; (ps -eo pid=,user:20=,pcpu=,pmem=,rss=,etime=,stat=,lstart=,args= --sort=-pcpu 2>/dev/null || ps -eo pid=,user=,pcpu=,pmem=,rss=,etime=,stat=,lstart=,args= 2>/dev/null) | head -n 120; " +
+            "fi" +
             "'";
 
         try
@@ -1504,6 +1527,69 @@ public sealed partial class SshNetSessionManager : ISshSessionManager, IDisposab
         {
             stopwatch.Stop();
             return FailureResult<SystemMetricsSnapshot>(requestId, OperationStatus.Failed, $"采样系统监控失败：{ex.Message}", stopwatch.ElapsedMilliseconds);
+        }
+    }
+
+    public async Task<OperationResult<string>> TerminateProcessAsync(
+        Guid sessionId,
+        int pid,
+        string expectedStartTime,
+        bool forceKill,
+        CancellationToken cancellationToken)
+    {
+        var requestId = Guid.NewGuid();
+        var stopwatch = Stopwatch.StartNew();
+
+        if (pid <= 1)
+        {
+            return FailureResult<string>(requestId, OperationStatus.Failed, "禁止结束系统核心进程（PID <= 1）。", 0);
+        }
+
+        if (!_sessions.TryGetValue(sessionId, out var session) || !session.SshClient.IsConnected)
+        {
+            return FailureResult<string>(requestId, OperationStatus.Failed, "SSH 会话未连接。", 0);
+        }
+
+        var signal = forceKill ? "-KILL" : "-TERM";
+        var escapedExpected = EscapePosixSingleQuoted(expectedStartTime?.Trim() ?? string.Empty);
+
+        // 结束前先复核 PID 与启动时间，防止 PID 复用导致误杀其他进程（位置参数安全传参，零注入）
+        var command =
+            $"LC_ALL=C sh -c '" +
+            $"PID=\"$1\"; EXPECTED=\"$2\"; " +
+            $"ACTUAL=$(ps -p \"$PID\" -o lstart= 2>/dev/null | sed \"s/^ *//;s/ *$//\"); " +
+            $"if [ -z \"$ACTUAL\" ]; then echo \"OCTO_GONE\"; exit 0; fi; " +
+            $"if [ -n \"$EXPECTED\" ] && [ \"$ACTUAL\" != \"$EXPECTED\" ]; then echo \"OCTO_MISMATCH\"; exit 2; fi; " +
+            $"kill {signal} \"$PID\" 2>&1 && echo \"OCTO_OK\"" +
+            $"' -- {pid} {escapedExpected}";
+
+        try
+        {
+            var output = await RunExecAsync(session, command, cancellationToken).ConfigureAwait(false);
+            stopwatch.Stop();
+            var trimmed = output.Trim();
+            if (trimmed.Contains("OCTO_MISMATCH", StringComparison.Ordinal))
+            {
+                return FailureResult<string>(requestId, OperationStatus.Failed, $"进程 PID {pid} 的启动时间已变化（可能已退出并发生 PID 复用），已中止结束操作。", stopwatch.ElapsedMilliseconds);
+            }
+
+            if (trimmed.Contains("OCTO_GONE", StringComparison.Ordinal))
+            {
+                return new OperationResult<string>(requestId, OperationStatus.Ok, 0, $"进程 PID {pid} 已不存在。", null, stopwatch.ElapsedMilliseconds);
+            }
+
+            if (trimmed.Contains("OCTO_OK", StringComparison.Ordinal))
+            {
+                var actionText = forceKill ? "强制结束 (SIGKILL)" : "优雅结束 (SIGTERM)";
+                return new OperationResult<string>(requestId, OperationStatus.Ok, 0, $"已向进程 PID {pid} 发送 {actionText} 信号。", null, stopwatch.ElapsedMilliseconds);
+            }
+
+            return FailureResult<string>(requestId, OperationStatus.Failed, string.IsNullOrWhiteSpace(trimmed) ? "结束进程失败（权限不足或进程受保护）。" : $"结束进程失败：{trimmed}", stopwatch.ElapsedMilliseconds);
+        }
+        catch (Exception ex)
+        {
+            stopwatch.Stop();
+            return FailureResult<string>(requestId, OperationStatus.Failed, $"结束进程失败：{ex.Message}", stopwatch.ElapsedMilliseconds);
         }
     }
 
@@ -2692,12 +2778,19 @@ public sealed partial class SshNetSessionManager : ISshSessionManager, IDisposab
         try
         {
             using var cmd = sshClient.CreateCommand(
-                "LC_ALL=C sh -c 'grep -E \"^PRETTY_NAME=\" /etc/os-release 2>/dev/null | head -n 1 | cut -d= -f2- | tr -d \"\\\"\"; echo \"---\"; uname -r 2>/dev/null'");
+                "LC_ALL=C sh -c '" +
+                "OS=$(uname -s 2>/dev/null); " +
+                "if [ \"$OS\" = \"Darwin\" ]; then " +
+                "echo \"$(sw_vers -productName 2>/dev/null) $(sw_vers -productVersion 2>/dev/null)\"; " +
+                "else " +
+                "grep -E \"^PRETTY_NAME=\" /etc/os-release 2>/dev/null | head -n 1 | cut -d= -f2- | tr -d \"\\\"\"; " +
+                "fi; " +
+                "echo \"---\"; uname -r 2>/dev/null'");
             cmd.CommandTimeout = TimeSpan.FromSeconds(8);
             var result = await Task.Run(() => cmd.Execute(), cancellationToken).ConfigureAwait(false);
             var parts = result.Split("---", StringSplitOptions.TrimEntries);
-            var os = parts.Length > 0 && !string.IsNullOrWhiteSpace(parts[0]) ? parts[0] : "Linux";
-            var kernel = parts.Length > 1 && !string.IsNullOrWhiteSpace(parts[1]) ? parts[1] : "未知";
+            var os = parts.Length > 0 && !string.IsNullOrWhiteSpace(parts[0]) ? parts[0].Trim() : "Linux";
+            var kernel = parts.Length > 1 && !string.IsNullOrWhiteSpace(parts[1]) ? parts[1].Trim() : "未知";
             return (os, kernel);
         }
         catch
@@ -2734,7 +2827,29 @@ public sealed partial class SshNetSessionManager : ISshSessionManager, IDisposab
         }
     }
 
+    public sealed class MetricsSamplingState
+    {
+        public bool HasPreviousCpuSample { get; set; }
+        public ulong PrevCpuTotal { get; set; }
+        public ulong PrevCpuIdle { get; set; }
+        public bool HasPreviousNetSample { get; set; }
+        public ulong PrevNetRxBytes { get; set; }
+        public ulong PrevNetTxBytes { get; set; }
+        public bool HasPreviousDiskIoSample { get; set; }
+        public ulong PrevDiskReadBytes { get; set; }
+        public ulong PrevDiskWriteBytes { get; set; }
+        public DateTimeOffset? LastIoSampleAtUtc { get; set; }
+    }
+
     private static SystemMetricsSnapshot ParseMetricsOutput(ActiveSshSession session, string output)
+        => ParseMetricsOutput(session.MetricsState, session.OsPrettyName, session.KernelRelease, output);
+
+    public static SystemMetricsSnapshot ParseMetricsOutput(
+        MetricsSamplingState state,
+        string osPrettyName,
+        string kernelRelease,
+        string output,
+        DateTimeOffset? sampledAtUtcOverride = null)
     {
         var sections = new Dictionary<string, List<string>>(StringComparer.Ordinal);
         string? current = null;
@@ -2750,6 +2865,12 @@ public sealed partial class SshNetSessionManager : ISshSessionManager, IDisposab
             {
                 sections[current].Add(line);
             }
+        }
+
+        var cores = 0;
+        if (sections.TryGetValue("CORES", out var coreLines) && coreLines.Count > 0)
+        {
+            _ = int.TryParse(coreLines[0], out cores);
         }
 
         double? cpuPercent = null;
@@ -2773,31 +2894,50 @@ public sealed partial class SshNetSessionManager : ISshSessionManager, IDisposab
                     idle += iowait;
                 }
 
-                if (session.HasPreviousCpuSample && total > session.PrevCpuTotal)
+                if (state.HasPreviousCpuSample && total > state.PrevCpuTotal)
                 {
-                    var deltaTotal = total - session.PrevCpuTotal;
-                    var deltaIdle = idle >= session.PrevCpuIdle ? idle - session.PrevCpuIdle : 0UL;
+                    var deltaTotal = total - state.PrevCpuTotal;
+                    var deltaIdle = idle >= state.PrevCpuIdle ? idle - state.PrevCpuIdle : 0UL;
                     cpuPercent = Math.Clamp((1.0 - (double)deltaIdle / deltaTotal) * 100.0, 0, 100);
                 }
 
-                session.PrevCpuTotal = total;
-                session.PrevCpuIdle = idle;
-                session.HasPreviousCpuSample = true;
+                state.PrevCpuTotal = total;
+                state.PrevCpuIdle = idle;
+                state.HasPreviousCpuSample = true;
+            }
+        }
+        else if (sections.TryGetValue("CPU_PCT", out var cpuPctLines) && cpuPctLines.Count > 0)
+        {
+            if (double.TryParse(cpuPctLines[0], CultureInfo.InvariantCulture, out var sumPct))
+            {
+                var divisor = cores > 0 ? cores : 1;
+                cpuPercent = Math.Clamp(sumPct / divisor, 0, 100);
             }
         }
 
-        var cores = 0;
-        if (sections.TryGetValue("CORES", out var coreLines) && coreLines.Count > 0)
+        var loadAvgDisplay = "未知";
+        if (sections.TryGetValue("LOAD", out var loadLines) && loadLines.Count > 0)
         {
-            _ = int.TryParse(coreLines[0], out cores);
+            var loadParts = loadLines[0].Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (loadParts.Length >= 3)
+            {
+                loadAvgDisplay = $"{loadParts[0]} / {loadParts[1]} / {loadParts[2]}";
+            }
         }
 
         double? memPercent = null;
         var memDetail = "未知";
-        if (sections.TryGetValue("MEM", out var memLines))
+        double? swapPercent = null;
+        var swapDetail = "未启用";
+        var memCacheDetail = "未知";
+        if (sections.TryGetValue("MEM", out var memLines) && memLines.Count > 0)
         {
             long totalKb = 0;
             long availKb = 0;
+            long buffersKb = 0;
+            long cachedKb = 0;
+            long swapTotalKb = 0;
+            long swapFreeKb = 0;
             foreach (var line in memLines)
             {
                 var parts = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
@@ -2805,6 +2945,10 @@ public sealed partial class SshNetSessionManager : ISshSessionManager, IDisposab
                 {
                     if (parts[0].StartsWith("MemTotal", StringComparison.Ordinal)) totalKb = kb;
                     else if (parts[0].StartsWith("MemAvailable", StringComparison.Ordinal)) availKb = kb;
+                    else if (parts[0].StartsWith("Buffers", StringComparison.Ordinal)) buffersKb = kb;
+                    else if (parts[0].StartsWith("Cached", StringComparison.Ordinal)) cachedKb = kb;
+                    else if (parts[0].StartsWith("SwapTotal", StringComparison.Ordinal)) swapTotalKb = kb;
+                    else if (parts[0].StartsWith("SwapFree", StringComparison.Ordinal)) swapFreeKb = kb;
                 }
             }
 
@@ -2813,6 +2957,81 @@ public sealed partial class SshNetSessionManager : ISshSessionManager, IDisposab
                 var usedKb = Math.Max(0, totalKb - availKb);
                 memPercent = Math.Clamp((double)usedKb / totalKb * 100.0, 0, 100);
                 memDetail = $"{FormatFileSize(usedKb * 1024)} / {FormatFileSize(totalKb * 1024)}";
+                memCacheDetail = FormatFileSize((buffersKb + cachedKb) * 1024);
+            }
+
+            if (swapTotalKb > 0)
+            {
+                var swapUsedKb = Math.Max(0, swapTotalKb - swapFreeKb);
+                swapPercent = Math.Clamp((double)swapUsedKb / swapTotalKb * 100.0, 0, 100);
+                swapDetail = $"{FormatFileSize(swapUsedKb * 1024)} / {FormatFileSize(swapTotalKb * 1024)}";
+            }
+        }
+        else if (sections.TryGetValue("MEM_DARWIN", out var darwinMemLines) && darwinMemLines.Count > 0)
+        {
+            long totalBytes = 0;
+            long pageSize = 4096;
+            long pagesActive = 0;
+            long pagesWired = 0;
+            long pagesCompressor = 0;
+            long pagesFileBacked = 0;
+
+            foreach (var line in darwinMemLines)
+            {
+                if (totalBytes == 0 && long.TryParse(line, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedTotal))
+                {
+                    totalBytes = parsedTotal;
+                    continue;
+                }
+
+                if (line.Contains("page size of", StringComparison.OrdinalIgnoreCase))
+                {
+                    var match = Regex.Match(line, @"page size of\s+(\d+)\s+bytes", RegexOptions.IgnoreCase);
+                    if (match.Success && long.TryParse(match.Groups[1].Value, out var ps) && ps > 0)
+                    {
+                        pageSize = ps;
+                    }
+                    continue;
+                }
+
+                var colonIdx = line.IndexOf(':');
+                if (colonIdx <= 0) continue;
+                var key = line[..colonIdx].Trim();
+                var valText = line[(colonIdx + 1)..].Trim().TrimEnd('.');
+                if (!long.TryParse(valText, NumberStyles.Integer, CultureInfo.InvariantCulture, out var pages))
+                {
+                    continue;
+                }
+
+                if (key.Equals("Pages active", StringComparison.OrdinalIgnoreCase)) pagesActive = pages;
+                else if (key.Equals("Pages wired down", StringComparison.OrdinalIgnoreCase)) pagesWired = pages;
+                else if (key.Equals("Pages occupied by compressor", StringComparison.OrdinalIgnoreCase)) pagesCompressor = pages;
+                else if (key.Equals("File-backed pages", StringComparison.OrdinalIgnoreCase)) pagesFileBacked = pages;
+            }
+
+            if (totalBytes > 0)
+            {
+                var usedBytes = Math.Clamp((pagesActive + pagesWired + pagesCompressor) * pageSize, 0L, totalBytes);
+                memPercent = Math.Clamp((double)usedBytes / totalBytes * 100.0, 0, 100);
+                memDetail = $"{FormatFileSize(usedBytes)} / {FormatFileSize(totalBytes)}";
+                memCacheDetail = FormatFileSize(Math.Max(0, pagesFileBacked * pageSize));
+            }
+
+            if (sections.TryGetValue("SWAP_DARWIN", out var swapDarwinLines) && swapDarwinLines.Count > 0)
+            {
+                var swapLine = swapDarwinLines[0];
+                var totalMatch = Regex.Match(swapLine, @"total\s*=\s*([0-9.]+)([KMGTP]?)", RegexOptions.IgnoreCase);
+                var usedMatch = Regex.Match(swapLine, @"used\s*=\s*([0-9.]+)([KMGTP]?)", RegexOptions.IgnoreCase);
+                if (totalMatch.Success && usedMatch.Success)
+                {
+                    var swapTotalBytes = ParseUnitSizeBytes(totalMatch.Groups[1].Value, totalMatch.Groups[2].Value);
+                    var swapUsedBytes = ParseUnitSizeBytes(usedMatch.Groups[1].Value, usedMatch.Groups[2].Value);
+                    if (swapTotalBytes > 0)
+                    {
+                        swapPercent = Math.Clamp((double)swapUsedBytes / swapTotalBytes * 100.0, 0, 100);
+                        swapDetail = $"{FormatFileSize(swapUsedBytes)} / {FormatFileSize(swapTotalBytes)}";
+                    }
+                }
             }
         }
 
@@ -2822,33 +3041,246 @@ public sealed partial class SshNetSessionManager : ISshSessionManager, IDisposab
             var first = upLines[0].Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault();
             if (double.TryParse(first, CultureInfo.InvariantCulture, out var seconds))
             {
-                var span = TimeSpan.FromSeconds(seconds);
+                var span = TimeSpan.FromSeconds(Math.Max(0, seconds));
+                uptimeDisplay = span.Days > 0
+                    ? $"{span.Days} 天 {span.Hours} 小时"
+                    : $"{span.Hours} 小时 {span.Minutes} 分钟";
+            }
+        }
+        else if (sections.TryGetValue("UPTIME_DARWIN", out var upDarwinLines) && upDarwinLines.Count >= 2)
+        {
+            var bootMatch = Regex.Match(upDarwinLines[0], @"sec\s*=\s*(\d+)");
+            if (bootMatch.Success &&
+                long.TryParse(bootMatch.Groups[1].Value, out var bootSec) &&
+                long.TryParse(upDarwinLines[1].Trim(), out var nowSec))
+            {
+                var span = TimeSpan.FromSeconds(Math.Max(0, nowSec - bootSec));
                 uptimeDisplay = span.Days > 0
                     ? $"{span.Days} 天 {span.Hours} 小时"
                     : $"{span.Hours} 小时 {span.Minutes} 分钟";
             }
         }
 
+        var sampledAtUtc = sampledAtUtcOverride ?? DateTimeOffset.UtcNow;
+        var elapsedSec = state.LastIoSampleAtUtc.HasValue
+            ? (sampledAtUtc - state.LastIoSampleAtUtc.Value).TotalSeconds
+            : 0.0;
+
+        // 网络总吞吐（跳过回环网卡，按两次采样差值与实际间隔计算）
+        double? netRxPerSec = null;
+        double? netTxPerSec = null;
+        var hasNetTotals = false;
+        ulong totalRx = 0;
+        ulong totalTx = 0;
+        if (sections.TryGetValue("NET", out var netLines) && netLines.Count > 0)
+        {
+            foreach (var line in netLines)
+            {
+                var colonIdx = line.IndexOf(':');
+                if (colonIdx <= 0) continue;
+                var iface = line[..colonIdx].Trim();
+                if (string.Equals(iface, "lo", StringComparison.OrdinalIgnoreCase)) continue;
+                var nums = line[(colonIdx + 1)..].Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                if (nums.Length >= 9 &&
+                    ulong.TryParse(nums[0], out var rx) &&
+                    ulong.TryParse(nums[8], out var tx))
+                {
+                    totalRx += rx;
+                    totalTx += tx;
+                    hasNetTotals = true;
+                }
+            }
+        }
+        else if (sections.TryGetValue("NET_DARWIN", out var netDarwinLines) && netDarwinLines.Count > 0)
+        {
+            foreach (var line in netDarwinLines)
+            {
+                var colonIdx = line.IndexOf(':');
+                if (colonIdx <= 0) continue;
+                var iface = line[..colonIdx].Trim();
+                if (string.Equals(iface, "lo0", StringComparison.OrdinalIgnoreCase)) continue;
+                var nums = line[(colonIdx + 1)..].Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                if (nums.Length >= 2 &&
+                    ulong.TryParse(nums[0], out var rx) &&
+                    ulong.TryParse(nums[1], out var tx))
+                {
+                    totalRx += rx;
+                    totalTx += tx;
+                    hasNetTotals = true;
+                }
+            }
+        }
+
+        if (hasNetTotals)
+        {
+            if (state.HasPreviousNetSample && elapsedSec >= 0.2 &&
+                totalRx >= state.PrevNetRxBytes && totalTx >= state.PrevNetTxBytes)
+            {
+                netRxPerSec = (totalRx - state.PrevNetRxBytes) / elapsedSec;
+                netTxPerSec = (totalTx - state.PrevNetTxBytes) / elapsedSec;
+            }
+
+            state.PrevNetRxBytes = totalRx;
+            state.PrevNetTxBytes = totalTx;
+            state.HasPreviousNetSample = true;
+        }
+
+        // 磁盘 I/O 吞吐（统一换算为累计字节，按两次采样差值与实际间隔计算）
+        double? diskReadPerSec = null;
+        double? diskWritePerSec = null;
+        var hasDiskIoTotals = false;
+        ulong totalDiskReadBytes = 0;
+        ulong totalDiskWriteBytes = 0;
+        if (sections.TryGetValue("DISKIO", out var diskIoLines) && diskIoLines.Count > 0)
+        {
+            foreach (var line in diskIoLines)
+            {
+                var parts = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length < 10) continue;
+                var devName = parts[2];
+                // 跳过 loop/ram 设备；对于 sd/vd/xvd/hd 跳过末尾带数字的分区，对于 nvme 跳过 pN 分区
+                if (devName.StartsWith("loop", StringComparison.Ordinal) ||
+                    devName.StartsWith("ram", StringComparison.Ordinal) ||
+                    devName.StartsWith("dm-", StringComparison.Ordinal))
+                {
+                    continue;
+                }
+                if ((devName.StartsWith("sd", StringComparison.Ordinal) ||
+                     devName.StartsWith("vd", StringComparison.Ordinal) ||
+                     devName.StartsWith("hd", StringComparison.Ordinal) ||
+                     devName.StartsWith("xvd", StringComparison.Ordinal)) &&
+                    char.IsDigit(devName[^1]))
+                {
+                    continue;
+                }
+                if (devName.StartsWith("nvme", StringComparison.Ordinal) && devName.Contains('p'))
+                {
+                    continue;
+                }
+
+                if (ulong.TryParse(parts[5], out var readSec) && ulong.TryParse(parts[9], out var writeSec))
+                {
+                    totalDiskReadBytes += readSec * 512UL;
+                    totalDiskWriteBytes += writeSec * 512UL;
+                    hasDiskIoTotals = true;
+                }
+            }
+        }
+        else if (sections.TryGetValue("DISKIO_DARWIN", out var diskIoDarwinLines) && diskIoDarwinLines.Count > 0)
+        {
+            foreach (var line in diskIoDarwinLines)
+            {
+                var readMatch = Regex.Match(line, "\"Bytes \\(Read\\)\"=(\\d+)");
+                var writeMatch = Regex.Match(line, "\"Bytes \\(Write\\)\"=(\\d+)");
+                if (readMatch.Success && ulong.TryParse(readMatch.Groups[1].Value, out var rb))
+                {
+                    totalDiskReadBytes += rb;
+                    hasDiskIoTotals = true;
+                }
+                if (writeMatch.Success && ulong.TryParse(writeMatch.Groups[1].Value, out var wb))
+                {
+                    totalDiskWriteBytes += wb;
+                    hasDiskIoTotals = true;
+                }
+            }
+        }
+
+        if (hasDiskIoTotals)
+        {
+            if (state.HasPreviousDiskIoSample && elapsedSec >= 0.2 &&
+                totalDiskReadBytes >= state.PrevDiskReadBytes && totalDiskWriteBytes >= state.PrevDiskWriteBytes)
+            {
+                diskReadPerSec = (totalDiskReadBytes - state.PrevDiskReadBytes) / elapsedSec;
+                diskWritePerSec = (totalDiskWriteBytes - state.PrevDiskWriteBytes) / elapsedSec;
+            }
+
+            state.PrevDiskReadBytes = totalDiskReadBytes;
+            state.PrevDiskWriteBytes = totalDiskWriteBytes;
+            state.HasPreviousDiskIoSample = true;
+        }
+
+        state.LastIoSampleAtUtc = sampledAtUtc;
+
+        var isDarwin = sections.TryGetValue("PLATFORM", out var platformLines) &&
+                       platformLines.Count > 0 &&
+                       platformLines[0].Equals("Darwin", StringComparison.OrdinalIgnoreCase);
+
+        var diskUnitMultiplier = 1L;
+        if (sections.TryGetValue("DISK_UNIT", out var unitLines) && unitLines.Count > 0 &&
+            unitLines[0].Equals("K", StringComparison.OrdinalIgnoreCase))
+        {
+            diskUnitMultiplier = 1024L;
+        }
+
         double? diskPercent = null;
         var diskDetail = "未知";
+        long rootTotalBytes = 0;
+        long rootUsedBytes = 0;
+        long rootAvailBytes = 0;
         if (sections.TryGetValue("DISK", out var diskLines) && diskLines.Count > 0)
         {
             var parts = diskLines[0].Split(' ', StringSplitOptions.RemoveEmptyEntries);
-            if (parts.Length >= 5 && long.TryParse(parts[1], out var totalBytes) && long.TryParse(parts[2], out var usedBytes))
+            if (parts.Length >= 5 && long.TryParse(parts[1], out var totalRaw) && long.TryParse(parts[2], out var usedRaw))
             {
+                rootTotalBytes = totalRaw * diskUnitMultiplier;
+                rootUsedBytes = usedRaw * diskUnitMultiplier;
+                rootAvailBytes = long.TryParse(parts[3], out var availRaw)
+                    ? Math.Max(0L, availRaw * diskUnitMultiplier)
+                    : Math.Max(0L, rootTotalBytes - rootUsedBytes);
                 var pctText = parts[4].TrimEnd('%');
                 if (double.TryParse(pctText, CultureInfo.InvariantCulture, out var pct))
                 {
                     diskPercent = pct;
                 }
 
-                diskDetail = $"{FormatFileSize(usedBytes)} / {FormatFileSize(totalBytes)}";
+                diskDetail = $"{FormatFileSize(rootUsedBytes)} / {FormatFileSize(rootTotalBytes)}";
             }
         }
 
+        var diskMounts = new List<DiskMountInfo>();
+        if (sections.TryGetValue("MOUNTS", out var mountLines))
+        {
+            var seenMounts = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var line in mountLines)
+            {
+                var parts = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length < 6) continue;
+                var device = parts[0];
+                if (!long.TryParse(parts[1], out var totalRaw) || totalRaw <= 0) continue;
+                if (!long.TryParse(parts[2], out var usedRaw)) continue;
+                var totalBytes = totalRaw * diskUnitMultiplier;
+                var usedBytes = usedRaw * diskUnitMultiplier;
+                var availBytes = long.TryParse(parts[3], out var availRaw)
+                    ? Math.Max(0L, availRaw * diskUnitMultiplier)
+                    : Math.Max(0L, totalBytes - usedBytes);
+                var pctText = parts[4].TrimEnd('%');
+                var pct = double.TryParse(pctText, CultureInfo.InvariantCulture, out var parsedPct)
+                    ? parsedPct
+                    : Math.Clamp((double)usedBytes / totalBytes * 100.0, 0, 100);
+                var mountPoint = string.Join(' ', parts.Skip(5));
+                if (!seenMounts.Add(mountPoint)) continue;
+
+                diskMounts.Add(new DiskMountInfo(
+                    Device: device,
+                    MountPoint: mountPoint,
+                    UsedBytes: usedBytes,
+                    TotalBytes: totalBytes,
+                    UsagePercent: pct,
+                    DetailDisplay: $"{FormatFileSize(usedBytes)} / {FormatFileSize(totalBytes)}",
+                    AvailableBytes: availBytes,
+                    AvailableDisplay: $"可用 {FormatFileSize(availBytes)}"));
+            }
+        }
+
+        // 计算全机磁盘总空间汇总（macOS APFS 按容器去重防重复计算；Linux 按物理设备去重累加）
+        var (diskTotalPercent, diskTotalDetail, diskTotalAvailDetail, diskTotalCapacityDisplay, diskTotalUsedDisplay) =
+            ComputeDiskTotalSummary(diskMounts, isDarwin, rootTotalBytes, rootUsedBytes, rootAvailBytes);
+
+        var processes = ParseProcessLines(sections.TryGetValue("PROCS", out var procLines) ? procLines : []);
+
         return new SystemMetricsSnapshot(
-            OsPrettyName: session.OsPrettyName,
-            KernelRelease: session.KernelRelease,
+            OsPrettyName: osPrettyName,
+            KernelRelease: kernelRelease,
             UptimeDisplay: uptimeDisplay,
             CpuCores: cores,
             CpuPercent: cpuPercent,
@@ -2856,7 +3288,180 @@ public sealed partial class SshNetSessionManager : ISshSessionManager, IDisposab
             MemoryDetail: memDetail,
             DiskRootPercent: diskPercent,
             DiskRootDetail: diskDetail,
-            SampledAt: DateTimeOffset.Now);
+            SampledAt: DateTimeOffset.Now,
+            LoadAverageDisplay: loadAvgDisplay,
+            SwapPercent: swapPercent,
+            SwapDetail: swapDetail,
+            MemoryCacheDetail: memCacheDetail,
+            NetworkRxBytesPerSec: netRxPerSec,
+            NetworkTxBytesPerSec: netTxPerSec,
+            DiskReadBytesPerSec: diskReadPerSec,
+            DiskWriteBytesPerSec: diskWritePerSec,
+            DiskMounts: diskMounts,
+            Processes: processes,
+            DiskTotalPercent: diskTotalPercent,
+            DiskTotalDetail: diskTotalDetail,
+            DiskTotalAvailableDetail: diskTotalAvailDetail,
+            DiskTotalCapacityDisplay: diskTotalCapacityDisplay,
+            DiskTotalUsedDisplay: diskTotalUsedDisplay);
+    }
+
+    private static (double? Percent, string Detail, string AvailableDetail, string CapacityDisplay, string UsedDisplay)
+        ComputeDiskTotalSummary(
+            IReadOnlyList<DiskMountInfo> mounts,
+            bool isDarwin,
+            long rootTotalBytes,
+            long rootUsedBytes,
+            long rootAvailBytes)
+    {
+        long aggTotal = 0;
+        long aggUsed = 0;
+        long aggAvail = 0;
+
+        if (mounts.Count > 0)
+        {
+            if (isDarwin)
+            {
+                // macOS APFS：同一 /dev/diskN 容器下所有卷共享 TotalBytes 与 AvailableBytes，避免重复翻倍
+                var containerGroups = new Dictionary<string, (long Total, long MinAvail)>(StringComparer.Ordinal);
+                var seenOtherDevices = new HashSet<string>(StringComparer.Ordinal);
+
+                foreach (var m in mounts)
+                {
+                    if (!m.Device.StartsWith("/dev/", StringComparison.Ordinal))
+                    {
+                        continue;
+                    }
+
+                    // 跳过系统极小固件卷（xarts / iSCPreboot / Hardware）
+                    if (m.MountPoint.StartsWith("/System/Volumes/xarts", StringComparison.Ordinal) ||
+                        m.MountPoint.StartsWith("/System/Volumes/iSCPreboot", StringComparison.Ordinal) ||
+                        m.MountPoint.StartsWith("/System/Volumes/Hardware", StringComparison.Ordinal))
+                    {
+                        continue;
+                    }
+
+                    var apfsMatch = Regex.Match(m.Device, @"^(/dev/disk\d+)s\d+");
+                    if (apfsMatch.Success)
+                    {
+                        var containerKey = apfsMatch.Groups[1].Value;
+                        if (containerGroups.TryGetValue(containerKey, out var existing))
+                        {
+                            containerGroups[containerKey] = (
+                                Math.Max(existing.Total, m.TotalBytes),
+                                Math.Min(existing.MinAvail, m.AvailableBytes));
+                        }
+                        else
+                        {
+                            containerGroups[containerKey] = (m.TotalBytes, m.AvailableBytes);
+                        }
+                    }
+                    else if (seenOtherDevices.Add(m.Device))
+                    {
+                        aggTotal += m.TotalBytes;
+                        aggUsed += m.UsedBytes;
+                        aggAvail += m.AvailableBytes;
+                    }
+                }
+
+                foreach (var (_, (total, minAvail)) in containerGroups)
+                {
+                    aggTotal += total;
+                    aggAvail += minAvail;
+                    aggUsed += Math.Max(0L, total - minAvail);
+                }
+            }
+            else
+            {
+                // Linux：按设备去重（同一设备多次 bind mount 不重复累加）
+                var seenDevices = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var m in mounts)
+                {
+                    if (!seenDevices.Add(m.Device)) continue;
+                    aggTotal += m.TotalBytes;
+                    aggUsed += m.UsedBytes;
+                    aggAvail += m.AvailableBytes;
+                }
+            }
+        }
+
+        if (aggTotal <= 0 && rootTotalBytes > 0)
+        {
+            aggTotal = rootTotalBytes;
+            aggUsed = rootUsedBytes;
+            aggAvail = rootAvailBytes;
+        }
+
+        if (aggTotal <= 0)
+        {
+            return (null, "未知", "未知", "未知", "未知");
+        }
+
+        var pct = Math.Clamp((double)aggUsed / aggTotal * 100.0, 0, 100);
+        return (
+            pct,
+            $"{FormatFileSize(aggUsed)} / {FormatFileSize(aggTotal)}",
+            $"可用 {FormatFileSize(aggAvail)}",
+            FormatFileSize(aggTotal),
+            FormatFileSize(aggUsed));
+    }
+
+    private static long ParseUnitSizeBytes(string numberText, string unitText)
+    {
+        if (!double.TryParse(numberText, CultureInfo.InvariantCulture, out var value) || value <= 0)
+        {
+            return 0;
+        }
+
+        var multiplier = unitText.ToUpperInvariant() switch
+        {
+            "K" => 1024.0,
+            "M" => 1024.0 * 1024.0,
+            "G" => 1024.0 * 1024.0 * 1024.0,
+            "T" => 1024.0 * 1024.0 * 1024.0 * 1024.0,
+            "P" => 1024.0 * 1024.0 * 1024.0 * 1024.0 * 1024.0,
+            _ => 1.0
+        };
+
+        return (long)(value * multiplier);
+    }
+
+    internal static IReadOnlyList<RemoteProcessEntry> ParseProcessLines(IReadOnlyList<string> lines)
+    {
+        var result = new List<RemoteProcessEntry>(lines.Count);
+        foreach (var raw in lines)
+        {
+            var line = raw.Trim();
+            if (string.IsNullOrEmpty(line)) continue;
+
+            // 格式：PID USER PCPU PMEM RSS ETIME STAT [DAY MON DD HH:MM:SS YYYY] ARGS...
+            // 共前 7 个字段 + lstart 5 个字段 = 12 个字段，剩余全部为命令 args
+            var tokens = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (tokens.Length < 13) continue;
+            if (!int.TryParse(tokens[0], out var pid) || pid <= 0) continue;
+
+            var user = tokens[1];
+            _ = double.TryParse(tokens[2], CultureInfo.InvariantCulture, out var pcpu);
+            _ = double.TryParse(tokens[3], CultureInfo.InvariantCulture, out var pmem);
+            _ = long.TryParse(tokens[4], out var rssKb);
+            var etime = tokens[5];
+            var stat = tokens[6];
+            var lstart = $"{tokens[7]} {tokens[8]} {tokens[9]} {tokens[10]} {tokens[11]}";
+            var command = string.Join(' ', tokens.Skip(12));
+
+            result.Add(new RemoteProcessEntry(
+                Pid: pid,
+                User: user,
+                CpuPercent: pcpu,
+                MemoryPercent: pmem,
+                RssBytes: Math.Max(0, rssKb) * 1024L,
+                ElapsedTime: etime,
+                State: stat,
+                StartTime: lstart,
+                Command: command));
+        }
+
+        return result;
     }
 
     private static IReadOnlyList<RemoteServiceEntry> ParseSystemdServices(string output)
@@ -3025,9 +3630,7 @@ public sealed partial class SshNetSessionManager : ISshSessionManager, IDisposab
         public SemaphoreSlim ExecLock { get; } = new(1, 1);
         public SemaphoreSlim SftpLock { get; } = new(1, 1);
         public SemaphoreSlim TransferSlots { get; } = new(2, 2);
-        public bool HasPreviousCpuSample { get; set; }
-        public ulong PrevCpuTotal { get; set; }
-        public ulong PrevCpuIdle { get; set; }
+        public MetricsSamplingState MetricsState { get; } = new();
         public bool IdentityProbed { get; set; }
         public int? RemoteUid { get; set; }
         public HashSet<int> RemoteGids { get; } = [];

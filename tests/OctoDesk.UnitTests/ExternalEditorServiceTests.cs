@@ -564,6 +564,7 @@ public sealed class ExternalEditorServiceTests
         public Task<OperationResult<string>> CompressPathAsync(Guid sessionId, Guid taskId, string workingDirectory, IReadOnlyList<string>? targetEntryNames, string archiveName, IProgress<UploadProgressReport>? progress, CancellationToken cancellationToken) => throw new NotImplementedException();
         public Task<OperationResult<string>> ExtractArchiveAsync(Guid sessionId, Guid taskId, string directoryPath, string archiveName, string destinationFolderName, IProgress<UploadProgressReport>? progress, CancellationToken cancellationToken) => throw new NotImplementedException();
         public Task<OperationResult<SystemMetricsSnapshot>> SampleMetricsAsync(Guid sessionId, CancellationToken cancellationToken) => throw new NotImplementedException();
+        public Task<OperationResult<string>> TerminateProcessAsync(Guid sessionId, int pid, string expectedStartTime, bool forceKill, CancellationToken cancellationToken) => throw new NotImplementedException();
         public Task<OperationResult<IReadOnlyList<RemoteServiceEntry>>> ListServicesAsync(Guid sessionId, CancellationToken cancellationToken) => throw new NotImplementedException();
         public Task<OperationResult<string>> ExecuteServiceActionAsync(Guid sessionId, string unitName, string action, CancellationToken cancellationToken) => throw new NotImplementedException();
         public Task<OperationResult<RemoteWorkspaceSettings>> LoadRemoteSettingsAsync(Guid sessionId, CancellationToken cancellationToken) => throw new NotImplementedException();

@@ -38,6 +38,18 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
     private int _topZIndex = 30;
     private string? _pendingActionUnit;
     private string? _pendingActionType;
+    private WorkspaceTabViewModel? _pendingTerminateWorkspace;
+    private RemoteProcessEntry? _pendingTerminateProcess;
+    private bool _pendingTerminateForceKill;
+
+    [ObservableProperty]
+    private int _monitorRefreshIntervalSeconds = 3;
+
+    [ObservableProperty]
+    private bool _isMonitorPaused;
+
+    [ObservableProperty]
+    private string? _monitorActionFeedback;
 
     public DesktopShellViewModel(
         ISshSessionManager sshSessionManager,
@@ -1491,7 +1503,8 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
                 MainWindowWidth,
                 MainWindowHeight,
                 IsServerManagerListView,
-                UpdateDownloadDirectoryPath),
+                UpdateDownloadDirectoryPath,
+                _savedVirtualWindowSizes.Count > 0 ? new Dictionary<string, SavedWindowSizeDto>(_savedVirtualWindowSizes, StringComparer.Ordinal) : null),
             new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
     }
 
@@ -1539,6 +1552,20 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
             MainWindowWidth = doc.MainWindowWidth;
             MainWindowHeight = doc.MainWindowHeight;
             IsServerManagerListView = doc.IsServerManagerListView;
+            _savedVirtualWindowSizes.Clear();
+            if (doc.VirtualWindowSizes is not null)
+            {
+                foreach (var (key, size) in doc.VirtualWindowSizes)
+                {
+                    if (!string.IsNullOrWhiteSpace(key) &&
+                        double.IsFinite(size.Width) && double.IsFinite(size.Height) &&
+                        size.Width >= VirtualWindowCoordinator.MinWindowWidth &&
+                        size.Height >= VirtualWindowCoordinator.MinWindowHeight)
+                    {
+                        _savedVirtualWindowSizes[key] = size;
+                    }
+                }
+            }
             if (notifyTheme)
             {
                 _ = RefreshGlobalWallpaperAsync();
@@ -1592,6 +1619,8 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
         }
     }
 
+    private sealed record SavedWindowSizeDto(double Width, double Height);
+
     private sealed record LocalPreferencesDto(
         int SchemaVersion = 1,
         bool IsDarkTheme = false,
@@ -1610,7 +1639,10 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
         double MainWindowWidth = 1440,
         double MainWindowHeight = 900,
         bool IsServerManagerListView = false,
-        string? UpdateDownloadDirectoryPath = "");
+        string? UpdateDownloadDirectoryPath = "",
+        Dictionary<string, SavedWindowSizeDto>? VirtualWindowSizes = null);
+
+    private readonly Dictionary<string, SavedWindowSizeDto> _savedVirtualWindowSizes = new(StringComparer.Ordinal);
 
     public double MainWindowWidth { get; private set; } = 1440;
     public double MainWindowHeight { get; private set; } = 900;
@@ -1620,6 +1652,58 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
         if (!double.IsFinite(width) || !double.IsFinite(height) || width < 900 || height < 600) return;
         MainWindowWidth = width;
         MainWindowHeight = height;
+        SaveLocalPreferences();
+    }
+
+    /// <summary>
+    /// 解析指定应用类别的虚拟窗口初始尺寸：优先恢复用户上次调整后的尺寸，否则使用默认尺寸，并按当前桌面视口安全约束。
+    /// </summary>
+    internal (double Width, double Height) ResolveVirtualWindowSize(string categoryKey, double defaultWidth, double defaultHeight)
+    {
+        var width = defaultWidth;
+        var height = defaultHeight;
+        if (!string.IsNullOrWhiteSpace(categoryKey) &&
+            _savedVirtualWindowSizes.TryGetValue(categoryKey, out var saved))
+        {
+            width = saved.Width;
+            height = saved.Height;
+        }
+
+        width = Math.Max(VirtualWindowCoordinator.MinWindowWidth, width);
+        height = Math.Max(VirtualWindowCoordinator.MinWindowHeight, height);
+
+        // 若桌面视口已有有效尺寸，限制窗口不超出可见工作区（留出顶部与 Dock 安全边距）
+        if (_desktopViewportWidth > VirtualWindowCoordinator.MinWindowWidth + 40)
+        {
+            width = Math.Min(width, _desktopViewportWidth - 24);
+        }
+
+        if (_desktopViewportHeight > VirtualWindowCoordinator.MinWindowHeight + 90)
+        {
+            height = Math.Min(height, _desktopViewportHeight - 88);
+        }
+
+        return (Math.Round(width), Math.Round(height));
+    }
+
+    /// <summary>
+    /// 持久化记录用户调整后的虚拟应用窗口大小，下次打开同类窗口或重启应用时自动恢复。
+    /// </summary>
+    public void SaveVirtualWindowSize(VirtualWindowViewModel? window)
+    {
+        if (window is null || window.IsMaximized || string.IsNullOrWhiteSpace(window.CategoryKey)) return;
+        if (!double.IsFinite(window.Width) || !double.IsFinite(window.Height)) return;
+
+        var width = Math.Round(Math.Max(VirtualWindowCoordinator.MinWindowWidth, window.Width));
+        var height = Math.Round(Math.Max(VirtualWindowCoordinator.MinWindowHeight, window.Height));
+        if (_savedVirtualWindowSizes.TryGetValue(window.CategoryKey, out var existing) &&
+            Math.Abs(existing.Width - width) < 1 &&
+            Math.Abs(existing.Height - height) < 1)
+        {
+            return;
+        }
+
+        _savedVirtualWindowSizes[window.CategoryKey] = new SavedWindowSizeDto(width, height);
         SaveLocalPreferences();
     }
 
@@ -2625,8 +2709,9 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
             ? sourcePath
             : (anchor?.CurrentPath ?? tab.CurrentPath);
 
-        var width = anchor is not null ? anchor.Width : 740;
-        var height = anchor is not null ? anchor.Height : 490;
+        var (defaultWidth, defaultHeight) = ResolveVirtualWindowSize(VirtualWindowKind.FileManager.ToString(), 1040, 640);
+        var width = anchor is not null && !anchor.IsMaximized ? anchor.Width : defaultWidth;
+        var height = anchor is not null && !anchor.IsMaximized ? anchor.Height : defaultHeight;
         var (left, top) = ComputeNewWindowPosition(windows, VirtualWindowKind.FileManager.ToString(), width, height);
 
         var newWindowModel = new VirtualWindowModel(
@@ -4187,6 +4272,40 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
             return;
         }
 
+        // 1.5 活动监视器结束进程确认分支（含 PID + 启动时间身份复核，KILL 须输入 1 确认）
+        if (_pendingTerminateProcess is { } targetProc && _pendingTerminateWorkspace is { } targetWs)
+        {
+            var forceKill = _pendingTerminateForceKill;
+            _pendingTerminateProcess = null;
+            _pendingTerminateWorkspace = null;
+            _pendingTerminateForceKill = false;
+
+            if (!targetWs.IsConnected || targetWs.SessionId == Guid.Empty)
+            {
+                MonitorActionFeedback = "服务器已断开连接，无法结束进程。";
+                return;
+            }
+
+            var termResult = await _sshSessionManager.TerminateProcessAsync(
+                targetWs.SessionId,
+                targetProc.Pid,
+                targetProc.StartTime,
+                forceKill,
+                cancellationToken);
+
+            if (termResult.Status == OperationStatus.Ok)
+            {
+                MonitorActionFeedback = termResult.Data ?? $"已向 PID {targetProc.Pid} 发送结束信号。";
+                await SampleMetricsOnceAsync(targetWs, cancellationToken);
+            }
+            else
+            {
+                MonitorActionFeedback = termResult.Error ?? "结束进程失败。";
+                ShowDialog("结束进程失败", MonitorActionFeedback);
+            }
+            return;
+        }
+
         // 2. 服务管理操作确认分支
         if (ActiveWorkspace is null || _pendingActionUnit is null || _pendingActionType is null)
         {
@@ -4241,6 +4360,9 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
 
         if (!target.IsOpen)
         {
+            var (resolvedWidth, resolvedHeight) = ResolveVirtualWindowSize(target.CategoryKey, target.Width, target.Height);
+            target.Width = resolvedWidth;
+            target.Height = resolvedHeight;
             var (left, top) = ComputeNewWindowPosition(ActiveWindows, target.CategoryKey, target.Width, target.Height, excludeWindow: target);
             target.Left = left;
             target.Top = top;
@@ -4267,6 +4389,9 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
 
         if (!target.IsOpen)
         {
+            var (resolvedWidth, resolvedHeight) = ResolveVirtualWindowSize(target.CategoryKey, target.Width, target.Height);
+            target.Width = resolvedWidth;
+            target.Height = resolvedHeight;
             var (left, top) = ComputeNewWindowPosition(windows, target.CategoryKey, target.Width, target.Height, excludeWindow: target);
             target.Left = left;
             target.Top = top;
@@ -4371,6 +4496,10 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
     public void MinimizeWindow(VirtualWindowViewModel? window)
     {
         if (window is null) return;
+        if (!window.IsMaximized)
+        {
+            SaveVirtualWindowSize(window);
+        }
         window.IsMinimized = true;
         if (window.ApplicationInstance != null) _ = window.ApplicationInstance.SetVisualSuspendedAsync(true, CancellationToken.None);
         window.IsFocused = false;
@@ -4380,6 +4509,10 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
     public void ToggleMaximizeWindow(VirtualWindowViewModel? window)
     {
         if (window is null) return;
+        if (!window.IsMaximized)
+        {
+            SaveVirtualWindowSize(window);
+        }
         window.IsMaximized = !window.IsMaximized;
         OpenOrFocusWindow(window.WindowKey);
     }
@@ -4388,6 +4521,10 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
     public void CloseVirtualWindow(VirtualWindowViewModel? window)
     {
         if (window is null) return;
+        if (!window.IsMaximized)
+        {
+            SaveVirtualWindowSize(window);
+        }
 
         if (window.ApplicationInstance is { } instance)
         {
@@ -4539,6 +4676,9 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
         _pendingDeleteEntries = null;
         _pendingClearEditSession = null;
         _pendingClearAllEditSessionsServerId = null;
+        _pendingTerminateProcess = null;
+        _pendingTerminateWorkspace = null;
+        _pendingTerminateForceKill = false;
         DialogTitle = title;
         DialogMessage = message;
         IsDialogOpen = true;
@@ -4560,6 +4700,9 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
         _pendingDeleteEntries = null;
         _pendingClearEditSession = null;
         _pendingClearAllEditSessionsServerId = null;
+        _pendingTerminateProcess = null;
+        _pendingTerminateWorkspace = null;
+        _pendingTerminateForceKill = false;
         IsDialogOpen = false;
     }
 
@@ -4965,6 +5108,73 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
         }
     }
 
+    [RelayCommand]
+    public async Task RefreshMetricsNowAsync(CancellationToken cancellationToken)
+    {
+        if (ActiveWorkspace is null || !ActiveWorkspace.IsConnected) return;
+        MonitorActionFeedback = null;
+        await SampleMetricsOnceAsync(ActiveWorkspace, cancellationToken);
+    }
+
+    [RelayCommand]
+    public async Task ToggleMonitorPauseAsync(CancellationToken cancellationToken)
+    {
+        IsMonitorPaused = !IsMonitorPaused;
+        if (!IsMonitorPaused && ActiveWorkspace is { IsConnected: true } tab)
+        {
+            await SampleMetricsOnceAsync(tab, cancellationToken);
+        }
+    }
+
+    [RelayCommand]
+    public void SetMonitorRefreshInterval(string? secondsText)
+    {
+        if (!int.TryParse(secondsText, out var sec)) return;
+        MonitorRefreshIntervalSeconds = Math.Clamp(sec, 1, 30);
+        if (ActiveWorkspace is { IsConnected: true } tab)
+        {
+            RestartMetricsPollingIfConnected(tab);
+        }
+    }
+
+    [RelayCommand]
+    public void RequestTerminateProcess(RemoteProcessEntry? process)
+        => OpenTerminateProcessConfirm(process, forceKill: false);
+
+    [RelayCommand]
+    public void RequestForceKillProcess(RemoteProcessEntry? process)
+        => OpenTerminateProcessConfirm(process, forceKill: true);
+
+    private void OpenTerminateProcessConfirm(RemoteProcessEntry? process, bool forceKill)
+    {
+        if (process is null || ActiveWorkspace is null || !ActiveWorkspace.IsConnected) return;
+        if (process.Pid <= 1)
+        {
+            ShowDialog("禁止操作", "不允许结束系统初始化核心进程（PID <= 1）。");
+            return;
+        }
+
+        var actionTitle = forceKill ? "强制结束进程 (SIGKILL)" : "结束进程 (SIGTERM)";
+        var riskHint = forceKill
+            ? "SIGKILL 会立即强制杀死进程，可能导致未保存数据丢失。请在下方输入 1 以确认强制结束。"
+            : "SIGTERM 会请求进程优雅退出，执行前会自动复核 PID 与启动时间防止误杀。";
+
+        ShowDialog(
+            actionTitle,
+            $"目标服务器：{ActiveWorkspace.Name}（{ActiveWorkspace.AddressDisplay}）\n" +
+            $"进程 PID：{process.Pid}（用户：{process.User}）\n" +
+            $"启动时间：{process.StartTime}\n" +
+            $"命令：{process.Command}\n\n{riskHint}");
+
+        _pendingTerminateWorkspace = ActiveWorkspace;
+        _pendingTerminateProcess = process;
+        _pendingTerminateForceKill = forceKill;
+        DialogConfirmInput = string.Empty;
+        IsDialogConfirmMode = true;
+        IsDialogInputConfirmMode = forceKill;
+        DialogConfirmButtonText = forceKill ? "确认强制结束" : "确认结束";
+    }
+
     private async Task SampleMetricsOnceAsync(WorkspaceTabViewModel tab, CancellationToken cancellationToken)
     {
         if (!tab.IsConnected || tab.SessionId == Guid.Empty) return;
@@ -4972,7 +5182,7 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
         var result = await _sshSessionManager.SampleMetricsAsync(tab.SessionId, cancellationToken);
         if (result.Status == OperationStatus.Ok && result.Data is not null)
         {
-            tab.ApplyMetrics(result.Data);
+            PostToUi(() => tab.ApplyMetrics(result.Data));
         }
     }
 
@@ -5118,7 +5328,8 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
 
     private async Task RunMetricsLoopAsync(WorkspaceTabViewModel tab, CancellationToken token)
     {
-        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(3));
+        var intervalSec = Math.Clamp(MonitorRefreshIntervalSeconds, 1, 30);
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(intervalSec));
         try
         {
             while (await timer.WaitForNextTickAsync(token))
@@ -5126,6 +5337,11 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
                 if (!tab.IsConnected || ActiveWorkspace?.WorkspaceId != tab.WorkspaceId)
                 {
                     break;
+                }
+
+                if (IsMonitorPaused)
+                {
+                    continue;
                 }
 
                 await SampleMetricsOnceAsync(tab, token);

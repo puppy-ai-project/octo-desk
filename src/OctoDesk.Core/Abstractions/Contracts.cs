@@ -115,6 +115,16 @@ public interface ISshSessionManager
         Guid sessionId,
         CancellationToken cancellationToken);
 
+    /// <summary>
+    /// 安全结束远端进程：先复核 PID 与启动时间防止 PID 复用误杀，默认发送 SIGTERM，forceKill=true 发送 SIGKILL。
+    /// </summary>
+    Task<OperationResult<string>> TerminateProcessAsync(
+        Guid sessionId,
+        int pid,
+        string expectedStartTime,
+        bool forceKill,
+        CancellationToken cancellationToken);
+
     Task<OperationResult<IReadOnlyList<RemoteServiceEntry>>> ListServicesAsync(
         Guid sessionId,
         CancellationToken cancellationToken);

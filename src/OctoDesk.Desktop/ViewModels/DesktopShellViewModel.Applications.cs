@@ -108,6 +108,9 @@ public sealed partial class DesktopShellViewModel
     private VirtualWindowViewModel CreateWorkspaceWindow(WorkspaceTabViewModel tab, VirtualWindowModel model)
     {
         var window = new VirtualWindowViewModel(model);
+        var (resolvedWidth, resolvedHeight) = ResolveVirtualWindowSize(window.CategoryKey, window.Width, window.Height);
+        window.Width = resolvedWidth;
+        window.Height = resolvedHeight;
         window.TextIntentCommand = new AsyncRelayCommand<object>(async parameter =>
         {
             if (parameter is not ValueTuple<RemoteFileEntry, string> selection || selection.Item1.IsDirectory) return;
@@ -188,9 +191,10 @@ public sealed partial class DesktopShellViewModel
             var id = Guid.NewGuid();
             var windows = _windowsByWorkspace[tab.WorkspaceId];
             var categoryKey = $"app:{app.Name ?? "default"}";
-            var (left, top) = ComputeNewWindowPosition(windows, categoryKey, 760, 490);
+            var (appWidth, appHeight) = ResolveVirtualWindowSize(categoryKey, 960, 640);
+            var (left, top) = ComputeNewWindowPosition(windows, categoryKey, appWidth, appHeight);
             var window = new VirtualWindowViewModel(new VirtualWindowModel(id.ToString("N"), VirtualWindowKind.Application,
-                path?.Split('/').Last() ?? app.Name!, tab.Name, left, top, 760, 490, ++_topZIndex, true, false, false, true))
+                path?.Split('/').Last() ?? app.Name!, tab.Name, left, top, appWidth, appHeight, ++_topZIndex, true, false, false, true))
             {
                 CategoryKey = categoryKey
             };
@@ -217,9 +221,10 @@ public sealed partial class DesktopShellViewModel
         var id = Guid.NewGuid();
         var windows = _windowsByWorkspace[tab.WorkspaceId];
         const string categoryKey = "app:图片查看器";
-        var (left, top) = ComputeNewWindowPosition(windows, categoryKey, 760, 490);
+        var (appWidth, appHeight) = ResolveVirtualWindowSize(categoryKey, 960, 640);
+        var (left, top) = ComputeNewWindowPosition(windows, categoryKey, appWidth, appHeight);
         var window = new VirtualWindowViewModel(new VirtualWindowModel(id.ToString("N"), VirtualWindowKind.Application,
-            Path.GetFileName(path), tab.Name, left, top, 760, 490, ++_topZIndex, true, false, false, true))
+            Path.GetFileName(path), tab.Name, left, top, appWidth, appHeight, ++_topZIndex, true, false, false, true))
         { CategoryKey = categoryKey };
         var panel = new Grid();
         var context = new InstanceContext(this, tab, session, generation, window, panel, paths, _applications!.AllowsWriting);

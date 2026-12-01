@@ -183,7 +183,65 @@ public sealed record RemoteDirectoryListing(
     IReadOnlyList<RemoteFileEntry> Entries);
 
 /// <summary>
-/// 真实系统资源快照（由 /proc 与 df 独立采样，缺失指标为 null 而非伪造 0）。
+/// 远端主机挂载点磁盘容量信息（由 df -P 采集）。
+/// </summary>
+public sealed record DiskMountInfo(
+    string Device,
+    string MountPoint,
+    long UsedBytes,
+    long TotalBytes,
+    double UsagePercent,
+    string DetailDisplay,
+    long AvailableBytes = 0,
+    string AvailableDisplay = "")
+{
+    public bool IsWarning => UsagePercent >= 80 && UsagePercent < 95;
+    public bool IsCritical => UsagePercent >= 95;
+    public string PercentDisplay => $"{UsagePercent:F0}%";
+}
+
+/// <summary>
+/// 远端 Linux 进程信息（由 ps 结构化字段采集，不解析交互式 top 屏幕）。
+/// </summary>
+public sealed record RemoteProcessEntry(
+    int Pid,
+    string User,
+    double CpuPercent,
+    double MemoryPercent,
+    long RssBytes,
+    string ElapsedTime,
+    string State,
+    string StartTime,
+    string Command)
+{
+    public string UniqueKey => $"{Pid}:{StartTime}";
+    public string CpuDisplay => $"{CpuPercent:F1}%";
+    public string MemoryDisplay => $"{MemoryPercent:F1}%";
+    public string RssDisplay => RssBytes >= 1_073_741_824
+        ? $"{RssBytes / 1_073_741_824.0:F2} GB"
+        : RssBytes >= 1_048_576
+            ? $"{RssBytes / 1_048_576.0:F1} MB"
+            : RssBytes >= 1024
+                ? $"{RssBytes / 1024.0:F0} KB"
+                : $"{RssBytes} B";
+    public string ShortName
+    {
+        get
+        {
+            if (string.IsNullOrWhiteSpace(Command)) return "unknown";
+            var firstToken = Command.Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? Command;
+            var slashIdx = firstToken.LastIndexOf('/');
+            return slashIdx >= 0 && slashIdx < firstToken.Length - 1
+                ? firstToken[(slashIdx + 1)..]
+                : firstToken;
+        }
+    }
+    public bool IsHighCpu => CpuPercent >= 50.0;
+    public bool IsHighMemory => MemoryPercent >= 25.0;
+}
+
+/// <summary>
+/// 真实系统资源快照（由 /proc、df 与 ps 独立采样，缺失指标为 null 而非伪造 0）。
 /// </summary>
 public sealed record SystemMetricsSnapshot(
     string OsPrettyName,
@@ -195,7 +253,29 @@ public sealed record SystemMetricsSnapshot(
     string MemoryDetail,
     double? DiskRootPercent,
     string DiskRootDetail,
-    DateTimeOffset SampledAt);
+    DateTimeOffset SampledAt,
+    string LoadAverageDisplay = "未知",
+    double? SwapPercent = null,
+    string SwapDetail = "未知",
+    string MemoryCacheDetail = "未知",
+    double? NetworkRxBytesPerSec = null,
+    double? NetworkTxBytesPerSec = null,
+    double? DiskReadBytesPerSec = null,
+    double? DiskWriteBytesPerSec = null,
+    IReadOnlyList<DiskMountInfo>? DiskMounts = null,
+    IReadOnlyList<RemoteProcessEntry>? Processes = null,
+    double? DiskTotalPercent = null,
+    string DiskTotalDetail = "未知",
+    string DiskTotalAvailableDetail = "未知",
+    string DiskTotalCapacityDisplay = "未知",
+    string DiskTotalUsedDisplay = "未知")
+{
+    public string DiskTotalPercentDisplay => DiskTotalPercent.HasValue
+        ? $"{DiskTotalPercent.Value:F1}%"
+        : DiskRootPercent.HasValue
+            ? $"{DiskRootPercent.Value:F1}%"
+            : "未知";
+}
 
 /// <summary>
 /// 底部路径栏面包屑节点。

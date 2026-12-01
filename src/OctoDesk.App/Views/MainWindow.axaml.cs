@@ -325,19 +325,48 @@ public partial class MainWindow : CustomWindow
             SelectDesktopIcon(null);
         }
 
-        // 点击任意虚拟窗口内部内容（包括列表项、按钮、输入框等会吞掉 Bubble PointerPressed 的控件）时，
-        // 在 Tunnel 阶段立即将该虚拟窗口置顶聚焦，无需专门点击窗口标题栏。
+        // 点击任意虚拟窗口内部内容（包括列表项、按钮、输入框、滚动条等会吞掉 Bubble PointerPressed 的控件）时，
+        // 在 Tunnel 阶段立即将该虚拟窗口置顶聚焦，并优先响应四角/四边缩放热区（防止子控件吞掉四角缩放）。
         if (e.Source is Visual sourceVisual && sourceVisual.GetVisualAncestors().Any(a => ReferenceEquals(a, VirtualWindowsHost)))
         {
+            Border? windowFrame = null;
+            VirtualWindowViewModel? targetVm = null;
             for (Visual? cur = sourceVisual; cur is not null && !ReferenceEquals(cur, VirtualWindowsHost); cur = cur.GetVisualParent())
             {
-                if (cur is StyledElement { DataContext: VirtualWindowViewModel targetVm })
+                if (cur is Border border && border.DataContext is VirtualWindowViewModel vm)
                 {
-                    if (!targetVm.IsFocused)
+                    // 持续向上取到最外层的虚拟窗口容器 Border（含 5px 外扩缩放热区）
+                    windowFrame = border;
+                    targetVm = vm;
+                }
+            }
+
+            if (targetVm is not null)
+            {
+                if (!targetVm.IsFocused)
+                {
+                    _viewModel.FocusWindow(targetVm);
+                }
+
+                if (windowFrame is not null &&
+                    !targetVm.IsMaximized &&
+                    e.GetCurrentPoint(windowFrame).Properties.IsLeftButtonPressed)
+                {
+                    var edge = HitTestVirtualEdge(e.GetPosition(windowFrame), windowFrame.Bounds.Width, windowFrame.Bounds.Height);
+                    var isCorner = edge is WindowEdge.NorthWest or WindowEdge.NorthEast or WindowEdge.SouthWest or WindowEdge.SouthEast;
+                    if (edge.HasValue && (isCorner || !IsInsideControl<ScrollBar>(e.Source)))
                     {
-                        _viewModel.FocusWindow(targetVm);
+                        _resizingWindow = targetVm;
+                        _resizingEdge = edge.Value;
+                        _resizeStartPointer = e.GetPosition(WorkspaceHostGrid);
+                        _resizeStartLeft = targetVm.Left;
+                        _resizeStartTop = targetVm.Top;
+                        _resizeStartWidth = targetVm.Width;
+                        _resizeStartHeight = targetVm.Height;
+                        e.Pointer.Capture(WorkspaceHostGrid);
+                        e.Handled = true;
+                        return;
                     }
-                    break;
                 }
             }
         }
@@ -657,9 +686,11 @@ public partial class MainWindow : CustomWindow
     {
         if (_resizingWindow is not null)
         {
+            var finishedWindow = _resizingWindow;
             _resizingWindow = null;
             _resizingEdge = null;
             e.Pointer.Capture(null);
+            _viewModel.SaveVirtualWindowSize(finishedWindow);
             e.Handled = true;
             return;
         }
@@ -826,9 +857,11 @@ public partial class MainWindow : CustomWindow
     {
         if (_resizingWindow is not null)
         {
+            var finishedWindow = _resizingWindow;
             _resizingWindow = null;
             _resizingEdge = null;
             e.Pointer.Capture(null);
+            _viewModel.SaveVirtualWindowSize(finishedWindow);
             e.Handled = true;
             return;
         }

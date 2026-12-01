@@ -4,6 +4,7 @@ using OctoDesk.Application.Services;
 using OctoDesk.Core.Abstractions;
 using OctoDesk.Core.Models;
 using OctoDesk.Desktop.ViewModels;
+using OctoDesk.Infrastructure.Ssh;
 using OctoDesk.Modules.Services;
 using Xunit;
 
@@ -22,6 +23,25 @@ public sealed partial class DesktopShellTests
 
         public Task<bool> CheckSessionAliveAsync(Guid sessionId, CancellationToken cancellationToken)
             => Task.FromResult(IsSessionAlive);
+
+        public List<(int Pid, string StartTime, bool ForceKill)> RecordedTerminations { get; } = [];
+
+        public Task<OperationResult<string>> TerminateProcessAsync(
+            Guid sessionId,
+            int pid,
+            string expectedStartTime,
+            bool forceKill,
+            CancellationToken cancellationToken)
+        {
+            RecordedTerminations.Add((pid, expectedStartTime, forceKill));
+            return Task.FromResult(new OperationResult<string>(
+                Guid.NewGuid(),
+                OperationStatus.Ok,
+                0,
+                $"已结束 PID {pid}",
+                null,
+                5));
+        }
 
         public Task<(long, DateTime)> StatRegularFileAsync(Guid sessionId, string path, CancellationToken ct)
             => Task.FromResult(((long)FileContents.Length, DateTime.UnixEpoch));
@@ -1291,5 +1311,323 @@ public sealed partial class DesktopShellTests
         {
             if (File.Exists(tempCache)) File.Delete(tempCache);
         }
+    }
+
+    [Fact]
+    public async Task ActivityMonitor_MetricsHistoryAndProcessTerminationConfirm_ShouldWork()
+    {
+        var host = new HostProfile(
+            Guid.NewGuid(), "监控测试主机", "10.0.8.8", 22, "ubuntu",
+            ServerEnvironment.Production, "默认分组", "Ubuntu 24.04", false);
+
+        var ssh = new StubSshSessionManager { AllowTrustedReconnect = true };
+        var hostService = new HostManagementService(new InMemoryHostRepository(host), new NoopCredentialStore());
+        using var vm = new DesktopShellViewModel(ssh, hostService);
+
+        await vm.LoadSavedHostsAsync();
+        vm.RuntimePasswordInput = "pwd";
+        await vm.SubmitRuntimePasswordAsync(CancellationToken.None);
+
+        var tab = Assert.IsType<WorkspaceTabViewModel>(vm.ActiveWorkspace);
+        var proc = new RemoteProcessEntry(
+            Pid: 4321,
+            User: "www-data",
+            CpuPercent: 35.4,
+            MemoryPercent: 8.2,
+            RssBytes: 128 * 1024 * 1024,
+            ElapsedTime: "01:15:20",
+            State: "Sl",
+            StartTime: "Tue Dec  1 10:00:00 2026",
+            Command: "/usr/sbin/nginx -g daemon off;");
+
+        tab.ApplyMetrics(new SystemMetricsSnapshot(
+            OsPrettyName: "Ubuntu 24.04",
+            KernelRelease: "6.8.0",
+            UptimeDisplay: "2 天 3 小时",
+            CpuCores: 8,
+            CpuPercent: 42.5,
+            MemoryPercent: 61.0,
+            MemoryDetail: "9.8 GB / 16.0 GB",
+            DiskRootPercent: 48.0,
+            DiskRootDetail: "48 GB / 100 GB",
+            SampledAt: DateTimeOffset.Now,
+            LoadAverageDisplay: "0.85 / 0.72 / 0.60",
+            NetworkRxBytesPerSec: 1_572_864,
+            NetworkTxBytesPerSec: 524_288,
+            DiskReadBytesPerSec: 2_097_152,
+            DiskWriteBytesPerSec: 1_048_576,
+            Processes: [proc]));
+
+        Assert.True(tab.CpuHistory.Count >= 1);
+        Assert.Equal(42.5, tab.CpuHistory[^1]);
+        Assert.True(tab.MemoryHistory.Count >= 1);
+        Assert.Equal(61.0, tab.MemoryHistory[^1]);
+        Assert.Single(tab.NetworkRxHistory);
+        Assert.Single(tab.DiskReadHistory);
+        Assert.Contains("MB/s", tab.NetworkRxSummary);
+        Assert.Contains("MB/s", tab.DiskReadSummary);
+
+        // 1. 优雅结束 (TERM)：普通确认即可执行
+        vm.RequestTerminateProcess(proc);
+        Assert.True(vm.IsDialogOpen);
+        Assert.False(vm.IsDialogInputConfirmMode);
+        Assert.True(vm.CanConfirmDialogAction);
+        await vm.ConfirmDialogActionAsync(CancellationToken.None);
+        Assert.Single(ssh.RecordedTerminations);
+        Assert.Equal((4321, proc.StartTime, false), ssh.RecordedTerminations[0]);
+
+        // 2. 强制结束 (KILL)：必须输入 1 才能确认
+        vm.RequestForceKillProcess(proc);
+        Assert.True(vm.IsDialogOpen);
+        Assert.True(vm.IsDialogInputConfirmMode);
+        Assert.False(vm.CanConfirmDialogAction);
+        vm.DialogConfirmInput = "1";
+        Assert.True(vm.CanConfirmDialogAction);
+        await vm.ConfirmDialogActionAsync(CancellationToken.None);
+        Assert.Equal(2, ssh.RecordedTerminations.Count);
+        Assert.Equal((4321, proc.StartTime, true), ssh.RecordedTerminations[1]);
+
+        // 3. 采样间隔切换与暂停恢复
+        vm.SetMonitorRefreshInterval("5");
+        Assert.Equal(5, vm.MonitorRefreshIntervalSeconds);
+        await vm.ToggleMonitorPauseAsync(CancellationToken.None);
+        Assert.True(vm.IsMonitorPaused);
+    }
+
+    [Fact]
+    public void ParseMetricsOutput_ShouldSupportBothLinuxAndMacOsTargets()
+    {
+        // 1. macOS (Darwin) 双次采样解析与速率差值验证
+        var darwinState = new SshNetSessionManager.MetricsSamplingState();
+        var t0 = new DateTimeOffset(2026, 12, 1, 10, 0, 0, TimeSpan.Zero);
+        var t1 = t0.AddSeconds(2);
+
+        const string darwinSample1 = """
+            ===PLATFORM===
+            Darwin
+            ===CORES===
+            8
+            ===CPU_PCT===
+            160.00
+            ===LOAD===
+             3.88 4.40 4.88
+            ===MEM_DARWIN===
+            17179869184
+            Mach Virtual Memory Statistics: (page size of 16384 bytes)
+            Pages active: 200000.
+            Pages wired down: 100000.
+            Pages occupied by compressor: 100000.
+            File-backed pages: 50000.
+            ===SWAP_DARWIN===
+            total = 8192.00M  used = 2048.00M  free = 6144.00M  (encrypted)
+            ===UPTIME_DARWIN===
+            { sec = 1796000000, usec = 0 } Tue Dec  1 00:00:00 2026
+            1796090000
+            ===NET_DARWIN===
+            en0: 1000000 500000
+            ===DISKIO_DARWIN===
+            "Statistics" = {"Bytes (Read)"=10000000,"Bytes (Write)"=4000000}
+            ===DISK_UNIT===
+            K
+            ===DISK===
+            /dev/disk2s3s1 104857600 26214400 78643200 25% /
+            ===MOUNTS===
+            /dev/disk2s3s1 104857600 26214400 78643200 25% /
+            /dev/disk2s1 104857600 52428800 52428800 50% /System/Volumes/Data
+            ===PROCS===
+             8447 ipuppy 45.7 0.4 66000 08:05:08 S Tue Dec 1 10:43:28 2026 /Applications/Demo.app/Demo --run
+            """;
+
+        const string darwinSample2 = """
+            ===PLATFORM===
+            Darwin
+            ===CORES===
+            8
+            ===CPU_PCT===
+            200.00
+            ===LOAD===
+             4.10 4.50 4.90
+            ===MEM_DARWIN===
+            17179869184
+            Mach Virtual Memory Statistics: (page size of 16384 bytes)
+            Pages active: 200000.
+            Pages wired down: 100000.
+            Pages occupied by compressor: 100000.
+            File-backed pages: 50000.
+            ===SWAP_DARWIN===
+            total = 8192.00M  used = 2048.00M  free = 6144.00M  (encrypted)
+            ===UPTIME_DARWIN===
+            { sec = 1796000000, usec = 0 } Tue Dec  1 00:00:00 2026
+            1796090002
+            ===NET_DARWIN===
+            en0: 1200000 600000
+            ===DISKIO_DARWIN===
+            "Statistics" = {"Bytes (Read)"=14000000,"Bytes (Write)"=6000000}
+            ===DISK_UNIT===
+            K
+            ===DISK===
+            /dev/disk2s3s1 104857600 26214400 78643200 25% /
+            ===MOUNTS===
+            /dev/disk2s3s1 104857600 26214400 78643200 25% /
+            /dev/disk2s1 104857600 52428800 52428800 50% /System/Volumes/Data
+            ===PROCS===
+             8447 ipuppy 45.7 0.4 66000 08:05:08 S Tue Dec 1 10:43:28 2026 /Applications/Demo.app/Demo --run
+            """;
+
+        var d1 = SshNetSessionManager.ParseMetricsOutput(darwinState, "macOS 27.2.1", "27.2.0", darwinSample1, t0);
+        Assert.Equal("macOS 27.2.1", d1.OsPrettyName);
+        Assert.Equal(8, d1.CpuCores);
+        Assert.Equal(20.0, d1.CpuPercent!.Value, 1);
+        Assert.Equal("3.88 / 4.40 / 4.88", d1.LoadAverageDisplay);
+        Assert.Equal("1 天 1 小时", d1.UptimeDisplay);
+        Assert.NotNull(d1.MemoryPercent);
+        Assert.Equal(25.0, d1.SwapPercent!.Value, 1);
+        Assert.Equal(25.0, d1.DiskRootPercent!.Value, 1);
+        Assert.Equal(2, d1.DiskMounts!.Count);
+        Assert.Equal(50.0, d1.DiskTotalPercent!.Value, 1);
+        Assert.Equal("100 GB", d1.DiskTotalCapacityDisplay);
+        Assert.Equal("50 GB", d1.DiskTotalUsedDisplay);
+        Assert.Equal("可用 50 GB", d1.DiskTotalAvailableDetail);
+        Assert.Single(d1.Processes!);
+        Assert.Null(d1.NetworkRxBytesPerSec);
+        Assert.Null(d1.DiskReadBytesPerSec);
+
+        var d2 = SshNetSessionManager.ParseMetricsOutput(darwinState, "macOS 27.2.1", "27.2.0", darwinSample2, t1);
+        Assert.Equal(25.0, d2.CpuPercent!.Value, 1);
+        Assert.Equal(100000.0, d2.NetworkRxBytesPerSec!.Value, 1);
+        Assert.Equal(50000.0, d2.NetworkTxBytesPerSec!.Value, 1);
+        Assert.Equal(2000000.0, d2.DiskReadBytesPerSec!.Value, 1);
+        Assert.Equal(1000000.0, d2.DiskWriteBytesPerSec!.Value, 1);
+
+        // 2. Linux 双次采样解析与速率差值验证
+        var linuxState = new SshNetSessionManager.MetricsSamplingState();
+        const string linuxSample1 = """
+            ===PLATFORM===
+            Linux
+            ===CPU===
+            cpu 1000 0 500 8500 0 0 0 0 0 0
+            ===CORES===
+            4
+            ===LOAD===
+            0.52 0.44 0.31 1/200 1234
+            ===MEM===
+            MemTotal: 16384000 kB
+            MemAvailable: 8192000 kB
+            Buffers: 512000 kB
+            Cached: 1024000 kB
+            SwapTotal: 4096000 kB
+            SwapFree: 3072000 kB
+            ===UPTIME===
+            7260.50 14000.00
+            ===NET===
+            eth0: 100000 100 0 0 0 0 0 0 50000 50 0 0 0 0 0 0
+            ===DISKIO===
+            8 0 sda 10 0 2000 0 5 0 1000 0 0 0 0
+            ===DISK_UNIT===
+            B
+            ===DISK===
+            /dev/sda1 107374182400 53687091200 53687091200 50% /
+            ===MOUNTS===
+            /dev/sda1 107374182400 53687091200 53687091200 50% /
+            ===PROCS===
+            101 root 12.5 1.2 40960 02:01:00 S Tue Dec 1 08:00:00 2026 /usr/sbin/sshd -D
+            """;
+
+        const string linuxSample2 = """
+            ===PLATFORM===
+            Linux
+            ===CPU===
+            cpu 1300 0 700 9000 0 0 0 0 0 0
+            ===CORES===
+            4
+            ===LOAD===
+            0.60 0.48 0.33 1/200 1235
+            ===MEM===
+            MemTotal: 16384000 kB
+            MemAvailable: 8192000 kB
+            Buffers: 512000 kB
+            Cached: 1024000 kB
+            SwapTotal: 4096000 kB
+            SwapFree: 3072000 kB
+            ===UPTIME===
+            7262.50 14002.00
+            ===NET===
+            eth0: 300000 200 0 0 0 0 0 0 150000 100 0 0 0 0 0 0
+            ===DISKIO===
+            8 0 sda 20 0 6000 0 10 0 3000 0 0 0 0
+            ===DISK_UNIT===
+            B
+            ===DISK===
+            /dev/sda1 107374182400 53687091200 53687091200 50% /
+            ===MOUNTS===
+            /dev/sda1 107374182400 53687091200 53687091200 50% /
+            ===PROCS===
+            101 root 12.5 1.2 40960 02:01:00 S Tue Dec 1 08:00:00 2026 /usr/sbin/sshd -D
+            """;
+
+        var l1 = SshNetSessionManager.ParseMetricsOutput(linuxState, "Ubuntu 24.04 LTS", "6.8.0", linuxSample1, t0);
+        Assert.Equal(4, l1.CpuCores);
+        Assert.Null(l1.CpuPercent);
+        Assert.Equal(50.0, l1.MemoryPercent!.Value, 1);
+        Assert.Equal(25.0, l1.SwapPercent!.Value, 1);
+        Assert.Equal("2 小时 1 分钟", l1.UptimeDisplay);
+        Assert.Equal(50.0, l1.DiskRootPercent!.Value, 1);
+        Assert.Equal(50.0, l1.DiskTotalPercent!.Value, 1);
+        Assert.Equal("100 GB", l1.DiskTotalCapacityDisplay);
+        Assert.Equal("50 GB", l1.DiskTotalUsedDisplay);
+        Assert.Equal("可用 50 GB", l1.DiskTotalAvailableDetail);
+        Assert.Single(l1.Processes!);
+
+        var l2 = SshNetSessionManager.ParseMetricsOutput(linuxState, "Ubuntu 24.04 LTS", "6.8.0", linuxSample2, t1);
+        Assert.Equal(50.0, l2.CpuPercent!.Value, 1);
+        Assert.Equal(100000.0, l2.NetworkRxBytesPerSec!.Value, 1);
+        Assert.Equal(50000.0, l2.NetworkTxBytesPerSec!.Value, 1);
+        Assert.Equal(1024000.0, l2.DiskReadBytesPerSec!.Value, 1);
+        Assert.Equal(512000.0, l2.DiskWriteBytesPerSec!.Value, 1);
+    }
+
+    [Fact]
+    public async Task VirtualWindowSize_ShouldUseLargerDefaultsAndRememberLastSize()
+    {
+        var host1 = new HostProfile(
+            Guid.NewGuid(), "测试机A", "127.0.0.1", 22, "root",
+            ServerEnvironment.Development, "开发", "Linux", false);
+        var host2 = new HostProfile(
+            Guid.NewGuid(), "测试机B", "127.0.0.2", 22, "root",
+            ServerEnvironment.Development, "开发", "Linux", false);
+
+        // 1. 验证默认虚拟窗口尺寸已调大
+        var defaults = VirtualWindowFactory.CreateDefaultWindows(host1);
+        var defaultMonitor = Assert.Single(defaults, w => w.WindowKey == "monitor");
+        var defaultFiles = Assert.Single(defaults, w => w.WindowKey == "files");
+        Assert.Equal(1020, defaultMonitor.Width);
+        Assert.Equal(680, defaultMonitor.Height);
+        Assert.Equal(1040, defaultFiles.Width);
+        Assert.Equal(640, defaultFiles.Height);
+
+        // 2. 验证拖拽缩放后，关闭再打开以及切换到另一台服务器打开同类窗口均自动恢复上次大小
+        var ssh = new StubSshSessionManager();
+        var hostService = new HostManagementService(new InMemoryHostRepository(host1, host2), new NoopCredentialStore());
+        using var vm = new DesktopShellViewModel(ssh, hostService);
+
+        await vm.LoadSavedHostsAsync();
+        vm.UpdateDesktopViewportSize(1600, 1000);
+        vm.SelectWorkspace(vm.Workspaces[0]);
+
+        vm.OpenOrFocusWindow("monitor");
+        var monitor1 = Assert.Single(vm.ActiveWindows, w => w.WindowKey == "monitor");
+        vm.ResizeVirtualWindow(monitor1, 80, 40, 1180, 740, 1600, 1000);
+        vm.SaveVirtualWindowSize(monitor1);
+
+        vm.CloseVirtualWindow(monitor1);
+        vm.OpenOrFocusWindow("monitor");
+        Assert.Equal(1180, monitor1.Width);
+        Assert.Equal(740, monitor1.Height);
+
+        vm.SelectWorkspace(vm.Workspaces[1]);
+        vm.OpenOrFocusWindow("monitor");
+        var monitor2 = Assert.Single(vm.ActiveWindows, w => w.WindowKey == "monitor");
+        Assert.Equal(1180, monitor2.Width);
+        Assert.Equal(740, monitor2.Height);
     }
 }
