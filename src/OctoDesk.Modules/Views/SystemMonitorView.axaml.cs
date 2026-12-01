@@ -4,6 +4,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Interactivity;
+using Avalonia.Threading;
 using Avalonia.VisualTree;
 using OctoDesk.Core.Models;
 
@@ -258,7 +259,7 @@ public partial class SystemMonitorView : UserControl
         var next = value ?? string.Empty;
         if (string.Equals(_processSearchQuery, next, StringComparison.Ordinal)) return;
         SetAndRaise(ProcessSearchQueryProperty, ref _processSearchQuery, next);
-        RebuildFilteredProcesses();
+        RebuildFilteredProcesses(preserveScrollPosition: false);
     }
 
     private void SetProcessSortMode(string value)
@@ -272,7 +273,7 @@ public partial class SystemMonitorView : UserControl
         RaisePropertyChanged(IsSortByCpuProperty, oldCpu, IsSortByCpu);
         RaisePropertyChanged(IsSortByMemoryProperty, oldMem, IsSortByMemory);
         RaisePropertyChanged(IsSortByPidProperty, oldPid, IsSortByPid);
-        RebuildFilteredProcesses();
+        RebuildFilteredProcesses(preserveScrollPosition: false);
     }
 
     private void SetSelectedProcess(RemoteProcessEntry? value)
@@ -314,8 +315,13 @@ public partial class SystemMonitorView : UserControl
         }
     }
 
-    private void RebuildFilteredProcesses()
+    private void RebuildFilteredProcesses(bool preserveScrollPosition = true)
     {
+        var scrollViewer = preserveScrollPosition
+            ? ProcessListBox?.Scroll as ScrollViewer ?? ProcessListBox?.FindDescendantOfType<ScrollViewer>()
+            : null;
+        var savedOffset = scrollViewer?.Offset;
+
         var allProcs = Metrics?.Processes ?? [];
         IEnumerable<RemoteProcessEntry> query = allProcs;
 
@@ -352,6 +358,19 @@ public partial class SystemMonitorView : UserControl
             ? $"共 {allProcs.Count} 个活跃进程"
             : $"匹配 {list.Count} / {allProcs.Count} 个进程";
         SetAndRaise(ProcessCountSummaryProperty, ref _processCountSummary, nextSummary);
+
+        // 刷新后恢复滚动条位置（按最新内容高度钳制，避免跳回顶部）
+        if (scrollViewer is not null && savedOffset is { } offset && (offset.X > 0 || offset.Y > 0))
+        {
+            Dispatcher.UIThread.Post(() =>
+            {
+                var maxX = Math.Max(0, scrollViewer.Extent.Width - scrollViewer.Viewport.Width);
+                var maxY = Math.Max(0, scrollViewer.Extent.Height - scrollViewer.Viewport.Height);
+                scrollViewer.Offset = new Vector(
+                    Math.Clamp(offset.X, 0, maxX),
+                    Math.Clamp(offset.Y, 0, maxY));
+            }, DispatcherPriority.Loaded);
+        }
     }
 
     private void OnSelectOverviewTabClick(object? sender, RoutedEventArgs e) => SelectedTabIndex = 0;
@@ -382,6 +401,42 @@ public partial class SystemMonitorView : UserControl
         if (!string.IsNullOrWhiteSpace(secText) && SetIntervalCommand?.CanExecute(secText) == true)
         {
             SetIntervalCommand.Execute(secText);
+        }
+    }
+
+    private CancellationTokenSource? _copyFeedbackCts;
+
+    private async void OnCopySelectedProcessCommandClick(object? sender, RoutedEventArgs e)
+    {
+        var command = SelectedProcess?.Command;
+        if (string.IsNullOrWhiteSpace(command)) return;
+
+        var clipboard = TopLevel.GetTopLevel(this)?.Clipboard;
+        if (clipboard is null) return;
+
+        try
+        {
+            await clipboard.SetTextAsync(command);
+            if (CopyCommandFeedbackText is null) return;
+
+            _copyFeedbackCts?.Cancel();
+            _copyFeedbackCts?.Dispose();
+            var cts = new CancellationTokenSource();
+            _copyFeedbackCts = cts;
+
+            CopyCommandFeedbackText.IsVisible = true;
+            await Task.Delay(1500, cts.Token);
+            if (!cts.IsCancellationRequested)
+            {
+                CopyCommandFeedbackText.IsVisible = false;
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch
+        {
+            // 剪贴板不可用时静默忽略
         }
     }
 }
