@@ -956,7 +956,6 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsGlobalWallpaperHostMode))]
     [NotifyPropertyChangedFor(nameof(IsGlobalWallpaperCustomMode))]
-    [NotifyPropertyChangedFor(nameof(IsGlobalWallpaperGradientMode))]
     private string _globalWallpaperMode = HostWallpaperService.ModeHostDesktop;
 
     [ObservableProperty]
@@ -975,7 +974,6 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
 
     public bool IsGlobalWallpaperHostMode => string.Equals(GlobalWallpaperMode, HostWallpaperService.ModeHostDesktop, StringComparison.OrdinalIgnoreCase);
     public bool IsGlobalWallpaperCustomMode => string.Equals(GlobalWallpaperMode, HostWallpaperService.ModeCustomImage, StringComparison.OrdinalIgnoreCase);
-    public bool IsGlobalWallpaperGradientMode => string.Equals(GlobalWallpaperMode, HostWallpaperService.ModeDefaultGradient, StringComparison.OrdinalIgnoreCase);
 
     public bool IsServerPreferencesDesktopSection => SelectedServerPreferencesSectionIndex == 0;
     public bool IsServerPreferencesFilesSection => SelectedServerPreferencesSectionIndex == 1;
@@ -1005,15 +1003,6 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
         if (!_isLoadingPreferences) SaveLocalPreferences();
         await RefreshGlobalWallpaperAsync();
         PreferencesFeedback = "已设置为跟随宿主机桌面壁纸。";
-    }
-
-    [RelayCommand]
-    public async Task SelectGlobalWallpaperGradientAsync()
-    {
-        GlobalWallpaperMode = HostWallpaperService.ModeDefaultGradient;
-        if (!_isLoadingPreferences) SaveLocalPreferences();
-        await RefreshGlobalWallpaperAsync();
-        PreferencesFeedback = "已切换为默认纯净渐变背景。";
     }
 
     [RelayCommand]
@@ -1538,9 +1527,9 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
                 : doc.UpdateDownloadDirectoryPath.Trim();
             _appUpdateService.SetUpdatesDirectory(UpdateDownloadDirectoryPath);
 
-            GlobalWallpaperMode = string.IsNullOrWhiteSpace(doc.GlobalWallpaperMode)
-                ? HostWallpaperService.ModeHostDesktop
-                : doc.GlobalWallpaperMode.Trim();
+            GlobalWallpaperMode = string.Equals(doc.GlobalWallpaperMode?.Trim(), HostWallpaperService.ModeCustomImage, StringComparison.OrdinalIgnoreCase)
+                ? HostWallpaperService.ModeCustomImage
+                : HostWallpaperService.ModeHostDesktop;
             GlobalWallpaperCustomPath = doc.GlobalWallpaperCustomPath?.Trim() ?? string.Empty;
             IsWorkspaceStatusBarVisible = doc.IsWorkspaceStatusBarVisible;
             MainWindowWidth = doc.MainWindowWidth;

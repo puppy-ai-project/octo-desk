@@ -10,7 +10,6 @@ public static class HostWallpaperService
 {
     public const string ModeHostDesktop = "host";
     public const string ModeCustomImage = "custom";
-    public const string ModeDefaultGradient = "gradient";
 
     private const long MaxLocalWallpaperBytes = 32L * 1024 * 1024;
 

@@ -753,7 +753,7 @@
                                     <Image Source="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).EffectiveDesktopWallpaper}"
                                            IsVisible="{Binding $parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).HasEffectiveDesktopWallpaper}"
                                            Stretch="UniformToFill" />
-                                    <TextBlock Text="当前使用默认渐变背景"
+                                    <TextBlock Text="当前壁纸不可用"
                                                IsVisible="{Binding !$parent[controls:CustomWindow].((vm:DesktopShellViewModel)DataContext).HasEffectiveDesktopWallpaper}"
                                                FontSize="12"
                                                Foreground="{DynamicResource MutedBrush}"
@@ -2825,7 +2825,7 @@
                               <Image Source="{Binding GlobalWallpaperBitmap}"
                                      IsVisible="{Binding GlobalWallpaperBitmap, Converter={x:Static ObjectConverters.IsNotNull}}"
                                      Stretch="UniformToFill" />
-                              <TextBlock Text="默认纯净渐变背景"
+                              <TextBlock Text="壁纸不可用"
                                          IsVisible="{Binding GlobalWallpaperBitmap, Converter={x:Static ObjectConverters.IsNull}}"
                                          FontSize="12"
                                          Foreground="{DynamicResource MutedBrush}"
@@ -2842,9 +2842,6 @@
                                     Classes="primary"
                                     Content="选择自定义图片..."
                                     Command="{Binding BrowseGlobalWallpaperImageCommand}" />
-                            <Button Margin="0,0,8,6" Height="30" Padding="12,0"
-                                    Content="使用默认渐变"
-                                    Command="{Binding SelectGlobalWallpaperGradientCommand}" />
                           </WrapPanel>
 
                           <TextBlock Text="{Binding GlobalWallpaperCustomPath, StringFormat='当前自定义图片：{0}'}"
