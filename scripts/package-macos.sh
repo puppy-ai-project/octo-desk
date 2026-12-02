@@ -55,6 +55,9 @@ codesign --force --sign - "$app"
 codesign --verify --strict --verbose=2 "$app"
 name="OctoDesk-$version-$rid"
 ditto -c -k --sequesterRsrc --keepParent "$app" "$output/$name.zip"
+mkdir "$work/zip-check"
+ditto -x -k "$output/$name.zip" "$work/zip-check"
+codesign --verify --strict --verbose=2 "$work/zip-check/OctoDesk.app"
 ditto "$app" "$work/dmg/OctoDesk.app"
 ln -s /Applications "$work/dmg/Applications"
 cat > "$work/dmg/安装说明.txt" <<'TEXT'
@@ -62,6 +65,12 @@ cat > "$work/dmg/安装说明.txt" <<'TEXT'
 
 将 OctoDesk.app 拖到此窗口中的 Applications 文件夹，等待复制完成。
 然后打开“应用程序”文件夹，双击 OctoDesk 启动。
+
+本应用未经过 Apple 公证。首次打开时，macOS 可能阻止启动。
+请打开“系统设置”→“隐私与安全性”，在安全性区域找到 OctoDesk，
+点击“仍要打开”，按系统提示确认，然后重新打开应用。
+不同 macOS 版本的提示和按钮位置可能有所不同。
 TEXT
 hdiutil create -volname OctoDesk -srcfolder "$work/dmg" -ov -format UDZO "$output/$name.dmg"
+hdiutil verify "$output/$name.dmg"
 (cd "$output" && shasum -a 256 "$name.zip" "$name.dmg" > "SHA256SUMS-$rid.txt")
