@@ -3,7 +3,7 @@
     <OutputType>WinExe</OutputType>
     <AssemblyName>OctoDesk.App</AssemblyName>
     <RootNamespace>OctoDesk.App</RootNamespace>
-    <Version>0.1.5</Version>
+    <Version>0.1.6</Version>
     <BuiltInComInteropSupport>true</BuiltInComInteropSupport>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets/octodesk-icon.ico</ApplicationIcon>

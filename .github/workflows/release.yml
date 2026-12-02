@@ -10,15 +10,7 @@ permissions:
 
 jobs:
   build:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - rid: osx-arm64
-            runner: macos-15
-          - rid: osx-x64
-            runner: macos-15-intel
-    runs-on: ${{ matrix.runner }}
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -39,30 +31,18 @@ jobs:
           umask 077
           printf '%s\n' "$SIGNING_KEY" > "$RUNNER_TEMP/octodesk-app-signing.pem"
           echo "OCTODESK_APP_SIGNING_KEY=$RUNNER_TEMP/octodesk-app-signing.pem" >> "$GITHUB_ENV"
-      - name: Build application
-        run: dotnet publish src/OctoDesk.App/OctoDesk.App.csproj -c Release -r ${{ matrix.rid }} --self-contained true -p:PublishTrimmed=false -p:PublishSingleFile=false -o "$RUNNER_TEMP/publish"
-      - name: Package application
+      - name: Build and package applications
         shell: bash
         run: |
-          scripts/package-macos.sh "$RUNNER_TEMP/publish" "$VERSION" "${{ matrix.rid }}" "$RUNNER_TEMP/artifacts"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ${{ matrix.rid }}
-          path: ${{ runner.temp }}/artifacts/*
-          if-no-files-found: error
-      - name: Remove signing key
-        if: always()
-        run: rm -f "$RUNNER_TEMP/octodesk-app-signing.pem"
-  release:
-    needs: build
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          path: artifacts
-          merge-multiple: true
+          for rid in osx-arm64 osx-x64; do
+            dotnet publish src/OctoDesk.App/OctoDesk.App.csproj -c Release -r "$rid" --self-contained true -p:PublishTrimmed=false -p:PublishSingleFile=false -o "$RUNNER_TEMP/publish-$rid"
+            scripts/package-macos.sh "$RUNNER_TEMP/publish-$rid" "$VERSION" "$rid" "$RUNNER_TEMP/artifacts"
+          done
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: gh release create "$GITHUB_REF_NAME" artifacts/* --title "$GITHUB_REF_NAME" --generate-notes --notes 'macOS packages are unsigned and not notarized.'
+        run: gh release create "$GITHUB_REF_NAME" "$RUNNER_TEMP"/artifacts/* --title "$GITHUB_REF_NAME" --generate-notes --notes 'macOS packages are unsigned and not notarized.'
+      - name: Remove signing key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/octodesk-app-signing.pem"
