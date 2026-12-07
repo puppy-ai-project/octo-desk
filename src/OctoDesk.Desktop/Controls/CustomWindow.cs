@@ -79,6 +79,23 @@ public class CustomWindow : Window
         BeginMoveDrag(e);
     }
 
+    /// <summary>
+    /// 在 PointerMoved 阶段无缝切入顶层窗口拖动（例如在多 Tab 栏上垂直拖出时转为拖动整个主窗口，双平台通用）。
+    /// </summary>
+    public void BeginChromeDragFromPointer(PointerEventArgs e)
+    {
+        if (WindowState != WindowState.Normal || !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
+        {
+            return;
+        }
+
+        _isMacChromeDragging = true;
+        _dragStartScreenPos = this.PointToScreen(e.GetPosition(this));
+        _dragStartWindowPos = Position;
+        e.Pointer.Capture(this);
+        e.Handled = true;
+    }
+
     public void ToggleMaximizeRestore()
     {
         WindowState = WindowState == WindowState.Maximized

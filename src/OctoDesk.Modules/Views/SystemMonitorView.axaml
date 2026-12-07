@@ -8,6 +8,7 @@
   <Grid RowDefinitions="Auto,*" Background="{DynamicResource SurfaceBrush}">
     <!-- ==================== 顶部工具栏：分段标签 + 采样间隔 / 暂停 / 刷新 ==================== -->
     <Border Grid.Row="0"
+            Tag="WindowDragArea"
             Background="{DynamicResource SurfaceSecondaryBrush}"
             BorderBrush="{DynamicResource BorderBrushToken}"
             BorderThickness="0,0,0,1"

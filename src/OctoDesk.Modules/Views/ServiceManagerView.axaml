@@ -5,7 +5,7 @@
              x:Class="OctoDesk.Modules.Views.ServiceManagerView"
              x:DataType="views:ServiceManagerView">
   <Grid RowDefinitions="40,*" Background="{DynamicResource SurfaceBrush}">
-    <Border Grid.Row="0" BorderBrush="{DynamicResource BorderBrushToken}" BorderThickness="0,0,0,1" Padding="12,0">
+    <Border Grid.Row="0" Tag="WindowDragArea" Background="Transparent" BorderBrush="{DynamicResource BorderBrushToken}" BorderThickness="0,0,0,1" Padding="12,0">
       <Grid ColumnDefinitions="*,Auto">
         <TextBlock Grid.Column="0" Text="系统服务列表（systemd / launchd）" FontSize="12.5" FontWeight="SemiBold" VerticalAlignment="Center" />
         <Button Grid.Column="1"

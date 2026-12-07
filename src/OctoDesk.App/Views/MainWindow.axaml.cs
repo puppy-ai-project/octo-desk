@@ -483,7 +483,7 @@ public partial class MainWindow : CustomWindow
 
     private void OnChromePointerPressed(object? sender, PointerPressedEventArgs e)
     {
-        if (e.Source is Control source && source.FindAncestorOfType<Button>() is not null)
+        if (e.Source is Control source && (source is Button || source.FindAncestorOfType<Button>() is not null))
         {
             return;
         }
@@ -1236,6 +1236,14 @@ public partial class MainWindow : CustomWindow
         }
 
         _viewModel.SelectWorkspace(tab);
+
+        // 仅打开 1 个 Tab 时无需换序，按住该 Tab 直接支持拖动整个主窗口（双击同样支持最大化/还原）
+        if (_viewModel.OpenWorkspaceTabs.Count <= 1)
+        {
+            StartChromeDrag(e);
+            return;
+        }
+
         _draggingWorkspaceTab = tab;
         _draggingWorkspaceTabBorder = tabBorder;
         _workspaceTabDragStartPoint = WorkspaceTabsControl is not null
@@ -1268,7 +1276,18 @@ public partial class MainWindow : CustomWindow
         var current = e.GetPosition(WorkspaceTabsControl);
         if (!_isWorkspaceTabDragging)
         {
-            if (Math.Abs(current.X - _workspaceTabDragStartPoint.X) < 5)
+            var dx = Math.Abs(current.X - _workspaceTabDragStartPoint.X);
+            var dy = Math.Abs(current.Y - _workspaceTabDragStartPoint.Y);
+
+            // 多个 Tab 时：纵向拖拽意图明显（|dy| >= 6 且大于横向位移）则无缝转为拖动整个主窗口
+            if (dy >= 6 && dy > dx)
+            {
+                EndWorkspaceTabDrag(e.Pointer);
+                BeginChromeDragFromPointer(e);
+                return;
+            }
+
+            if (dx < 5)
             {
                 return;
             }
