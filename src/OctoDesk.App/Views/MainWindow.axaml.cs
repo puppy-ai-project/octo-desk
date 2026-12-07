@@ -51,7 +51,12 @@ public partial class MainWindow : CustomWindow
     private WorkspaceTabViewModel? _draggingWorkspaceTab;
     private Border? _draggingWorkspaceTabBorder;
     private Point _workspaceTabDragStartPoint;
+    private PixelPoint _workspaceTabDragStartScreen;
     private bool _isWorkspaceTabDragging;
+
+    // 顶部工具栏按钮按住拖动转为拖动主窗口的起点（零阈值：按下抬起为点击，一移动即刻拖窗）
+    private Point? _pendingChromeToolbarDragStart;
+    private PixelPoint _pendingChromeToolbarDragStartScreen;
 
     public MainWindow(DesktopShellViewModel viewModel)
     {
@@ -92,6 +97,7 @@ public partial class MainWindow : CustomWindow
         }
         AddHandler(PointerPressedEvent, OnWindowTunnelPointerPressed, RoutingStrategies.Tunnel, handledEventsToo: true);
         AddHandler(PointerMovedEvent, OnWindowTunnelPointerMovedForBorderless, RoutingStrategies.Tunnel, handledEventsToo: true);
+        AddHandler(PointerReleasedEvent, OnWindowTunnelPointerReleasedForToolbarDrag, RoutingStrategies.Tunnel, handledEventsToo: true);
         PointerExited += OnWindowPointerExitedForBorderless;
         if (DesktopIconsCanvas is not null)
         {
@@ -157,6 +163,28 @@ public partial class MainWindow : CustomWindow
 
     private void OnWindowTunnelPointerMovedForBorderless(object? sender, PointerEventArgs e)
     {
+        // 工具栏按钮上按住移动即刻无缝转为拖动整个主窗口（零阈值；按下未移动直接抬起仍正常触发按钮点击）
+        if (_pendingChromeToolbarDragStart.HasValue)
+        {
+            if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
+            {
+                _pendingChromeToolbarDragStart = null;
+            }
+            else
+            {
+                var p = e.GetPosition(this);
+                var dx = p.X - _pendingChromeToolbarDragStart.Value.X;
+                var dy = p.Y - _pendingChromeToolbarDragStart.Value.Y;
+                if (Math.Abs(dx) > 0.5 || Math.Abs(dy) > 0.5)
+                {
+                    var startScreen = _pendingChromeToolbarDragStartScreen;
+                    _pendingChromeToolbarDragStart = null;
+                    BeginChromeDragFromPointer(e, startScreen);
+                    return;
+                }
+            }
+        }
+
         if (!_viewModel.IsBorderlessMode)
         {
             if (_isBorderlessTitleBarRevealed)
@@ -166,8 +194,8 @@ public partial class MainWindow : CustomWindow
             return;
         }
 
-        // 正在拖动或缩放虚拟窗口时，避免贴顶误呼出顶层窗口栏
-        if (_draggingWindow is not null || _resizingWindow is not null || _isDesktopIconDragging)
+        // 正在拖动主窗口、拖动或缩放虚拟窗口时，保持当前状态不误呼出也不误隐藏
+        if (IsChromeDragging || _draggingWindow is not null || _resizingWindow is not null || _isDesktopIconDragging)
         {
             return;
         }
@@ -189,9 +217,14 @@ public partial class MainWindow : CustomWindow
         }
     }
 
+    private void OnWindowTunnelPointerReleasedForToolbarDrag(object? sender, PointerReleasedEventArgs e)
+    {
+        _pendingChromeToolbarDragStart = null;
+    }
+
     private void OnWindowPointerExitedForBorderless(object? sender, PointerEventArgs e)
     {
-        if (_viewModel.IsBorderlessMode && _isBorderlessTitleBarRevealed && _draggingWorkspaceTab is null)
+        if (_viewModel.IsBorderlessMode && _isBorderlessTitleBarRevealed && _draggingWorkspaceTab is null && !IsChromeDragging)
         {
             SetBorderlessTitleBarRevealed(false);
         }
@@ -379,6 +412,30 @@ public partial class MainWindow : CustomWindow
 
     private void OnWindowTunnelPointerPressed(object? sender, PointerPressedEventArgs e)
     {
+        _pendingChromeToolbarDragStart = null;
+
+        // 在顶层窗口栏或顶部工具栏的按钮上按下左键（排除红绿灯与 Tab 关闭按钮），记录起点以支持按住拖动整个主窗口
+        if (e.GetCurrentPoint(this).Properties.IsLeftButtonPressed && e.Source is Visual pressedVisual)
+        {
+            var inTopChrome = TopChromeBar is not null &&
+                              (ReferenceEquals(pressedVisual, TopChromeBar) || pressedVisual.GetVisualAncestors().Any(a => ReferenceEquals(a, TopChromeBar)));
+            var inStatusBar = WorkspaceStatusBar is not null &&
+                              (ReferenceEquals(pressedVisual, WorkspaceStatusBar) || pressedVisual.GetVisualAncestors().Any(a => ReferenceEquals(a, WorkspaceStatusBar)));
+
+            if (inTopChrome || inStatusBar)
+            {
+                var btn = pressedVisual as Button ?? pressedVisual.FindAncestorOfType<Button>();
+                if (btn is not null &&
+                    !btn.Classes.Contains("traffic-btn") &&
+                    !btn.Classes.Contains("tab-close-btn"))
+                {
+                    var localPos = e.GetPosition(this);
+                    _pendingChromeToolbarDragStart = localPos;
+                    _pendingChromeToolbarDragStartScreen = this.PointToScreen(localPos);
+                }
+            }
+        }
+
         // 点击桌面图标之外的区域时取消桌面图标选中态
         if (_selectedDesktopIcon is not null && FindDesktopIconFromSource(e.Source) is null)
         {
@@ -1295,20 +1352,21 @@ public partial class MainWindow : CustomWindow
             return;
         }
 
-        _viewModel.SelectWorkspace(tab);
-
-        // 仅打开 1 个 Tab 时无需换序，按住该 Tab 直接支持拖动整个主窗口（双击同样支持最大化/还原）
-        if (_viewModel.OpenWorkspaceTabs.Count <= 1)
+        // 双击唯一 Tab 时支持最大化 / 还原
+        if (e.ClickCount == 2 && _viewModel.OpenWorkspaceTabs.Count <= 1)
         {
             StartChromeDrag(e);
+            e.Handled = true;
             return;
         }
 
+        // 按下时先不切换 Tab，等松手确认未发生拖拽（换序或拖动窗口）再切换，避免拖动误触发 Tab 切换
         _draggingWorkspaceTab = tab;
         _draggingWorkspaceTabBorder = tabBorder;
         _workspaceTabDragStartPoint = WorkspaceTabsControl is not null
             ? e.GetPosition(WorkspaceTabsControl)
             : e.GetPosition(this);
+        _workspaceTabDragStartScreen = this.PointToScreen(e.GetPosition(this));
         _isWorkspaceTabDragging = false;
 
         // 捕获到静止的 WorkspaceTabsControl，避免 Move 重排容器时丢失指针捕获
@@ -1334,24 +1392,36 @@ public partial class MainWindow : CustomWindow
         }
 
         var current = e.GetPosition(WorkspaceTabsControl);
+        var posInWindow = e.GetPosition(this);
+        var dx = Math.Abs(current.X - _workspaceTabDragStartPoint.X);
+        var dy = Math.Abs(current.Y - _workspaceTabDragStartPoint.Y);
+
+        if (dx <= 0.5 && dy <= 0.5)
+        {
+            return;
+        }
+
+        // 仅打开 1 个 Tab 时无需换序：零阈值，任意方向一移动即刻 1px 跟手拖动主窗口，且不触发 Tab 切换
+        if (_viewModel.OpenWorkspaceTabs.Count <= 1)
+        {
+            var startScreen = _workspaceTabDragStartScreen;
+            EndWorkspaceTabDrag(null);
+            BeginChromeDragFromPointer(e, startScreen);
+            return;
+        }
+
+        // 多个 Tab 时：零阈值，纵向移动（dy > dx）或移出顶部 Tab 栏上下边界立即切入主窗口拖动；
+        // 纯横向在 Tab 栏内平移则立刻执行 Tab 换序。
+        if ((!_isWorkspaceTabDragging && dy > dx) || posInWindow.Y > 38 || posInWindow.Y < 0)
+        {
+            var startScreen = _workspaceTabDragStartScreen;
+            EndWorkspaceTabDrag(null);
+            BeginChromeDragFromPointer(e, startScreen);
+            return;
+        }
+
         if (!_isWorkspaceTabDragging)
         {
-            var dx = Math.Abs(current.X - _workspaceTabDragStartPoint.X);
-            var dy = Math.Abs(current.Y - _workspaceTabDragStartPoint.Y);
-
-            // 多个 Tab 时：纵向拖拽意图明显（|dy| >= 6 且大于横向位移）则无缝转为拖动整个主窗口
-            if (dy >= 6 && dy > dx)
-            {
-                EndWorkspaceTabDrag(e.Pointer);
-                BeginChromeDragFromPointer(e);
-                return;
-            }
-
-            if (dx < 5)
-            {
-                return;
-            }
-
             _isWorkspaceTabDragging = true;
             _draggingWorkspaceTabBorder?.Classes.Add("dragging");
         }
@@ -1419,7 +1489,16 @@ public partial class MainWindow : CustomWindow
     private void OnWorkspaceTabPointerReleased(object? sender, PointerReleasedEventArgs e)
     {
         if (_draggingWorkspaceTab is null) return;
+        var clickedTab = _draggingWorkspaceTab;
+        var wasDragging = _isWorkspaceTabDragging;
         EndWorkspaceTabDrag(e.Pointer);
+
+        // 仅在纯点击松手（未发生换序或拖动窗口）时触发 Tab 切换
+        if (!wasDragging)
+        {
+            _viewModel.SelectWorkspace(clickedTab);
+        }
+
         e.Handled = true;
     }
 

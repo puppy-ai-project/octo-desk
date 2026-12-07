@@ -12,8 +12,8 @@ namespace OctoDesk.Desktop.Controls;
 /// </summary>
 public class CustomWindow : Window
 {
-    private const double ResizeGripSize = 8;
-    private const double CornerResizeGripSize = 16;
+    private const double ResizeGripSize = 5;
+    private const double CornerResizeGripSize = 14;
 
     private WindowEdge? _activeMacResizeEdge;
     private bool _isMacChromeDragging;
@@ -23,6 +23,8 @@ public class CustomWindow : Window
     private PixelPoint _resizeStartWindowPos;
     private double _resizeStartWidth;
     private double _resizeStartHeight;
+
+    public bool IsChromeDragging => _isMacChromeDragging;
 
     public CustomWindow()
     {
@@ -80,19 +82,32 @@ public class CustomWindow : Window
     }
 
     /// <summary>
-    /// 在 PointerMoved 阶段无缝切入顶层窗口拖动（例如在多 Tab 栏上垂直拖出时转为拖动整个主窗口，双平台通用）。
+    /// 在 PointerMoved 阶段无缝切入顶层窗口拖动（支持传入按下时的初始屏幕坐标，实现 1px 零延迟、零跳动跟手）。
     /// </summary>
-    public void BeginChromeDragFromPointer(PointerEventArgs e)
+    public void BeginChromeDragFromPointer(PointerEventArgs e, PixelPoint? initialScreenPos = null)
     {
         if (WindowState != WindowState.Normal || !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
         {
             return;
         }
 
-        _isMacChromeDragging = true;
-        _dragStartScreenPos = this.PointToScreen(e.GetPosition(this));
-        _dragStartWindowPos = Position;
+        var currentScreen = this.PointToScreen(e.GetPosition(this));
+        var startScreen = initialScreenPos ?? currentScreen;
+
+        // 先将指针捕获切换到主窗口，再标记拖动状态，防止前序子控件释放捕获触发 Tunnel CaptureLost 误清状态
         e.Pointer.Capture(this);
+        _isMacChromeDragging = true;
+        _dragStartScreenPos = startScreen;
+        _dragStartWindowPos = Position;
+
+        // 立即应用首帧位移，做到 1px 即动无停顿
+        var dx = currentScreen.X - startScreen.X;
+        var dy = currentScreen.Y - startScreen.Y;
+        if (dx != 0 || dy != 0)
+        {
+            Position = new PixelPoint(_dragStartWindowPos.X + dx, _dragStartWindowPos.Y + dy);
+        }
+
         e.Handled = true;
     }
 
@@ -199,6 +214,12 @@ public class CustomWindow : Window
 
     private void OnWindowPointerCaptureLost(object? sender, PointerCaptureLostEventArgs e)
     {
+        // 仅当主窗口自身失去指针捕获时才重置状态；子控件（如 Tab/Button）释放捕获不得误杀主窗口拖动
+        if (!ReferenceEquals(e.Source, this))
+        {
+            return;
+        }
+
         _isMacChromeDragging = false;
         _activeMacResizeEdge = null;
     }
