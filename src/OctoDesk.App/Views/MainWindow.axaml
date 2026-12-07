@@ -13,19 +13,17 @@
                        Title="OctoDesk — Your servers. One desktop.">
   <Grid>
     <Border CornerRadius="{DynamicResource RadiusWindow}"
+            BorderThickness="0"
             ClipToBounds="True"
             Background="{DynamicResource DesktopWallpaperBrush}">
-      <Grid RowDefinitions="38,Auto,*">
-      <Image Grid.Row="1" Grid.RowSpan="2"
-             Source="{Binding EffectiveDesktopWallpaper}"
-             IsVisible="{Binding HasEffectiveDesktopWallpaper}"
-             Stretch="UniformToFill"
-             IsHitTestVisible="False" />
-      <!-- ==================== 1. 自定义无边框 Safari 风格多服务器 Tab 栏 ==================== -->
-      <Border Grid.Row="0"
-              Background="{DynamicResource TabBarBrush}"
-              BorderBrush="{DynamicResource BorderBrushToken}"
-              BorderThickness="0,0,0,1"
+      <Grid>
+      <!-- ==================== 1. 自定义无边框 Safari 风格多服务器 Tab 栏（普通模式固顶，无边框模式默认全透明不占空间、悬停顶部半透明浮现） ==================== -->
+      <Border x:Name="TopChromeBar"
+              VerticalAlignment="Top"
+              Height="38"
+              ZIndex="200"
+              Classes="top-chrome-bar"
+              Classes.borderless="{Binding IsBorderlessMode}"
               Padding="12,0"
               PointerPressed="OnChromePointerPressed">
         <Grid ColumnDefinitions="Auto,*,Auto">
@@ -140,6 +138,15 @@
               </StackPanel>
             </Button>
             <Button Classes="toolbar-icon"
+                    Classes.status-active="{Binding IsBorderlessMode}"
+                    Command="{Binding ToggleBorderlessModeCommand}"
+                    ToolTip.Tip="{Binding BorderlessModeToggleDescription}"
+                    AutomationProperties.Name="{Binding BorderlessModeToggleDescription}">
+              <Viewbox Width="15" Height="15">
+                <Path Data="{DynamicResource IconBorderless}" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.75" StrokeLineCap="Round" StrokeJoin="Round" />
+              </Viewbox>
+            </Button>
+            <Button Classes="toolbar-icon"
                     Classes.status-active="{Binding IsWorkspaceStatusBarVisible}"
                     Command="{Binding ToggleWorkspaceStatusBarCommand}"
                     ToolTip.Tip="{Binding WorkspaceStatusBarToggleDescription}"
@@ -168,8 +175,17 @@
         </Grid>
       </Border>
 
+      <!-- ==================== 主内容层（普通模式顶距 38px，无边框模式顶距 0 占满原标题栏位置） ==================== -->
+      <Grid Classes="main-content-host"
+            Classes.borderless="{Binding IsBorderlessMode}"
+            RowDefinitions="Auto,*">
+      <Image Grid.Row="0" Grid.RowSpan="2"
+             Source="{Binding EffectiveDesktopWallpaper}"
+             IsVisible="{Binding HasEffectiveDesktopWallpaper}"
+             Stretch="UniformToFill"
+             IsHitTestVisible="False" />
       <!-- ==================== 2. macOS 风格顶部工作区状态栏 ==================== -->
-      <Border Grid.Row="1"
+      <Border Grid.Row="0"
               Classes="workspace-status-bar"
               Classes.open="{Binding IsWorkspaceStatusBarVisible}"
               IsHitTestVisible="{Binding IsWorkspaceStatusBarVisible}"
@@ -257,7 +273,7 @@
       </Border>
 
       <!-- ==================== 3. 主虚拟桌面工作区 ==================== -->
-      <Grid Grid.Row="2" x:Name="WorkspaceHostGrid">
+      <Grid Grid.Row="1" x:Name="WorkspaceHostGrid">
         <!-- 可自由拖动的 macOS 风格分层质感 Squircle 桌面图标层（单击选中、双击打开、严格限制在桌面范围内） -->
         <Canvas x:Name="DesktopIconsCanvas"
                 ZIndex="5"
@@ -3285,12 +3301,14 @@
           </Border>
         </Grid>
       </Grid>
+      </Grid>
     </Grid>
     </Border>
-    <!-- 主窗口顶层圆角描边：避免标题栏/内容区覆盖四个圆角尖端 -->
+    <!-- 主窗口顶层圆角描边：普通模式显示 1px 圆角边框，无边框模式下隐藏（边框为 0、四角保持圆角） -->
     <Border CornerRadius="{DynamicResource RadiusWindow}"
             BorderBrush="{DynamicResource BorderBrushToken}"
             BorderThickness="1"
+            IsVisible="{Binding !IsBorderlessMode}"
             IsHitTestVisible="False" />
   </Grid>
 </controls:CustomWindow>

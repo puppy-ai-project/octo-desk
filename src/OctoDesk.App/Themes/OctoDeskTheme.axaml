@@ -24,6 +24,7 @@
       <Color x:Key="SurfaceSecondaryColor">#F3F5F8</Color>
       <Color x:Key="SurfaceSidebarColor">#EEF1F6</Color>
       <Color x:Key="TabBarColor">#E8EDF4</Color>
+      <Color x:Key="TabBarOverlayColor">#C4E8EDF4</Color>
       <Color x:Key="TabInactiveBgColor">#54FFFFFF</Color>
       <Color x:Key="TabInactiveBorderColor">#18172334</Color>
       <Color x:Key="TabActiveBgColor">#FFFFFF</Color>
@@ -82,6 +83,7 @@
       <Color x:Key="SurfaceSecondaryColor">#2C3340</Color>
       <Color x:Key="SurfaceSidebarColor">#1E232D</Color>
       <Color x:Key="TabBarColor">#191E28</Color>
+      <Color x:Key="TabBarOverlayColor">#C4191E28</Color>
       <Color x:Key="TabInactiveBgColor">#12FFFFFF</Color>
       <Color x:Key="TabInactiveBorderColor">#18FFFFFF</Color>
       <Color x:Key="TabActiveBgColor">#2D3645</Color>
@@ -139,6 +141,7 @@
   <SolidColorBrush x:Key="SurfaceSecondaryBrush" Color="{DynamicResource SurfaceSecondaryColor}" />
   <SolidColorBrush x:Key="SurfaceSidebarBrush" Color="{DynamicResource SurfaceSidebarColor}" />
   <SolidColorBrush x:Key="TabBarBrush" Color="{DynamicResource TabBarColor}" />
+  <SolidColorBrush x:Key="TabBarOverlayBrush" Color="{DynamicResource TabBarOverlayColor}" />
   <SolidColorBrush x:Key="TabInactiveBgBrush" Color="{DynamicResource TabInactiveBgColor}" />
   <SolidColorBrush x:Key="TabInactiveBorderBrush" Color="{DynamicResource TabInactiveBorderColor}" />
   <SolidColorBrush x:Key="TabActiveBgBrush" Color="{DynamicResource TabActiveBgColor}" />

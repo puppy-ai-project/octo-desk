@@ -1251,4 +1251,37 @@
   <Style Selector="Thumb.mac-scroll-thumb:pressed">
     <Setter Property="Opacity" Value="0.88" />
   </Style>
+
+  <!-- ==================== 10. 无边框沉浸模式（主内容上移占满标题栏，顶部悬停半透明浮现窗口栏） ==================== -->
+  <Style Selector="Grid.main-content-host">
+    <Setter Property="Margin" Value="0,38,0,0" />
+  </Style>
+  <Style Selector="Grid.main-content-host.borderless">
+    <Setter Property="Margin" Value="0" />
+  </Style>
+
+  <Style Selector="Border.top-chrome-bar">
+    <Setter Property="Background" Value="{DynamicResource TabBarBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource BorderBrushToken}" />
+    <Setter Property="BorderThickness" Value="0,0,0,1" />
+    <Setter Property="Opacity" Value="1" />
+    <Setter Property="IsHitTestVisible" Value="True" />
+    <Setter Property="Transitions">
+      <Transitions>
+        <DoubleTransition Property="Opacity" Duration="0:0:0.16" />
+      </Transitions>
+    </Setter>
+  </Style>
+  <Style Selector="Border.top-chrome-bar.borderless">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Opacity" Value="0" />
+    <Setter Property="IsHitTestVisible" Value="False" />
+  </Style>
+  <Style Selector="Border.top-chrome-bar.borderless.revealed">
+    <Setter Property="Background" Value="{DynamicResource TabBarOverlayBrush}" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Opacity" Value="1" />
+    <Setter Property="IsHitTestVisible" Value="True" />
+  </Style>
 </Styles>

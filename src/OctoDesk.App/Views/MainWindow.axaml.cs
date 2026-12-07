@@ -91,6 +91,8 @@ public partial class MainWindow : CustomWindow
             WorkspaceTabsControl.PointerCaptureLost += OnWorkspaceTabPointerCaptureLost;
         }
         AddHandler(PointerPressedEvent, OnWindowTunnelPointerPressed, RoutingStrategies.Tunnel, handledEventsToo: true);
+        AddHandler(PointerMovedEvent, OnWindowTunnelPointerMovedForBorderless, RoutingStrategies.Tunnel, handledEventsToo: true);
+        PointerExited += OnWindowPointerExitedForBorderless;
         if (DesktopIconsCanvas is not null)
         {
             DesktopIconsCanvas.AddHandler(PointerPressedEvent, OnDesktopIconPointerPressed, RoutingStrategies.Tunnel);
@@ -134,6 +136,64 @@ public partial class MainWindow : CustomWindow
         else if (string.Equals(e.PropertyName, nameof(DesktopShellViewModel.ActiveWindows), StringComparison.Ordinal))
         {
             _windowTransitionAnimator.BindWindows(_viewModel.ActiveWindows);
+        }
+        else if (string.Equals(e.PropertyName, nameof(DesktopShellViewModel.IsBorderlessMode), StringComparison.Ordinal))
+        {
+            // 刚点击切换为无边框模式时鼠标还在顶部，先保持半透明显示，鼠标移出顶部后自动平滑隐藏；退出时复位
+            SetBorderlessTitleBarRevealed(_viewModel.IsBorderlessMode);
+        }
+    }
+
+    private bool _isBorderlessTitleBarRevealed;
+
+    private void SetBorderlessTitleBarRevealed(bool revealed)
+    {
+        if (TopChromeBar is null) return;
+        var next = _viewModel.IsBorderlessMode && revealed;
+        if (_isBorderlessTitleBarRevealed == next) return;
+        _isBorderlessTitleBarRevealed = next;
+        TopChromeBar.Classes.Set("revealed", next);
+    }
+
+    private void OnWindowTunnelPointerMovedForBorderless(object? sender, PointerEventArgs e)
+    {
+        if (!_viewModel.IsBorderlessMode)
+        {
+            if (_isBorderlessTitleBarRevealed)
+            {
+                SetBorderlessTitleBarRevealed(false);
+            }
+            return;
+        }
+
+        // 正在拖动或缩放虚拟窗口时，避免贴顶误呼出顶层窗口栏
+        if (_draggingWindow is not null || _resizingWindow is not null || _isDesktopIconDragging)
+        {
+            return;
+        }
+
+        var pos = e.GetPosition(this);
+        if (!_isBorderlessTitleBarRevealed)
+        {
+            if (pos.Y <= 12)
+            {
+                SetBorderlessTitleBarRevealed(true);
+            }
+        }
+        else
+        {
+            if (pos.Y > 44 && _draggingWorkspaceTab is null)
+            {
+                SetBorderlessTitleBarRevealed(false);
+            }
+        }
+    }
+
+    private void OnWindowPointerExitedForBorderless(object? sender, PointerEventArgs e)
+    {
+        if (_viewModel.IsBorderlessMode && _isBorderlessTitleBarRevealed && _draggingWorkspaceTab is null)
+        {
+            SetBorderlessTitleBarRevealed(false);
         }
     }
 

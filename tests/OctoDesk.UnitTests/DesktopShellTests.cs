@@ -1660,4 +1660,21 @@ public sealed partial class DesktopShellTests
         Assert.False(broken.IsRunning);
         Assert.Contains("failed", broken.ActiveState);
     }
+
+    [Fact]
+    public void BorderlessMode_ToggleCommand_ShouldUpdateStateAndDescription()
+    {
+        var ssh = new StubSshSessionManager();
+        var hostService = new HostManagementService(new InMemoryHostRepository(), new NoopCredentialStore());
+        using var vm = new DesktopShellViewModel(ssh, hostService);
+
+        var initial = vm.IsBorderlessMode;
+        vm.ToggleBorderlessModeCommand.Execute(null);
+        Assert.Equal(!initial, vm.IsBorderlessMode);
+        Assert.Contains(vm.IsBorderlessMode ? "退出无边框模式" : "开启无边框模式", vm.BorderlessModeToggleDescription);
+
+        // 恢复原状态，避免污染本机偏好文件
+        vm.ToggleBorderlessModeCommand.Execute(null);
+        Assert.Equal(initial, vm.IsBorderlessMode);
+    }
 }

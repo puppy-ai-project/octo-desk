@@ -1504,7 +1504,8 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
                 MainWindowHeight,
                 IsServerManagerListView,
                 UpdateDownloadDirectoryPath,
-                _savedVirtualWindowSizes.Count > 0 ? new Dictionary<string, SavedWindowSizeDto>(_savedVirtualWindowSizes, StringComparer.Ordinal) : null),
+                _savedVirtualWindowSizes.Count > 0 ? new Dictionary<string, SavedWindowSizeDto>(_savedVirtualWindowSizes, StringComparer.Ordinal) : null,
+                IsBorderlessMode),
             new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
     }
 
@@ -1549,6 +1550,7 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
                 : HostWallpaperService.ModeHostDesktop;
             GlobalWallpaperCustomPath = doc.GlobalWallpaperCustomPath?.Trim() ?? string.Empty;
             IsWorkspaceStatusBarVisible = doc.IsWorkspaceStatusBarVisible;
+            IsBorderlessMode = doc.IsBorderlessMode;
             MainWindowWidth = doc.MainWindowWidth;
             MainWindowHeight = doc.MainWindowHeight;
             IsServerManagerListView = doc.IsServerManagerListView;
@@ -1640,7 +1642,8 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
         double MainWindowHeight = 900,
         bool IsServerManagerListView = false,
         string? UpdateDownloadDirectoryPath = "",
-        Dictionary<string, SavedWindowSizeDto>? VirtualWindowSizes = null);
+        Dictionary<string, SavedWindowSizeDto>? VirtualWindowSizes = null,
+        bool IsBorderlessMode = false);
 
     private readonly Dictionary<string, SavedWindowSizeDto> _savedVirtualWindowSizes = new(StringComparer.Ordinal);
 
@@ -1712,6 +1715,28 @@ public sealed partial class DesktopShellViewModel : ObservableObject, IDisposabl
     private bool _isWorkspaceStatusBarVisible = true;
 
     public string WorkspaceStatusBarToggleDescription => IsWorkspaceStatusBarVisible ? "隐藏连接状态栏（当前显示）" : "显示连接状态栏（当前隐藏）";
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(BorderlessModeToggleDescription))]
+    private bool _isBorderlessMode;
+
+    public string BorderlessModeToggleDescription => IsBorderlessMode
+        ? "退出无边框模式（当前已开启）"
+        : "开启无边框模式（隐藏窗口栏，鼠标移至顶部半透明浮现）";
+
+    partial void OnIsBorderlessModeChanged(bool value)
+    {
+        if (!_isLoadingPreferences)
+        {
+            SaveLocalPreferences();
+        }
+    }
+
+    [RelayCommand]
+    public void ToggleBorderlessMode()
+    {
+        IsBorderlessMode = !IsBorderlessMode;
+    }
 
     partial void OnIsWorkspaceStatusBarVisibleChanged(bool value)
     {
